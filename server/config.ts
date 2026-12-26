@@ -1,0 +1,40 @@
+// Runtime settings. Secrets come from the environment; in development they are generated once into the data folder.
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { join } from 'node:path';
+
+// The office works on Indian time; "today" in queues and reports follows it wherever the server runs.
+process.env.TZ ||= process.env.EDUCRM_TZ || 'Asia/Kolkata';
+
+export const ROOT = join(import.meta.dirname, '..');
+export const DATA_DIR = process.env.EDUCRM_DATA_DIR || join(ROOT, 'data');
+mkdirSync(DATA_DIR, { recursive: true });
+
+function secret(envName: string, file: string): Buffer {
+  const fromEnv = process.env[envName];
+  if (fromEnv) return Buffer.from(fromEnv, 'base64');
+  const path = join(DATA_DIR, file);
+  if (!existsSync(path)) writeFileSync(path, randomBytes(32).toString('base64'), { mode: 0o600 });
+  return Buffer.from(readFileSync(path, 'utf8'), 'base64');
+}
+
+const list = (v: string | undefined) => (v || '').split(',').map((s) => s.trim()).filter(Boolean);
+
+export const config = {
+  port: Number(process.env.PORT || 8080),
+  dataKey: secret('EDUCRM_DATA_KEY', 'data.key'), // AES-256-GCM key for phone numbers and emails
+  indexKey: secret('EDUCRM_INDEX_KEY', 'index.key'), // HMAC key for look-ups without decrypting
+  gatewayKey: process.env.EDUCRM_GATEWAY_KEY || secret('EDUCRM_GATEWAY_KEY_FILE', 'gateway.key').toString('hex'),
+  demo: process.env.EDUCRM_DEMO !== '0',
+  demoPassword: process.env.EDUCRM_DEMO_PASSWORD || 'Nova-Demo-2026',
+  demoEnrolCode: process.env.EDUCRM_DEMO_ENROL_CODE || 'OFFICE-2026',
+  officeCidrs: list(process.env.EDUCRM_OFFICE_CIDRS), // e.g. "10.0.0.0/8,203.0.113.7"
+  ipHeader: (process.env.EDUCRM_IP_HEADER || '').toLowerCase(), // set only behind a trusted proxy, e.g. "x-forwarded-for"
+  trustedHops: Number(process.env.EDUCRM_TRUSTED_HOPS || 1),
+  pageSize: 25,
+  viewLimit: { counsellor: 40, frontdesk: 10, lead: 120, manager: 120 } as Record<string, number>,
+  viewWindowMs: 10 * 60_000,
+  revealPerDay: 5,
+  sessionMs: 12 * 3_600_000,
+  idleMs: 60 * 60_000,
+};

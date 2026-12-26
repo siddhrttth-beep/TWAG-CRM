@@ -1,0 +1,204 @@
+// Synthetic data only. Every name is invented from two word lists, every email is at example.com, and every phone
+// number starts with 5, a prefix Indian mobile numbers do not use, so no real person can be reached.
+import { audit } from './audit.ts';
+import { config } from './config.ts';
+import { hashPassword, newId, sha256 } from './crypto.ts';
+import { all, get, run, tx } from './db.ts';
+import { addInteraction, createStudent, setStage } from './students.ts';
+import type { Channel, Ctx } from './types.ts';
+
+const FIRST = ['Riya', 'Arjun', 'Sana', 'Kabir', 'Pooja', 'Dev', 'Meera', 'Ishaan', 'Tanvi', 'Rohan', 'Aman', 'Nisha', 'Varun', 'Aditya', 'Zoya', 'Kavya', 'Harsh', 'Simran', 'Neha', 'Farhan',
+  'Lakshmi', 'Gurpreet', 'Ananya', 'Vivaan', 'Sara', 'Reyansh', 'Myra', 'Kiaan', 'Aadhya', 'Dhruv', 'Ira', 'Parth', 'Naina', 'Yuvraj', 'Trisha', 'Om', 'Jiya', 'Samar', 'Pari', 'Advik'];
+const LAST = ['Sharma', 'Mehta', 'Khan', 'Thakur', 'Iyer', 'Patel', 'Joshi', 'Verma', 'Rao', 'Das', 'Gill', 'Paul', 'Shah', 'Nair', 'Ali', 'Menon', 'Jain', 'Kaur', 'Reddy', 'Qureshi',
+  'Sandhu', 'Bose', 'Chawla', 'Desai', 'Fernandes', 'Ghosh', 'Hooda', 'Jha', 'Kapadia', 'Lal'];
+const COURSES = ['BBA', 'MBA', 'B.Tech CSE', 'B.Tech ECE', 'BCA', 'B.Com', 'B.Des', 'B.Sc Nursing'];
+const CITIES = ['Jaipur', 'Gurugram', 'Delhi', 'Lucknow', 'Indore', 'Chandigarh', 'Pune', 'Bhopal'];
+const CAMPAIGNS = ['Jaipur BBA drive', 'Instagram, December', 'Google search', 'School visit, Gurugram', 'Alumni referral', null];
+const STAGE_MIX: [string, number][] = [['New', 0.14], ['Contacted', 0.26], ['Counselled', 0.24], ['Applied', 0.16], ['Offer', 0.1], ['Enrolled', 0.1]];
+const STEPS = ['Call back after she speaks to her parents', 'Send the fee structure', 'Confirm the campus visit', 'Share the scholarship form', 'Send a copy of the offer letter',
+  'Check that the documents were uploaded', 'Remind about the application deadline', 'Follow up on the hostel question'];
+
+function mulberry(seed: number) {
+  let a = seed;
+  return () => {
+    a |= 0; a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+const MIN = 60_000, HOUR = 3_600_000, DAY = 86_400_000;
+
+export function seedIfEmpty() {
+  if (get('SELECT 1 FROM users LIMIT 1')) return false;
+  tx(seed);
+  return true;
+}
+
+function seed() {
+  const r = mulberry(2026);
+  const pick = <T,>(xs: T[]) => xs[Math.floor(r() * xs.length)];
+  const now = Date.now();
+  const pass = hashPassword(config.demoPassword);
+
+  const staff: [string, string, string, string, string | null, string, string[], string, string][] = [
+    ['u_manager', 'Priya Menon', 'manager@educrm.test', 'manager', null, 'Desk 01', [], 'active', 'available'],
+    ['u_lead', 'Anita Kapoor', 'lead@educrm.test', 'lead', 'North', 'Desk 07', ['BBA', 'MBA'], 'active', 'available'],
+    ['u_c1', 'Vikram Singh', 'counsellor@educrm.test', 'counsellor', 'North', 'Desk 03', ['B.Tech', 'BCA'], 'active', 'available'],
+    ['u_c2', 'Rahul Bose', 'rahul@educrm.test', 'counsellor', 'North', 'Desk 11', ['B.Com', 'BBA'], 'active', 'available'],
+    ['u_c3', 'Sneha Nair', 'sneha@educrm.test', 'counsellor', 'North', 'Desk 05', ['MBA', 'B.Des'], 'active', 'available'],
+    ['u_c4', 'Imran Sheikh', 'imran@educrm.test', 'counsellor', 'North', 'Desk 09', ['B.Sc', 'BCA'], 'active', 'away'],
+    ['u_c5', 'Karan Malhotra', 'karan@educrm.test', 'counsellor', 'North', 'Desk 12', ['B.Com'], 'paused', 'available'],
+    ['u_desk', 'Meera Pillai', 'frontdesk@educrm.test', 'frontdesk', 'North', 'Front desk 1', [], 'active', 'available'],
+  ];
+  for (const [id, name, email, role, team, desk, courses, status, presence] of staff) {
+    run('INSERT INTO users(id,name,email,role,team,desk,courses,pass_hash,status,presence,paused_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+      id, name, email, role, team, desk, JSON.stringify(courses), pass, status, presence, status === 'paused' ? now - 20 * MIN : null);
+  }
+  if (config.demo) {
+    run('INSERT INTO enrol_codes(code_hash,label,created_by,created_at,adds_network) VALUES(?,?,?,?,1)', sha256(config.demoEnrolCode.toUpperCase()), 'Reviewer access', 'u_manager', now);
+  }
+
+  const owners = ['u_lead', 'u_c1', 'u_c1', 'u_c2', 'u_c2', 'u_c3', 'u_c3', 'u_c4', 'u_c5'];
+  const used = new Set<string>(['Farhan Qureshi', 'Lakshmi Rao', 'Gurpreet Sandhu']);
+  const firstMsg: Record<string, (c: string) => string> = {
+    whatsapp: (c) => `Hi, I saw your ad for ${c}. What are the fees for this year?`,
+    chat: (c) => `Is there a scholarship for ${c}?`,
+    email: (c) => `Admission enquiry\n\nHello, please share the eligibility and the last date to apply for ${c}.`,
+    sms: (c) => `Pls call me regarding ${c} admission`,
+  };
+  const sourceOf: Record<string, string> = { whatsapp: 'WhatsApp', chat: 'Website chat', email: 'Email', sms: 'SMS', call: 'Phone call', walkin: 'Walk-in' };
+
+  for (let n = 0; n < 240; n++) {
+    let name = '';
+    do name = `${pick(FIRST)} ${pick(LAST)}`; while (used.has(name));
+    used.add(name);
+    const first = name.split(' ')[0];
+    let roll = r();
+    let stage = 'New';
+    for (const [s, p] of STAGE_MIX) { if (roll < p) { stage = s; break; } roll -= p; }
+    const depth = STAGE_MIX.findIndex(([s]) => s === stage);
+    const course = pick(COURSES);
+    const via = pick(['whatsapp', 'whatsapp', 'call', 'chat', 'email', 'walkin', 'sms'] as Channel[]);
+    const age = depth === 0 ? (0.5 + r() * 30) * HOUR : (2 + depth * 4 + r() * 20) * DAY;
+    const created = now - age;
+    const owner = owners[n % owners.length];
+    const s = createStudent({
+      name, phone: `5${String(Math.floor(r() * 1e9)).padStart(9, '0')}`, email: `${name.toLowerCase().replace(' ', '.')}@example.com`,
+      course, intake: 'July 2027', city: pick(CITIES), language: pick(['Hindi, English', 'English', 'Hindi']), bestTime: pick(['After 5 PM', 'Mornings', 'Any time', 'Lunch hour']),
+      marks: `${70 + Math.floor(r() * 26)}%, ${pick(['CBSE', 'ICSE', 'State board'])}`, source: sourceOf[via], campaign: pick(CAMPAIGNS) || undefined,
+      consentChannels: r() < 0.08 ? ['call', 'email', 'walkin'] : ['call', 'whatsapp', 'sms', 'email', 'chat', 'walkin', 'video'], ownerId: owner, at: created,
+    });
+
+    // A plausible history, spread between the first contact and a few hours ago.
+    const end = Math.max(created + 10 * MIN, now - (3 + r() * 30) * HOUR);
+    const steps = [1, 3, 6, 8, 10, 12][depth];
+    let k = 0;
+    const at = () => created + ((end - created) * k++) / steps + r() * 5 * MIN;
+    const add = (channel: any, direction: any, kind: any, body: string, extra: any = {}) =>
+      addInteraction({ studentId: s.id, channel, direction, kind, body, at: at(), quiet: true, actorId: direction === 'in' ? null : owner, ...extra });
+
+    if (via === 'call') add('call', 'in', 'call', 'Asked about fees and placements.', { status: 'completed', meta: { durationSec: 120 + Math.floor(r() * 300) } });
+    else if (via === 'walkin') add('walkin', 'in', 'visit', `Walked in with a parent to ask about ${course}.`, { status: 'completed', meta: { minutes: 20 }, actorId: 'u_desk' });
+    else add(via, 'in', 'message', firstMsg[via](course));
+    if (depth >= 1) {
+      add('whatsapp', 'out', 'message', `Hello ${first}, thank you for your interest in ${course}. I am sending the fee structure and the brochure. When is a good time to talk?`, { status: 'read' });
+      add('call', 'out', 'call', 'Explained the fee structure and the admission steps.', { status: 'completed', meta: { durationSec: 180 + Math.floor(r() * 400) } });
+    }
+    if (depth >= 2) {
+      add('whatsapp', 'in', 'message', 'Thank you. Can I visit the campus this week?');
+      add('sms', 'out', 'message', 'Reminder: your campus visit is tomorrow at 4:30 PM. Please carry a photo ID.', { status: 'delivered' });
+      if (r() < 0.5) add('walkin', 'in', 'visit', 'Came with a parent. Toured the hostel and the library.', { status: 'completed', meta: { minutes: 40 }, actorId: 'u_desk' });
+      else add('video', 'out', 'session', 'Walked through the curriculum and placements.', { status: 'completed', meta: { minutes: 25 } });
+      setStage(s.id, 'Counselled', at());
+    }
+    if (depth >= 3) {
+      add('email', 'out', 'message', `Application form and checklist\n\nDear ${first}, the application form and the list of documents are attached.`, { status: 'delivered', meta: { subject: 'Application form and checklist' } });
+      add('email', 'in', 'message', 'Re: Application form and checklist\n\nI have filled the form. Documents are attached.');
+      setStage(s.id, 'Applied', at());
+    }
+    if (depth >= 4) {
+      add('email', 'out', 'message', `Your offer letter\n\nDear ${first}, congratulations. Your offer letter for ${course} is attached.`, { status: 'delivered', meta: { subject: 'Your offer letter' } });
+      add('whatsapp', 'out', 'message', 'Your offer letter is in your email. The seat is held for 10 days.', { status: 'read' });
+      setStage(s.id, 'Offer', at());
+    }
+    if (depth >= 5) {
+      add('whatsapp', 'in', 'message', 'Fee paid. Sharing the receipt.');
+      add('whatsapp', 'out', 'message', `Welcome to the college, ${first}! Orientation details will follow.`, { status: 'read' });
+      setStage(s.id, 'Enrolled', now - r() * 20 * DAY);
+    }
+
+    // Current state: some are waiting for a reply, most have a next step.
+    if (depth >= 1 && depth <= 4 && r() < 0.16) {
+      const ch = pick(['whatsapp', 'whatsapp', 'email', 'chat'] as Channel[]);
+      const text = pick(['Can you share the fee structure and hostel photos?', 'Is there a scholarship for JEE rank holders?', 'What is the last date to apply?', 'Can I pay the fee in two parts?']);
+      addInteraction({ studentId: s.id, channel: ch, direction: 'in', kind: 'message', body: ch === 'email' ? `Re: Admission\n\n${text}` : text, at: now - (4 + r() * 150) * MIN, quiet: true });
+    } else if (depth >= 1 && depth <= 3 && r() < 0.05) {
+      addInteraction({ studentId: s.id, channel: 'call', direction: 'in', kind: 'call', status: 'missed', at: now - (20 + r() * 200) * MIN, quiet: true });
+    }
+    if (depth < 5 && r() < 0.9) {
+      const due = r() < 0.15 ? now - (0.5 + r() * 2) * DAY : r() < 0.5 ? startOfDay(now) + (9 + r() * 9) * HOUR : now + (1 + r() * 5) * DAY;
+      run('UPDATE students SET next_step=?, next_due_at=? WHERE id=?', pick(STEPS), Math.round(due / (15 * MIN)) * 15 * MIN, s.id);
+    }
+  }
+
+  // Three new enquiries nobody owns yet (they arrived while automatic assignment was off).
+  const fresh: [string, string, Channel, number][] = [['Farhan Qureshi', 'MBA', 'whatsapp', 6], ['Lakshmi Rao', 'B.Com', 'call', 18], ['Gurpreet Sandhu', 'BCA', 'walkin', 41]];
+  for (const [name, course, ch, mins] of fresh) {
+    const s = createStudent({ name: name + '', phone: `5${String(Math.floor(r() * 1e9)).padStart(9, '0')}`, course, source: sourceOf[ch], consentChannels: [ch, 'call'], at: now - mins * MIN });
+    if (ch === 'call') addInteraction({ studentId: s.id, channel: 'call', direction: 'in', kind: 'call', status: 'missed', at: now - mins * MIN, quiet: true });
+    else if (ch === 'walkin') addInteraction({ studentId: s.id, channel: 'walkin', direction: 'in', kind: 'visit', body: 'At the front desk, asking about the course.', status: 'completed', actorId: 'u_desk', at: now - mins * MIN, quiet: true });
+    else addInteraction({ studentId: s.id, channel: ch, direction: 'in', kind: 'message', body: `Hello, I want to know about ${course} admissions.`, at: now - mins * MIN, quiet: true });
+  }
+
+  // Sessions this week: 15, 30 and 45 minutes, Monday to Saturday, 9 AM to 6 PM.
+  const monday = startOfDay(now) - ((new Date(now).getDay() + 6) % 7) * DAY;
+  for (const owner of ['u_lead', 'u_c1', 'u_c2', 'u_c3', 'u_c4']) {
+    const mine = all<{ id: string }>("SELECT id FROM students WHERE owner_id=? AND stage NOT IN('New','Enrolled') ORDER BY id", owner);
+    let i = 0;
+    for (let d = 0; d < 6; d++) {
+      let t = monday + d * DAY + 9 * HOUR + Math.floor(r() * 3) * 15 * MIN;
+      while (t < monday + d * DAY + 17.5 * HOUR && i < mine.length) {
+        const kind = pick(['call', 'call', 'video', 'visit']);
+        const minutes = kind === 'call' ? 15 : kind === 'video' ? 30 : 45;
+        const status = t + minutes * MIN < now ? 'done' : r() < 0.12 ? 'tentative' : 'booked';
+        run('INSERT INTO appointments(id,student_id,owner_id,kind,start_at,minutes,status,place) VALUES(?,?,?,?,?,?,?,?)',
+          newId('apt'), mine[i++].id, owner, kind, t, minutes, status, kind === 'visit' ? 'Admissions block, front desk' : null);
+        t += minutes * MIN + (2 + Math.floor(r() * 7)) * 15 * MIN;
+      }
+    }
+  }
+
+  // Earlier today in the access log, including the kinds of event the office wants to catch.
+  const ctx = (id: string, desk: string, office = true): Ctx => {
+    const u = get<any>('SELECT * FROM users WHERE id=?', id);
+    return { ip: office ? '10.20.0.' + (10 + staff.findIndex((s) => s[0] === id)) : '49.36.0.21', office, device: { id: 'seed', label: desk }, user: u };
+  };
+  const t0 = Math.max(startOfDay(now) + 9 * HOUR, now - 5 * HOUR);
+  const someone = all<{ id: string; name: string }>("SELECT id,name FROM students WHERE owner_id='u_c5' LIMIT 3");
+  const entries: [number, Ctx, string, any][] = [
+    [0, ctx('u_c2', 'Laptop R-22', false), 'access.denied', { detail: 'Outside the office network (POST /api/auth/login)', blocked: true }],
+    [9, ctx('u_c5', 'Desk 12'), 'auth.signin', {}],
+    [14, ctx('u_lead', 'Desk 07'), 'students.search', { detail: '"sharma" · 6 results' }],
+    [21, ctx('u_desk', 'Front desk 1'), 'student.create', { type: 'student', id: someone[0]?.id, name: someone[0]?.name, detail: 'Walk-in' }],
+    [33, ctx('u_manager', 'Desk 01'), 'contact.reveal', { type: 'student', id: someone[1]?.id, name: someone[1]?.name, detail: 'Revealed phone · Reason: fee refund call' }],
+    [41, ctx('u_c2', 'Desk 11'), 'copy.blocked', { detail: 'Tried to copy 120 rows from the student list', blocked: true }],
+    [48, ctx('u_c5', 'Desk 12'), 'student.view', { type: 'student', id: someone[2]?.id, name: someone[2]?.name, detail: 'Record 41 in 10 minutes', blocked: true }],
+    [60, { ip: '106.51.0.77', office: false, device: null, user: null }, 'access.denied', { detail: 'Outside the office network · Device not registered (Opened the app)', blocked: true }],
+  ];
+  const span = Math.max(10 * MIN, now - 20 * MIN - t0);
+  for (const [m, c, action, o] of entries) audit(c, action, { ...o, at: Math.round(t0 + (span * m) / 60) });
+  run('INSERT INTO alerts(id,kind,user_id,title,detail,at) VALUES(?,?,?,?,?,?)', newId('alt'), 'paused', 'u_c5', "Karan Malhotra's account is paused", 'Opened 41 student records in 10 minutes.', Math.round(t0 + (span * 48) / 60));
+  run("INSERT OR REPLACE INTO settings(key,value) VALUES('auto_assign','1')");
+}
+
+function startOfDay(t: number) {
+  const d = new Date(t);
+  d.setHours(0, 0, 0, 0);
+  return d.getTime();
+}
+
+if (import.meta.filename === process.argv[1]) {
+  console.log(seedIfEmpty() ? 'Seeded synthetic data.' : 'Data already present; nothing changed.');
+}

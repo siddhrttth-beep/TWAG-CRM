@@ -1,0 +1,302 @@
+// Pipeline, calendar, team view, access log, security settings, the channel gateway and the public website chat.
+import { audit, verifyChain } from './audit.ts';
+import { assign, suggest } from './allocate.ts';
+import { config } from './config.ts';
+import { newId, redact, sha256, token, unseal } from './crypto.ts';
+import { all, get, run, setSetting, setting } from './db.ts';
+import { adapters, channelHealth, receive } from './gateway.ts';
+import { on, STREAM, type Req } from './http.ts';
+import { clientIp, forgetCidrs, validCidr } from './net.ts';
+import { forgetDeviceKey } from './perimeter.ts';
+import { rateLimit, resumeUser } from './policy.ts';
+import { auditOnce, DAY, dayStart, load } from './routes-core.ts';
+import { publish, subscribeStaff, subscribeVisitor } from './sse.ts';
+import { addInteraction, canSee, findStudent, row, scope } from './students.ts';
+import { CHANNELS, HttpError, STAGES, type Channel, type Student, type User } from './types.ts';
+
+const str = (v: unknown, max = 200) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
+const LEADS = ['lead', 'manager'] as const;
+
+// ── Pipeline ─────────────────────────────────────────────────────────────────────────────────────────────────────
+on('GET', '/api/pipeline', (req) => {
+  const sc = req.query.get('mine') === '1' ? { sql: 's.owner_id=?', params: [req.user.id] } : scope(req.user);
+  const lanes = STAGES.map((stage) => {
+    const total = get<{ n: number }>(`SELECT COUNT(*) n FROM students s WHERE ${sc.sql} AND s.stage=?`, ...sc.params, stage)!.n;
+    const rows = all<Student>(
+      `SELECT s.*, o.name owner_name FROM students s LEFT JOIN users o ON o.id=s.owner_id WHERE ${sc.sql} AND s.stage=?
+        ORDER BY (s.waiting_since IS NULL), (s.next_due_at IS NULL), s.next_due_at, s.last_contact_at DESC LIMIT 12`, ...sc.params, stage);
+    return { stage, total, rows: rows.map(row) };
+  });
+  auditOnce(req.ctx, 'pipeline.view', 'pipeline', { detail: `${lanes.reduce((n, l) => n + l.rows.length, 0)} cards` });
+  return { lanes };
+});
+
+// ── Calendar ─────────────────────────────────────────────────────────────────────────────────────────────────────
+on('GET', '/api/calendar', (req) => {
+  const from = Number(req.query.get('from')) || dayStart();
+  const to = Math.min(Number(req.query.get('to')) || from + 7 * DAY, from + 42 * DAY);
+  const rows = all<any>(
+    `SELECT a.id,a.kind,a.start_at startAt,a.minutes,a.status,a.place,a.room_url roomUrl,a.student_id studentId,s.name,s.course
+       FROM appointments a JOIN students s ON s.id=a.student_id WHERE a.owner_id=? AND a.start_at>=? AND a.start_at<? AND a.status<>'cancelled' ORDER BY a.start_at`,
+    req.user.id, from, to);
+  auditOnce(req.ctx, 'calendar.view', String(from), { detail: `${rows.length} sessions` });
+  return { rows };
+});
+
+const KIND: Record<string, string> = { call: 'Call', video: 'Video session', visit: 'Campus visit' };
+const when = (t: number) => new Date(t).toLocaleString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+
+on('POST', '/api/appointments', (req) => {
+  req.params.id = str(req.body.studentId, 40);
+  const s = load(req);
+  const kind = ['call', 'video', 'visit'].includes(req.body.kind) ? req.body.kind : 'call';
+  const startAt = Number(req.body.startAt);
+  const minutes = [15, 30, 45, 60].includes(Number(req.body.minutes)) ? Number(req.body.minutes) : 30;
+  if (!startAt || startAt < Date.now() - DAY) throw new HttpError(400, 'bad_time');
+  const owner = s.owner_id || req.user.id;
+  const clash = get("SELECT 1 FROM appointments WHERE owner_id=? AND status<>'cancelled' AND start_at<? AND start_at+minutes*60000>?", owner, startAt + minutes * 60_000, startAt);
+  if (clash) throw new HttpError(409, 'slot_taken');
+  const id = newId('apt');
+  run('INSERT INTO appointments(id,student_id,owner_id,kind,start_at,minutes,status,place) VALUES(?,?,?,?,?,?,?,?)',
+    id, s.id, owner, kind, startAt, minutes, req.body.tentative ? 'tentative' : 'booked', str(req.body.place, 80) || null);
+  addInteraction({ studentId: s.id, channel: 'system', direction: 'internal', kind: 'system', body: `${KIND[kind]} booked for ${when(startAt)}`, actorId: req.user.id });
+  publish('queue', {});
+  return { id };
+});
+
+on('PATCH', '/api/appointments/:id', (req) => {
+  const a = get<any>('SELECT * FROM appointments WHERE id=?', req.params.id);
+  const s = a && findStudent(a.student_id);
+  if (!a || !s || !canSee(req.user, s)) throw new HttpError(404, 'not_found');
+  const status = ['booked', 'tentative', 'done', 'cancelled'].includes(req.body.status) ? req.body.status : a.status;
+  const startAt = Number(req.body.startAt) || a.start_at;
+  run('UPDATE appointments SET status=?, start_at=? WHERE id=?', status, startAt, a.id);
+  if (startAt !== a.start_at) addInteraction({ studentId: s.id, channel: 'system', direction: 'internal', kind: 'system', body: `${KIND[a.kind]} moved to ${when(startAt)}`, actorId: req.user.id });
+  if (status === 'cancelled' && a.status !== 'cancelled') addInteraction({ studentId: s.id, channel: 'system', direction: 'internal', kind: 'system', body: `${KIND[a.kind]} cancelled`, actorId: req.user.id });
+  publish('queue', {});
+});
+
+// ── Team: workload, allocation, channel health ───────────────────────────────────────────────────────────────────
+const median = (xs: number[]) => (xs.length ? [...xs].sort((a, b) => a - b)[Math.floor((xs.length - 1) / 2)] : null);
+
+on('GET', '/api/team', { roles: [...LEADS] }, (req) => {
+  const u = req.user;
+  const people = all<User>(`SELECT * FROM users WHERE role IN('counsellor','lead') ${u.role === 'lead' ? 'AND team=?' : ''} ORDER BY role DESC, name`, ...(u.role === 'lead' ? [u.team || ''] : []));
+  const now = Date.now();
+  const monthStart = new Date(new Date().getFullYear(), new Date().getMonth(), 1).getTime();
+  const replies = all<{ owner_id: string; ms: number }>('SELECT owner_id, first_out_at-created_at ms FROM students WHERE first_out_at IS NOT NULL AND created_at>?', now - 7 * DAY);
+  const counsellors = people.map((p) => {
+    const c = get<any>(
+      `SELECT SUM(stage<>'Enrolled') open, SUM(waiting_since IS NOT NULL) waiting, MIN(waiting_since) oldest,
+              SUM(waiting_since IS NULL AND next_due_at<? AND stage<>'Enrolled') overdue, SUM(enrolled_at>=?) enrolled
+         FROM students WHERE owner_id=?`, dayStart(), monthStart, p.id)!;
+    return {
+      id: p.id, name: p.name, role: p.role, status: p.status, presence: p.presence,
+      open: c.open || 0, waiting: c.waiting || 0, oldestWaitMs: c.oldest ? now - c.oldest : null, overdue: c.overdue || 0,
+      firstReplyMs: median(replies.filter((r) => r.owner_id === p.id).map((r) => r.ms)), enrolled: c.enrolled || 0,
+    };
+  });
+  const ids = new Set(people.map((p) => p.id));
+  const unassigned = all<Student>('SELECT * FROM students WHERE owner_id IS NULL ORDER BY created_at LIMIT 20').map((s) => {
+    const to = suggest(s.course, u.role === 'lead' ? u.team : null);
+    return { ...row(s), suggest: to ? { id: to.id, name: to.name } : null };
+  });
+  const waiting = all<{ owner_id: string; waiting_since: number }>('SELECT owner_id, waiting_since FROM students WHERE waiting_since IS NOT NULL').filter((w) => ids.has(w.owner_id));
+  auditOnce(req.ctx, 'team.view', 'team');
+  return {
+    figures: {
+      waiting: waiting.length, waitingOverHour: waiting.filter((w) => now - w.waiting_since > 3_600_000).length,
+      firstReplyMs: median(replies.filter((r) => ids.has(r.owner_id)).map((r) => r.ms)), firstReplyTargetMs: 15 * 60_000,
+      unassigned: unassigned.length, oldestUnassignedMs: unassigned[0] ? now - unassigned[0].createdAt : null,
+      enrolled: counsellors.reduce((n, c) => n + c.enrolled, 0),
+    },
+    counsellors, unassigned, channels: channelHealth(), autoAssign: setting('auto_assign', '1') === '1',
+    alerts: all<any>('SELECT id,kind,user_id userId,title,detail,at FROM alerts WHERE resolved_at IS NULL ORDER BY at DESC'),
+  };
+});
+
+on('POST', '/api/assign', { roles: [...LEADS] }, (req) => {
+  const targets = req.body.all ? all<Student>('SELECT * FROM students WHERE owner_id IS NULL ORDER BY created_at LIMIT 50') : [findStudent(str(req.body.studentId, 40))].filter(Boolean) as Student[];
+  if (!targets.length) throw new HttpError(404, 'not_found');
+  let done = 0;
+  for (const s of targets) {
+    if (!canSee(req.user, s)) continue;
+    const to = req.body.userId ? get<User>("SELECT * FROM users WHERE id=? AND role IN('counsellor','lead') AND status='active'", str(req.body.userId, 40)) : suggest(s.course, req.user.role === 'lead' ? req.user.team : null);
+    if (!to) continue;
+    assign(req.ctx, s, to, s.owner_id ? 'Reassigned' : 'Assigned');
+    done++;
+  }
+  return { assigned: done };
+});
+
+on('POST', '/api/team/auto-assign', { roles: ['manager'] }, (req) => {
+  setSetting('auto_assign', req.body.on ? '1' : '0');
+  audit(req.ctx, 'settings.change', { detail: `Automatic assignment ${req.body.on ? 'on' : 'off'}` });
+});
+
+on('POST', '/api/alerts/:id/resolve', { roles: [...LEADS] }, (req) => {
+  const a = get<any>('SELECT * FROM alerts WHERE id=? AND resolved_at IS NULL', req.params.id);
+  if (!a) throw new HttpError(404, 'not_found');
+  run('UPDATE alerts SET resolved_at=?, resolved_by=? WHERE id=?', Date.now(), req.user.id, a.id);
+  if (req.body.resume && a.user_id) resumeUser(a.user_id);
+  const who = a.user_id ? get<{ name: string }>('SELECT name FROM users WHERE id=?', a.user_id)?.name : null;
+  audit(req.ctx, 'alert.resolve', { type: 'user', id: a.user_id, name: who, detail: req.body.resume ? 'Reviewed · account resumed' : 'Reviewed · account stays paused' });
+  publish('alert', {});
+});
+
+// ── Access log ───────────────────────────────────────────────────────────────────────────────────────────────────
+let chain: { at: number; result: ReturnType<typeof verifyChain> } | null = null;
+const chainStatus = (fresh = false) => {
+  if (fresh || !chain || Date.now() - chain.at > 60_000) chain = { at: Date.now(), result: verifyChain() };
+  return { ...chain.result, checkedAt: chain.at };
+};
+
+on('GET', '/api/audit', { roles: [...LEADS] }, (req) => {
+  const where = ['1=1'];
+  const params: (string | number)[] = [];
+  if (req.user.role === 'lead') (where.push('(a.actor_id IS NULL OR a.actor_id IN (SELECT id FROM users WHERE team=?))'), params.push(req.user.team || ''));
+  const q = str(req.query.get('q'), 60).replace(/[%_]/g, '');
+  if (q) (where.push('(a.actor_name LIKE ? OR a.target_name LIKE ? OR a.device_label LIKE ? OR a.detail LIKE ?)'), params.push(`%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`));
+  if (req.query.get('result') === 'blocked') where.push("a.result='blocked'");
+  const person = str(req.query.get('person'), 40);
+  if (person) (where.push('a.actor_id=?'), params.push(person));
+  const action = str(req.query.get('action'), 40);
+  if (action) (where.push('a.action LIKE ?'), params.push(`${action.replace(/[%_]/g, '')}%`));
+  const days = Math.min(90, Number(req.query.get('days')) || 1);
+  (where.push('a.at>?'), params.push(days === 1 ? dayStart() : Date.now() - days * DAY));
+  const page = Math.max(1, Math.min(200, Number(req.query.get('page')) || 1));
+  const w = where.join(' AND ');
+  const total = get<{ n: number }>(`SELECT COUNT(*) n FROM audit a WHERE ${w}`, ...params)!.n;
+  const rows = all<any>(
+    `SELECT a.seq,a.at,a.actor_id actorId,a.actor_name actor,a.role,a.device_label device,a.network,a.action,a.target_id targetId,a.target_name target,a.detail,a.result
+       FROM audit a WHERE ${w} ORDER BY a.seq DESC LIMIT 50 OFFSET ?`, ...params, (page - 1) * 50);
+  return {
+    total, page, pages: Math.max(1, Math.ceil(total / 50)), rows, chain: chainStatus(),
+    people: all<any>("SELECT id,name FROM users ORDER BY name"),
+    alerts: all<any>('SELECT id,kind,user_id userId,title,detail,at FROM alerts WHERE resolved_at IS NULL ORDER BY at DESC'),
+  };
+});
+on('POST', '/api/audit/verify', { roles: [...LEADS] }, () => chainStatus(true));
+
+/** The browser reports what it stopped (copying rows, printing). The server-side limits are the real control; this adds evidence. */
+on('POST', '/api/client-event', (req) => {
+  rateLimit(`ce:${req.user.id}`, 30, 60_000);
+  const kinds: Record<string, string> = { copy: 'copy.blocked', print: 'print.blocked', export: 'export.blocked' };
+  const action = kinds[str(req.body.type, 12)];
+  if (!action) throw new HttpError(400, 'bad_event');
+  audit(req.ctx, action, { detail: str(req.body.detail, 160), blocked: true });
+});
+
+// ── Security settings (managers) ─────────────────────────────────────────────────────────────────────────────────
+on('GET', '/api/admin/security', { roles: ['manager'] }, (req) => ({
+  devices: all<any>('SELECT id,label,status,enrolled_at enrolledAt,last_seen_at lastSeenAt,user_agent userAgent FROM devices ORDER BY enrolled_at DESC'),
+  networks: [...config.officeCidrs.map((cidr) => ({ cidr, label: 'Set in configuration', fixed: true })), ...all<any>('SELECT cidr,label,added_at addedAt FROM networks ORDER BY added_at')],
+  codes: all<any>('SELECT label,created_at createdAt,expires_at expiresAt,uses_left usesLeft,adds_network addsNetwork FROM enrol_codes ORDER BY created_at DESC'),
+  rules: { viewLimit: config.viewLimit, viewWindowMinutes: config.viewWindowMs / 60_000, pageSize: config.pageSize, revealPerDay: config.revealPerDay, idleMinutes: config.idleMs / 60_000 },
+  thisDevice: req.ctx.device!.id,
+}));
+
+on('POST', '/api/admin/codes', { roles: ['manager'] }, (req) => {
+  const label = str(req.body.label, 40) || 'New device';
+  const code = token().replace(/[^A-Za-z0-9]/g, '').slice(0, 8).toUpperCase();
+  const hours = Math.max(1, Math.min(72, Number(req.body.hours) || 24));
+  run('INSERT INTO enrol_codes(code_hash,label,created_by,created_at,expires_at,uses_left,adds_network) VALUES(?,?,?,?,?,?,?)',
+    sha256(code), label, req.user.id, Date.now(), Date.now() + hours * 3_600_000, 1, req.body.addsNetwork ? 1 : 0);
+  audit(req.ctx, 'device.code', { detail: `One-time code for "${label}", valid ${hours} h` });
+  return { code, label, hours }; // shown once; only its hash is stored
+});
+
+on('POST', '/api/admin/devices/:id/revoke', { roles: ['manager'] }, (req) => {
+  const d = get<any>('SELECT * FROM devices WHERE id=?', req.params.id);
+  if (!d) throw new HttpError(404, 'not_found');
+  if (d.id === req.ctx.device!.id) throw new HttpError(409, 'own_device');
+  run("UPDATE devices SET status='revoked' WHERE id=?", d.id);
+  run('DELETE FROM sessions WHERE device_id=?', d.id);
+  forgetDeviceKey(d.id);
+  audit(req.ctx, 'device.revoke', { type: 'device', id: d.id, name: d.label });
+});
+
+on('POST', '/api/admin/networks', { roles: ['manager'] }, (req) => {
+  const cidr = str(req.body.cidr, 50);
+  if (!validCidr(cidr)) throw new HttpError(400, 'bad_cidr');
+  run('INSERT OR REPLACE INTO networks(cidr,label,added_by,added_at) VALUES(?,?,?,?)', cidr, str(req.body.label, 40) || 'Office network', req.user.id, Date.now());
+  forgetCidrs();
+  audit(req.ctx, 'network.add', { detail: cidr });
+});
+on('POST', '/api/admin/networks/remove', { roles: ['manager'] }, (req) => {
+  run('DELETE FROM networks WHERE cidr=?', str(req.body.cidr, 50));
+  forgetCidrs();
+  audit(req.ctx, 'network.remove', { detail: str(req.body.cidr, 50) });
+});
+
+// ── Gateway: provider webhooks, the simulator, live updates ──────────────────────────────────────────────────────
+on('POST', '/gateway/in/:channel', { gate: 'gateway' }, (req) => {
+  if (!CHANNELS.includes(req.params.channel as Channel)) throw new HttpError(404, 'unknown_channel');
+  return { received: receive(req.params.channel as Channel, req.body).length };
+});
+
+const FIRST = ['Aarav', 'Diya', 'Kunal', 'Ishita', 'Nikhil', 'Tara', 'Yash', 'Anaya', 'Rohit', 'Mira'];
+const LAST = ['Bhatia', 'Chopra', 'Dutta', 'Gokhale', 'Hegde', 'Kulkarni', 'Mathur', 'Pandey', 'Saxena', 'Trivedi'];
+const pick = <T,>(xs: T[]) => xs[Math.floor(Math.random() * xs.length)];
+const SAY: Record<string, string> = {
+  whatsapp: 'Hi, can you share the fee structure for this year?', sms: 'Please call me back about admissions.',
+  email: 'Hello, I would like to know the last date to apply and the documents needed.', chat: 'Is the hostel open to first-year students?',
+};
+
+/** Fires a provider-shaped webhook through the same code path a real provider would use. For demos and tests. */
+on('POST', '/api/simulate/:channel', (req) => {
+  if (!config.demo && req.user.role !== 'manager') throw new HttpError(403, 'forbidden');
+  const channel = req.params.channel as Channel;
+  if (!CHANNELS.includes(channel)) throw new HttpError(404, 'unknown_channel');
+  let who: { phone: string; email: string; name: string; studentId?: string };
+  if (req.body.studentId) {
+    req.params.id = str(req.body.studentId, 40);
+    const s = load(req);
+    who = { studentId: s.id, name: s.name, phone: s.phone_enc ? unseal(s.phone_enc) : '', email: s.email_enc ? unseal(s.email_enc) : '' };
+  } else {
+    const name = `${pick(FIRST)} ${pick(LAST)}`;
+    // Synthetic numbers start with 5, a prefix Indian mobiles do not use, so no real person can be reached.
+    who = { name, phone: `5${String(Math.floor(Math.random() * 1e9)).padStart(9, '0')}`, email: `${name.toLowerCase().replace(' ', '.')}@example.com` };
+  }
+  const payload = adapters[channel].sample(who, str(req.body.text, 500) || SAY[channel] || '');
+  const result = receive(channel, payload);
+  audit(req.ctx, 'gateway.simulate', { detail: `${adapters[channel].label} webhook`, id: result[0]?.studentId, type: 'student' });
+  return { provider: adapters[channel].provider, payload: JSON.parse(redact(JSON.stringify(payload))), result };
+});
+
+on('GET', '/api/events', (req: Req) => {
+  subscribeStaff(req.res, req.user);
+  return STREAM;
+});
+
+// ── Public website chat. Visitors are outside the office, so this is the one door that faces the internet. ──────
+// It can only add an enquiry and read replies to its own conversation.
+on('POST', '/public/chat/start', { gate: 'public' }, (req) => {
+  const ip = clientIp(req.node);
+  rateLimit(`chat:${ip}`, 12, 10 * 60_000);
+  const name = str(req.body.name, 60);
+  const phone = str(req.body.phone, 20).replace(/\D/g, '').slice(-10);
+  const text = str(req.body.text, 1000);
+  if (name.length < 2 || phone.length !== 10 || !text) throw new HttpError(400, 'bad_form');
+  if (!req.body.consent) throw new HttpError(400, 'consent_required');
+  const [r] = receive('chat', { name, phone, course: str(req.body.course, 40) || undefined, text });
+  if (r.created && req.body.contactOk) run('UPDATE students SET consent_channels=? WHERE id=?', JSON.stringify(['chat', 'call', 'whatsapp', 'sms']), r.studentId);
+  const t = token();
+  run('INSERT INTO chats(token_hash,student_id,created_at) VALUES(?,?,?)', sha256(t), r.studentId, Date.now());
+  return { token: t };
+});
+const chatStudent = (t: unknown) => get<{ student_id: string }>('SELECT student_id FROM chats WHERE token_hash=? AND created_at>?', sha256(str(t, 80)), Date.now() - DAY)?.student_id;
+on('POST', '/public/chat/send', { gate: 'public' }, (req) => {
+  const id = chatStudent(req.body.token);
+  if (!id) throw new HttpError(401, 'chat_ended');
+  rateLimit(`chatmsg:${id}`, 30, 5 * 60_000);
+  const text = str(req.body.text, 1000);
+  if (!text) throw new HttpError(400, 'empty_message');
+  receive('chat', { studentId: id, text });
+});
+on('GET', '/public/chat/stream', { gate: 'public' }, (req) => {
+  const id = chatStudent(req.query.get('token'));
+  if (!id) throw new HttpError(401, 'chat_ended');
+  subscribeVisitor(req.res, id);
+  return STREAM;
+});
