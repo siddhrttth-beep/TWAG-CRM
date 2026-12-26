@@ -84,7 +84,7 @@ on('GET', '/api/team', { roles: [...LEADS] }, (req) => {
   const people = all<User>(`SELECT * FROM users WHERE role IN('counsellor','lead') ${u.role === 'lead' ? 'AND team=?' : ''} ORDER BY role DESC, name`, ...(u.role === 'lead' ? [u.team || ''] : []));
   const now = Date.now();
   const monthStart = new Date(new Date().getFullYear(), new Date().getMonth(), 1).getTime();
-  const replies = all<{ owner_id: string; ms: number }>('SELECT owner_id, first_out_at-created_at ms FROM students WHERE first_out_at IS NOT NULL AND created_at>?', now - 7 * DAY);
+  const replies = all<{ owner_id: string; ms: number }>('SELECT owner_id, first_out_at-created_at ms FROM students WHERE first_out_at IS NOT NULL AND created_at>?', now - 45 * DAY);
   const counsellors = people.map((p) => {
     const c = get<any>(
       `SELECT SUM(stage<>'Enrolled') open, SUM(waiting_since IS NOT NULL) waiting, MIN(waiting_since) oldest,
@@ -268,6 +268,9 @@ on('GET', '/api/events', (req: Req) => {
   subscribeStaff(req.res, req.user);
   return STREAM;
 });
+
+/** The browser reads the server clock once so request signatures stay valid on machines whose clock is off. */
+on('GET', '/public/time', { gate: 'public' }, () => ({ now: Date.now() }));
 
 // ── Public website chat. Visitors are outside the office, so this is the one door that faces the internet. ──────
 // It can only add an enquiry and read replies to its own conversation.

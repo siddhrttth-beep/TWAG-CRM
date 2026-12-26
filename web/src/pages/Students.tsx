@@ -1,0 +1,110 @@
+import { Plus, Search } from 'lucide-react';
+import { useEffect, useState, type FormEvent } from 'react';
+import type { Me } from '../App';
+import { api, explain, useData } from '../lib/api';
+import { ago, due, sourceChannel, STAGES } from '../lib/fmt';
+import { Avatar, ChannelIcon, cx, Dialog, Field, go, Pages, toast } from '../lib/ui';
+import { openFrom } from './Today';
+
+type Row = { id: string; name: string; course: string | null; phone: string | null; stage: string; ownerName: string | null; ownerId: string | null; source: string | null; lastContactAt: number | null; createdAt: number; nextStep: string | null; nextDueAt: number | null; waitingSince: number | null };
+type Data = { total: number; page: number; pages: number; rows: Row[]; courses: string[] };
+
+/** What a student needs next, in three words. */
+export function nextLabel(r: { stage: string; ownerId?: string | null; waitingSince: number | null; nextDueAt: number | null }) {
+  if (r.stage === 'Enrolled') return { text: 'Enrolled', tone: 'ok' };
+  if (r.ownerId === null) return { text: 'Unassigned', tone: 'soon' };
+  if (r.waitingSince) return { text: 'Reply due', tone: Date.now() - r.waitingSince > 7_200_000 ? 'late' : 'soon' };
+  return due(r.nextDueAt);
+}
+
+export function Students({ me, query }: { me: Me; query: URLSearchParams }) {
+  const [q, setQ] = useState('');
+  const [term, setTerm] = useState('');
+  const [filter, setFilter] = useState(query.get('filter') || 'all');
+  const [stage, setStage] = useState(query.get('stage') || '');
+  const [course, setCourse] = useState('');
+  const [page, setPage] = useState(1);
+  const [adding, setAdding] = useState(false);
+  useEffect(() => { const t = setTimeout(() => { setTerm(q.trim()); setPage(1); }, 300); return () => clearTimeout(t); }, [q]);
+  const params = new URLSearchParams({ page: String(page) });
+  if (term) params.set('q', term);
+  if (filter !== 'all') params.set('filter', filter);
+  if (stage) params.set('stage', stage);
+  if (course) params.set('course', course);
+  const { data, reload } = useData<Data>(`/api/students?${params}`, ['queue']);
+  const pick = (set: (v: string) => void) => (v: string) => { set(v); setPage(1); };
+  const filters = me.role === 'counsellor' ? [] : [['all', 'All'], ['mine', 'Mine'], ['unassigned', 'Unassigned']];
+
+  return (
+    <section className="view">
+      <div className="head">
+        <h1>Students {data && <span className="num">{data.total.toLocaleString('en-IN')}</span>}</h1>
+        <div className="acts"><button className="btn primary" onClick={() => setAdding(true)}><Plus className="ic" />Add student</button></div>
+      </div>
+      <div className="filters">
+        <label className="search"><Search className="ic" /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search by name or full number" aria-label="Search students" /></label>
+        {filters.length > 0 && <div className="seg">{filters.map(([id, label]) => <button key={id} aria-pressed={filter === id} onClick={() => pick(setFilter)(id)}>{label}</button>)}</div>}
+        <select className="btn" value={stage} onChange={(e) => pick(setStage)(e.target.value)} aria-label="Stage"><option value="">Stage</option>{STAGES.map((s) => <option key={s}>{s}</option>)}</select>
+        <select className="btn" value={course} onChange={(e) => pick(setCourse)(e.target.value)} aria-label="Course"><option value="">Course</option>{data?.courses.map((c) => <option key={c}>{c}</option>)}</select>
+      </div>
+      <div className="card scroll">
+        {data && data.rows.length === 0 ? <div className="empty"><b>No students found</b>Try a different name, or clear the filters.</div> : (
+          <table className="tbl">
+            <thead><tr><th>Student</th><th>Phone</th><th>Stage</th><th>Owner</th><th>Source</th><th>Last contact</th><th>Next step</th></tr></thead>
+            <tbody>{data?.rows.map((r) => { const n = nextLabel(r); return (
+              <tr key={r.id} className="go" onClick={() => openFrom(data.rows.map((x) => x.id), r.id, 'students')}>
+                <td><span className="cell-id"><Avatar name={r.name} /><span><b>{r.name}</b><small>{r.course || 'Course not set'}</small></span></span></td>
+                <td className="mono t">{r.phone || '–'}</td>
+                <td><span className="pill">{r.stage}</span></td>
+                <td>{r.ownerName ? <span className="owner"><Avatar name={r.ownerName} size="xs" />{r.ownerName}</span> : <span className="t">Unassigned</span>}</td>
+                <td><span className="owner"><ChannelIcon channel={sourceChannel(r.source)} />{r.source || '–'}</span></td>
+                <td className="t num">{ago(r.lastContactAt || r.createdAt)}</td>
+                <td className={cx(n.tone)}>{n.text}</td>
+              </tr>
+            ); })}</tbody>
+          </table>
+        )}
+        {data && data.total > 0 && <Pages page={data.page} pages={data.pages} total={data.total} noun="students" onPage={setPage} />}
+      </div>
+      {adding && <AddStudent courses={data?.courses || []} onClose={() => setAdding(false)} onDone={(id) => { setAdding(false); reload(); go(`/student/${id}`); }} />}
+    </section>
+  );
+}
+
+const SOURCES = ['Phone call', 'Walk-in', 'Referral', 'Education fair', 'School visit'];
+
+export function AddStudent({ courses, onClose, onDone }: { courses: string[]; onClose: () => void; onDone: (id: string) => void }) {
+  const [f, setF] = useState({ name: '', phone: '', email: '', course: '', source: SOURCES[0], consent: false });
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const set = (k: string) => (e: { target: { value: string } }) => setF((x) => ({ ...x, [k]: e.target.value }));
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      const r = await api<{ id: string; existing: boolean }>('POST', '/api/students', f);
+      if (r.existing) toast('This number is already on file. Opening the existing record.');
+      onDone(r.id);
+    } catch (err) { setError(explain(err)); setBusy(false); }
+  };
+  return (
+    <Dialog title="Add student" onClose={onClose}>
+      <form onSubmit={submit}>
+        <div className="dialog-b">
+          <Field label="Full name"><input value={f.name} onChange={set('name')} required minLength={2} autoFocus /></Field>
+          <div className="two">
+            <Field label="Mobile number"><input value={f.phone} onChange={set('phone')} inputMode="numeric" pattern="[0-9 +\-]{10,15}" required /></Field>
+            <Field label="Email (optional)"><input type="email" value={f.email} onChange={set('email')} /></Field>
+          </div>
+          <div className="two">
+            <Field label="Course"><select value={f.course} onChange={set('course')}><option value="">Not decided</option>{courses.map((c) => <option key={c}>{c}</option>)}</select></Field>
+            <Field label="Source"><select value={f.source} onChange={set('source')}>{SOURCES.map((s) => <option key={s}>{s}</option>)}</select></Field>
+          </div>
+          <label className="check"><input type="checkbox" checked={f.consent} onChange={(e) => setF((x) => ({ ...x, consent: e.target.checked }))} />The student agreed to be contacted about admissions.</label>
+          {error && <p className="err" role="alert">{error}</p>}
+        </div>
+        <div className="dialog-f"><button type="button" className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={busy || !f.consent}>Add student</button></div>
+      </form>
+    </Dialog>
+  );
+}

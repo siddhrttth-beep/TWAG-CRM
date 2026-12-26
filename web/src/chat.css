@@ -1,0 +1,21 @@
+.site{background:var(--surface)}
+.site header{display:flex;align-items:baseline;gap:12px;padding:20px 32px;border-bottom:1px solid var(--line)}
+.site header b{font:700 18px/24px var(--display)}
+.site header span{font-size:13px;color:var(--text-3)}
+.site main{max-width:560px;padding:72px 32px}
+.site main h1{font-size:36px;line-height:44px;margin-bottom:16px}
+.site main p{font-size:16px;line-height:26px;color:var(--text-2)}
+.widget{position:fixed;right:24px;bottom:24px;width:min(360px,calc(100vw - 32px));max-height:calc(100vh - 48px);display:flex;flex-direction:column;gap:14px;padding:20px;border-radius:16px;background:var(--surface);box-shadow:0 0 0 1px var(--line),0 24px 60px rgba(20,20,30,.16)}
+.widget h2{font:700 16px/22px var(--display)}
+.widget form{display:flex;flex-direction:column;gap:12px}
+.widget label{display:flex;flex-direction:column;gap:6px;font-size:12px;font-weight:500;color:var(--text-2)}
+.widget input:not([type=checkbox]),.widget textarea{height:36px;padding:0 10px;border:1px solid var(--line-2);border-radius:8px;font:inherit;font-size:14px;color:var(--text);font-weight:400}
+.widget textarea{height:auto;padding:8px 10px;resize:none}
+.widget .check{flex-direction:row;align-items:flex-start;gap:10px;font-size:13px;font-weight:400}
+.widget .check input{width:16px;height:16px;margin-top:2px;accent-color:var(--text);flex:none}
+.widget .err{font-size:13px;color:var(--coral-ink)}
+.widget .btn{height:36px}
+.widget .log{display:flex;flex-direction:column;gap:10px;height:280px;overflow:auto}
+.widget .msg{max-width:84%}
+.widget #send{flex-direction:row;gap:8px}
+.widget #send input{flex:1;min-width:0}

@@ -1,4 +1,5 @@
 // Lead allocation: the lightest-loaded counsellor who is on shift, with a preference for one who handles the course.
+// Team leads take new leads only when the counsellors are clearly busier.
 import { audit } from './audit.ts';
 import { all, run, setting } from './db.ts';
 import { publish } from './sse.ts';
@@ -17,7 +18,7 @@ export function suggest(course: string | null, team?: string | null): Candidate 
   let bestScore = Infinity;
   for (const p of people) {
     const knowsCourse = !!course && (JSON.parse(p.courses || '[]') as string[]).some((c) => course.startsWith(c));
-    const score = p.load - (knowsCourse ? 8 : 0) + (p.role === 'lead' ? 10 : 0);
+    const score = p.load - (knowsCourse ? 8 : 0) + (p.role === 'lead' ? 25 : 0);
     if (score < bestScore) [best, bestScore] = [p, score];
   }
   return best;

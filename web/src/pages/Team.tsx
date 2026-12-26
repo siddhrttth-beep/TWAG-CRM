@@ -1,0 +1,98 @@
+import { TriangleAlert } from 'lucide-react';
+import { useState } from 'react';
+import type { Me } from '../App';
+import { api, explain, useData } from '../lib/api';
+import { ago, clock, span } from '../lib/fmt';
+import { Avatar, ChannelIcon, cx, Dialog, toast } from '../lib/ui';
+
+export type Alert = { id: string; kind: string; userId: string | null; title: string; detail: string; at: number };
+type Person = { id: string; name: string; role: string; status: string; presence: string; open: number; waiting: number; oldestWaitMs: number | null; overdue: number; firstReplyMs: number | null; enrolled: number };
+type Lead = { id: string; name: string; course: string | null; source: string | null; lastChannel: string | null; createdAt: number; suggest: { id: string; name: string } | null };
+type Data = {
+  figures: { waiting: number; waitingOverHour: number; firstReplyMs: number | null; firstReplyTargetMs: number; unassigned: number; oldestUnassignedMs: number | null; enrolled: number };
+  counsellors: Person[]; unassigned: Lead[]; channels: { channel: string; label: string; provider: string; mode: string; today: number }[]; autoAssign: boolean; alerts: Alert[];
+};
+
+export function AlertCard({ alert, onDone }: { alert: Alert; onDone: () => void }) {
+  const [open, setOpen] = useState(false);
+  const resolve = async (resume: boolean) => {
+    try { await api('POST', `/api/alerts/${alert.id}/resolve`, { resume }); toast(resume ? 'Account resumed.' : 'Marked as reviewed. The account stays paused.'); onDone(); }
+    catch (e) { toast(explain(e)); }
+    setOpen(false);
+  };
+  return (
+    <div className="card alert">
+      <span className="tile"><TriangleAlert className="ic" /></span>
+      <div><b>{alert.title}</b><span>{alert.detail.replace(/\.$/, '')}, at {clock(alert.at)}.</span></div>
+      <span className="sp" />
+      <button className="btn sm" onClick={() => setOpen(true)}>Review</button>
+      {open && (
+        <Dialog title={alert.title} onClose={() => setOpen(false)} footer={<><button className="btn" onClick={() => resolve(false)}>Keep paused</button><button className="btn primary" onClick={() => resolve(true)}>Resume account</button></>}>
+          <div className="dialog-b"><p className="sub">{alert.detail} The account was paused automatically and the session was ended. Check the access log before resuming.</p></div>
+        </Dialog>
+      )}
+    </div>
+  );
+}
+
+export function Team({ me }: { me: Me }) {
+  const { data, reload } = useData<Data>('/api/team', ['queue', 'alert', 'interaction']);
+  if (!data) return <section className="view" />;
+  const f = data.figures;
+  const max = Math.max(40, ...data.counsellors.map((c) => c.open));
+  const assign = async (body: object) => { try { const r = await api('POST', '/api/assign', body); toast(r.assigned === 1 ? 'Assigned.' : `${r.assigned} leads assigned.`); reload(); } catch (e) { toast(explain(e)); } };
+  const toggleAuto = async () => { await api('POST', '/api/team/auto-assign', { on: !data.autoAssign }).catch((e) => toast(explain(e))); reload(); };
+  const presence = (p: Person) => (p.status === 'paused' ? ['coral', 'Paused'] : p.presence === 'away' ? ['', 'Away'] : ['mint', 'Available']);
+
+  return (
+    <section className="view">
+      <div className="head">
+        <h1>Team</h1>
+        {me.role === 'manager' && <label className="check" style={{ alignItems: 'center' }}><input type="checkbox" checked={data.autoAssign} onChange={toggleAuto} style={{ marginTop: 0 }} />Assign new leads automatically</label>}
+      </div>
+      {data.alerts.map((a) => <AlertCard key={a.id} alert={a} onDone={reload} />)}
+      <div className="card figures">
+        <div><span>Waiting for a reply</span><b>{f.waiting}</b><small className={cx(f.waitingOverHour > 0 && 'late')}>{f.waitingOverHour} over 1 hour</small></div>
+        <div><span>First reply, median</span><b>{span(f.firstReplyMs)}</b><small>Target {span(f.firstReplyTargetMs)}</small></div>
+        <div><span>Unassigned leads</span><b>{f.unassigned}</b><small className={cx(f.unassigned > 0 && 'soon')}>{f.unassigned ? `Oldest ${span(f.oldestUnassignedMs)}` : 'None waiting'}</small></div>
+        <div><span>Enrolled this month</span><b>{f.enrolled}</b><small>Across the team</small></div>
+      </div>
+      <div className="split">
+        <div className="card scroll">
+          <div className="card-h">Counsellors</div>
+          <table className="tbl" style={{ marginTop: 6 }}>
+            <thead><tr><th>Name</th><th>Open students</th><th className="r">Waiting</th><th className="r">Oldest wait</th><th className="r">Overdue</th><th className="r">First reply</th><th className="r">Enrolled</th></tr></thead>
+            <tbody>{data.counsellors.map((p) => { const [dot, label] = presence(p); return (
+              <tr key={p.id}>
+                <td><span className="cell-id"><Avatar name={p.name} /><span><b>{p.name}</b><small className="state"><span className={cx('dot', dot)} />{label}</small></span></span></td>
+                <td className="num">{p.open}<span className="load"><i style={{ width: `${Math.round((p.open / max) * 100)}%` }} /></span></td>
+                <td className="r num">{p.waiting}</td>
+                <td className={cx('r num', p.oldestWaitMs != null && (p.oldestWaitMs > 7_200_000 ? 'late' : p.oldestWaitMs > 3_600_000 && 'soon'))}>{span(p.oldestWaitMs)}</td>
+                <td className={cx('r num', p.overdue > 3 && 'late')}>{p.overdue}</td>
+                <td className="r num">{span(p.firstReplyMs)}</td>
+                <td className="r num">{p.enrolled}</td>
+              </tr>
+            ); })}</tbody>
+          </table>
+        </div>
+        <div className="stack">
+          <div className="card">
+            <div className="card-h">Unassigned <span>{data.unassigned.length}</span><span className="sp" />{data.unassigned.length > 1 && <button className="link" onClick={() => assign({ all: true })}>Assign all</button>}</div>
+            {data.unassigned.length === 0 ? <div className="card-b"><p className="sub">Every lead has an owner.</p></div> : (
+              <div className="list">{data.unassigned.map((s) => (
+                <div className="li" key={s.id}><Avatar name={s.name} /><div><b>{s.name}</b><small><ChannelIcon channel={s.lastChannel || 'form'} />{s.course || 'Course not set'} · {ago(s.createdAt)}</small></div>
+                  <button className="btn sm" disabled={!s.suggest} onClick={() => assign({ studentId: s.id, userId: s.suggest?.id })}>{s.suggest ? `Assign to ${s.suggest.name.split(' ')[0]}` : 'No one free'}</button></div>
+              ))}</div>
+            )}
+          </div>
+          <div className="card">
+            <div className="card-h">Channels<span>Today</span></div>
+            <div className="list">{data.channels.map((c) => (
+              <div className="li chn" key={c.channel} title={`${c.provider}${c.mode === 'live' ? '' : ' · test mode'}`}><ChannelIcon channel={c.channel} /><b>{c.label}</b><small>{c.mode === 'live' || c.mode === 'built-in' ? '' : 'Test mode'}</small><span className="num">{c.today}</span><span className="dot mint" /></div>
+            ))}</div>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
