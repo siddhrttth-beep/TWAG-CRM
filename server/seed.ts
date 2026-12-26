@@ -15,7 +15,7 @@ const COURSES = ['BBA', 'MBA', 'B.Tech CSE', 'B.Tech ECE', 'BCA', 'B.Com', 'B.De
 const CITIES = ['Jaipur', 'Gurugram', 'Delhi', 'Lucknow', 'Indore', 'Chandigarh', 'Pune', 'Bhopal'];
 const CAMPAIGNS = ['Jaipur BBA drive', 'Instagram, December', 'Google search', 'School visit, Gurugram', 'Alumni referral', null];
 const STAGE_MIX: [string, number][] = [['New', 0.08], ['Contacted', 0.28], ['Counselled', 0.26], ['Applied', 0.17], ['Offer', 0.11], ['Enrolled', 0.1]];
-const STEPS = ['Call back after she speaks to her parents', 'Send the fee structure', 'Confirm the campus visit', 'Share the scholarship form', 'Send a copy of the offer letter',
+const STEPS = ['Call back after the family has discussed fees', 'Send the fee structure', 'Confirm the campus visit', 'Share the scholarship form', 'Send a copy of the offer letter',
   'Check that the documents were uploaded', 'Remind about the application deadline', 'Follow up on the hostel question'];
 
 function mulberry(seed: number) {
