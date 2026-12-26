@@ -5,7 +5,7 @@ import { api, enrol, explain } from '../lib/api';
 import { clock, shortDate } from '../lib/fmt';
 import { cx, Field } from '../lib/ui';
 
-export type GateInfo = { network: boolean; device: boolean; deviceLabel?: string; ref?: number; at?: number; offline?: boolean; demo?: { code: string; password: string } };
+export type GateInfo = { network: boolean; device: boolean; deviceLabel?: string; ip?: string; ref?: number; at?: number; offline?: boolean; demo?: { code: string; password: string } };
 
 function Card({ children }: { children: React.ReactNode }) {
   return <section className="gate on"><div className="card"><img src="/wordmark.png" alt="EduCRM" style={{ height: 16 }} />{children}</div></section>;
@@ -38,7 +38,7 @@ export function Gate({ gate, onDone }: { gate: GateInfo; onDone: () => void }) {
       {step === 'blocked' ? (<>
         <div><h1>This device can't open EduCRM</h1><p className="sub">Student data opens only on registered office devices, on the office network.</p></div>
         <div className="checks">
-          <Check ok={gate.network} title="Office network" bad="You're on an outside network." good="You're on the office network." />
+          <Check ok={gate.network} title="Office network" bad={gate.ip ? `You're on an outside network, ${gate.ip}.` : "You're on an outside network."} good="You're on the office network." />
           <Check ok={gate.device} title="Registered device" bad="This browser isn't registered." good="This browser is registered." />
         </div>
         <div className="gate-acts"><button className="btn primary" onClick={() => setStep('code')}>Enter an enrolment code</button></div>

@@ -1,0 +1,118 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 720" width="1200" height="720" font-family="Inter, 'Segoe UI', Arial, sans-serif" role="img" aria-labelledby="t d">
+  <title id="t">EduCRM architecture</title>
+  <desc id="d">Seven channels enter through one gateway. Staff browsers reach the server only through the office perimeter. Everything is stored in one database with encrypted contact fields and an append-only access log.</desc>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="#55565c"/></marker>
+    <marker id="r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="#b3402f"/></marker>
+    <style>
+      .bg{fill:#f6f6f6}.card{fill:#fff;stroke:#e3e3e6;stroke-width:1.2}.soft{fill:#f1f1f3;stroke:#e3e3e6;stroke-width:1}
+      .sky{fill:#dff1f6;stroke:#b9dde8}.mint{fill:#e2f3e8;stroke:#bfe0cb}.coral{fill:#fbe6e1;stroke:#f1c4ba}.ink{fill:#1b1b1f}
+      .h{font:700 15px 'Plus Jakarta Sans', Inter, Arial, sans-serif;fill:#1b1b1f}.b{font:600 13px Inter, Arial, sans-serif;fill:#1b1b1f}
+      .t{font:400 12px Inter, Arial, sans-serif;fill:#55565c}.w{font:600 13px Inter, Arial, sans-serif;fill:#fff}.wt{font:400 12px Inter, Arial, sans-serif;fill:#d6d6da}
+      .l{stroke:#55565c;stroke-width:1.4;fill:none}.lr{stroke:#b3402f;stroke-width:1.4;fill:none;stroke-dasharray:5 4}.cap{font:600 11px Inter, Arial, sans-serif;fill:#8a8b92;letter-spacing:.6px}
+      .red{font:600 12px Inter, Arial, sans-serif;fill:#b3402f}
+    </style>
+  </defs>
+  <rect class="bg" width="1200" height="720"/>
+
+  <!-- Channels -->
+  <text class="cap" x="40" y="44">STUDENTS REACH THE OFFICE BY</text>
+  <g>
+    <rect class="card" x="40" y="58" width="190" height="40" rx="8"/><text class="b" x="56" y="83">WhatsApp</text><text class="t" x="222" y="83" text-anchor="end">Cloud API</text>
+    <rect class="card" x="40" y="106" width="190" height="40" rx="8"/><text class="b" x="56" y="131">SMS</text><text class="t" x="222" y="131" text-anchor="end">SMS gateway</text>
+    <rect class="card" x="40" y="154" width="190" height="40" rx="8"/><text class="b" x="56" y="179">Phone calls</text><text class="t" x="222" y="179" text-anchor="end">Telephony</text>
+    <rect class="card" x="40" y="202" width="190" height="40" rx="8"/><text class="b" x="56" y="227">Email</text><text class="t" x="222" y="227" text-anchor="end">Mail webhook</text>
+    <rect class="card" x="40" y="250" width="190" height="40" rx="8"/><text class="b" x="56" y="275">Website chat</text><text class="t" x="222" y="275" text-anchor="end">Built in</text>
+    <rect class="card" x="40" y="298" width="190" height="40" rx="8"/><text class="b" x="56" y="323">Video sessions</text><text class="t" x="222" y="323" text-anchor="end">Jitsi Meet</text>
+    <rect class="card" x="40" y="346" width="190" height="40" rx="8"/><text class="b" x="56" y="371">Walk-ins</text><text class="t" x="222" y="371" text-anchor="end">Front desk</text>
+  </g>
+  <path class="l" d="M230 78H262V222H292" marker-end="url(#a)"/>
+  <path class="l" d="M230 126H262"/><path class="l" d="M230 174H262"/><path class="l" d="M230 222H262"/>
+  <path class="l" d="M230 270H262V222"/><path class="l" d="M230 318H262V270"/><path class="l" d="M230 366H262V318"/>
+
+  <!-- Server -->
+  <rect class="card" x="294" y="58" width="560" height="470" rx="12"/>
+  <text class="h" x="314" y="88">EduCRM server</text><text class="t" x="834" y="88" text-anchor="end">Node.js, no third-party packages</text>
+
+  <rect class="sky" x="314" y="150" width="200" height="146" rx="10" stroke-width="1.2"/>
+  <text class="b" x="330" y="176">Channel gateway</text>
+  <text class="t" x="330" y="198">One way in, one way out.</text>
+  <text class="t" x="330" y="218">Each provider has an adapter;</text>
+  <text class="t" x="330" y="236">every event becomes a timeline</text>
+  <text class="t" x="330" y="254">entry on the right student.</text>
+  <text class="t" x="330" y="280">Staff message by student ID.</text>
+
+  <rect class="ink" x="574" y="110" width="260" height="126" rx="10"/>
+  <text class="w" x="590" y="136">Office perimeter</text>
+  <text class="wt" x="590" y="160">1  Request comes from an office network</text>
+  <text class="wt" x="590" y="180">2  Signed by a registered device key</text>
+  <text class="wt" x="590" y="200">3  Session is bound to that device</text>
+  <text class="wt" x="590" y="220">Anything else is refused and logged</text>
+
+  <rect class="soft" x="574" y="254" width="260" height="112" rx="10"/>
+  <text class="b" x="590" y="280">Access rules</text>
+  <text class="t" x="590" y="302">Role decides which students open.</text>
+  <text class="t" x="590" y="320">Contacts leave the server masked.</text>
+  <text class="t" x="590" y="338">25 rows a page, no export, and a</text>
+  <text class="t" x="590" y="356">pause after 40 records in 10 minutes.</text>
+
+  <rect class="soft" x="314" y="388" width="250" height="120" rx="10"/>
+  <text class="b" x="330" y="414">Work screens</text>
+  <text class="t" x="330" y="436">Today queue, students, one timeline,</text>
+  <text class="t" x="330" y="454">pipeline, calendar, team view,</text>
+  <text class="t" x="330" y="472">lead allocation, front desk.</text>
+  <text class="t" x="330" y="494">Live updates over one stream.</text>
+
+  <rect class="mint" x="584" y="388" width="250" height="120" rx="10" stroke-width="1.2"/>
+  <text class="b" x="600" y="414">Access log</text>
+  <text class="t" x="600" y="436">Every view, send, reveal and refusal.</text>
+  <text class="t" x="600" y="454">Each entry carries the hash of the one</text>
+  <text class="t" x="600" y="472">before it; the database rejects edits</text>
+  <text class="t" x="600" y="490">and deletes, so tampering shows.</text>
+
+  <path class="l" d="M414 296V386" marker-end="url(#a)"/>
+  <path class="l" d="M704 236V252" marker-end="url(#a)"/>
+  <path class="l" d="M674 366V386" marker-end="url(#a)"/>
+  <path class="l" d="M574 310H516" marker-end="url(#a)"/>
+
+  <!-- Database -->
+  <rect class="card" x="294" y="560" width="560" height="120" rx="12"/>
+  <text class="h" x="314" y="590">One database (SQLite file on the office's own server)</text>
+  <text class="t" x="314" y="614">Phone numbers and emails are encrypted (AES-256-GCM) and searched through a keyed index.</text>
+  <text class="t" x="314" y="634">Students, timeline, sessions, devices, networks, alerts. Access log is append-only.</text>
+  <text class="t" x="314" y="654">Keys come from the environment. Seed data is synthetic.</text>
+  <path class="l" d="M574 528V558" marker-end="url(#a)" marker-start="url(#a)"/>
+
+  <!-- Staff -->
+  <text class="cap" x="910" y="44">STAFF</text>
+  <rect class="card" x="910" y="58" width="250" height="178" rx="12"/>
+  <text class="h" x="928" y="88">Office browser</text>
+  <text class="t" x="928" y="112">React app served by the server.</text>
+  <text class="t" x="928" y="134">The device key is made in the</text>
+  <text class="t" x="928" y="152">browser and cannot be exported.</text>
+  <text class="t" x="928" y="174">Every request is signed with it.</text>
+  <text class="t" x="928" y="196">Shows 52••• ••545, never the</text>
+  <text class="t" x="928" y="214">full number.</text>
+  <path class="l" d="M908 150H836" marker-end="url(#a)" marker-start="url(#a)"/>
+
+  <rect class="coral" x="910" y="262" width="250" height="104" rx="12" stroke-width="1.2"/>
+  <text class="b" x="928" y="290">Any other device or network</text>
+  <text class="t" x="928" y="312">Home laptop, phone, copied</text>
+  <text class="t" x="928" y="330">cookie, replayed request.</text>
+  <text class="red" x="928" y="352">Refused and written to the log</text>
+  <path class="lr" d="M908 314H872V200H836" marker-end="url(#r)"/>
+
+  <rect class="card" x="910" y="392" width="250" height="136" rx="12"/>
+  <text class="h" x="928" y="422">Roles</text>
+  <text class="t" x="928" y="446">Counsellor: own students</text>
+  <text class="t" x="928" y="466">Team lead: team, allocation, alerts</text>
+  <text class="t" x="928" y="486">Manager: all, devices, reveals</text>
+  <text class="t" x="928" y="506">Front desk: walk-in form only</text>
+
+  <rect class="card" x="910" y="560" width="250" height="120" rx="12"/>
+  <text class="h" x="928" y="590">Public website</text>
+  <text class="t" x="928" y="614">The chat widget can add an</text>
+  <text class="t" x="928" y="632">enquiry and read its own replies.</text>
+  <text class="t" x="928" y="652">It can read nothing else.</text>
+  <text class="t" x="928" y="670">Arrives as the Website chat channel.</text>
+</svg>

@@ -1,5 +1,7 @@
 /* Working-app additions to the design system: forms, dialogs, menus, and states the static design did not need. */
 #root{height:100%}
+.wm{position:sticky;top:0;height:100vh;margin-bottom:-100vh;pointer-events:none;z-index:5;background-repeat:repeat}
+@media print{.wm{display:none}}
 .view{display:flex}
 .device span:not(.dot){white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .device{width:100%;text-align:left}

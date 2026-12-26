@@ -29,7 +29,7 @@ export const config = {
   demoPassword: process.env.EDUCRM_DEMO_PASSWORD || 'Nova-Demo-2026',
   demoEnrolCode: process.env.EDUCRM_DEMO_ENROL_CODE || 'OFFICE-2026',
   officeCidrs: list(process.env.EDUCRM_OFFICE_CIDRS), // e.g. "10.0.0.0/8,203.0.113.7"
-  ipHeader: (process.env.EDUCRM_IP_HEADER || '').toLowerCase(), // set only behind a trusted proxy, e.g. "x-forwarded-for"
+  ipHeaders: list(process.env.EDUCRM_IP_HEADER).map((h) => h.toLowerCase()), // set only behind a trusted proxy, e.g. "cf-connecting-ip" or "x-forwarded-for"
   trustedHops: Number(process.env.EDUCRM_TRUSTED_HOPS || 1),
   pageSize: 25,
   viewLimit: { counsellor: 40, frontdesk: 10, lead: 120, manager: 120 } as Record<string, number>,

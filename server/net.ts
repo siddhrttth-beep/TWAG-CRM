@@ -49,10 +49,18 @@ export function validCidr(cidr: string): boolean {
 /** The caller's address. A forwarding header is read only when the deployment says a trusted proxy sets it. */
 export function clientIp(req: IncomingMessage): string {
   const direct = (req.socket.remoteAddress || '').replace(/^::ffff:/, '');
-  if (!config.ipHeader) return direct;
-  const hops = String(req.headers[config.ipHeader] || '').split(',').map((s) => s.trim()).filter(Boolean);
-  return hops[Math.max(0, hops.length - config.trustedHops)] || direct;
+  for (const name of config.ipHeaders) {
+    const hops = String(req.headers[name] || '').split(',').map((s) => s.trim()).filter(Boolean);
+    // X-Forwarded-For is a chain that any client can prepend to, so it is read from the trusted end.
+    // A header the edge sets itself (for example CF-Connecting-IP) carries exactly one address.
+    const ip = name === 'x-forwarded-for' ? hops[Math.max(0, hops.length - config.trustedHops)] : hops[0];
+    if (ip && parse(ip)) return ip.replace(/^::ffff:/, '');
+  }
+  return direct;
 }
+
+/** The network a single address belongs to when it is added on its own: the address itself, or the /64 of an IPv6 line. */
+export const networkOf = (ip: string) => (ip.includes(':') ? `${ip}/64` : ip);
 
 let cached: { at: number; cidrs: string[] } = { at: 0, cidrs: [] };
 export function officeCidrs(): string[] {

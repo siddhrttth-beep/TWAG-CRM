@@ -8,6 +8,6 @@
     "start": "node --disable-warning=ExperimentalWarning server/index.ts",
     "dev": "node --disable-warning=ExperimentalWarning --watch server/index.ts",
     "seed": "node --disable-warning=ExperimentalWarning server/seed.ts",
-    "test": "node --disable-warning=ExperimentalWarning --test test/api.test.ts"
+    "test": "node --disable-warning=ExperimentalWarning --test test/api.test.ts test/net.test.ts"
   }
 }

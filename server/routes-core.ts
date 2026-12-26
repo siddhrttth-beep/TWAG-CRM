@@ -6,7 +6,7 @@ import { blind, checkPassword, hashPassword, newId, normEmail, sha256, token, un
 import { all, get, run } from './db.ts';
 import { endCall, placeCall, send, startVideo } from './gateway.ts';
 import { on, type Req } from './http.ts';
-import { forgetCidrs } from './net.ts';
+import { forgetCidrs, networkOf } from './net.ts';
 import { deny } from './perimeter.ts';
 import { demoAutoResume, guardStudentView, loginAllowed, loginFailed, loginOk, pauseUser, rateLimit, revealsToday } from './policy.ts';
 import { publish } from './sse.ts';
@@ -44,7 +44,7 @@ on('GET', '/api/gate', { gate: 'open' }, (req) => {
   if (ins.network && ins.device) return { network: true, device: true, deviceLabel: ins.ctx.device!.label, demo };
   let ref = 0;
   try { deny(ins, 'Opened the app'); } catch (e) { ref = Number((e as HttpError).extra.ref); }
-  return { network: ins.network, device: ins.device, ref, at: Date.now(), demo };
+  return { network: ins.network, device: ins.device, ip: ins.ctx.ip, ref, at: Date.now(), demo };
 });
 
 on('POST', '/api/gate/enrol', { gate: 'open' }, (req) => {
@@ -62,7 +62,7 @@ on('POST', '/api/gate/enrol', { gate: 'open' }, (req) => {
       audit(req.ctx, 'device.enrol', { detail: 'Outside the office network', blocked: true, actor: 'Unregistered device' });
       throw new HttpError(403, 'outside_network');
     }
-    run('INSERT OR IGNORE INTO networks(cidr,label,added_by,added_at) VALUES(?,?,?,?)', req.ctx.ip, `Added with code "${code.label}"`, code.created_by, Date.now());
+    run('INSERT OR IGNORE INTO networks(cidr,label,added_by,added_at) VALUES(?,?,?,?)', networkOf(req.ctx.ip), `Added with code "${code.label}"`, code.created_by, Date.now());
     forgetCidrs();
     req.ctx.office = true;
     audit(req.ctx, 'network.add', { detail: `${req.ctx.ip} · code "${code.label}"`, actor: 'Enrolment code' });

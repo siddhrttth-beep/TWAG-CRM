@@ -85,6 +85,13 @@ export function App() {
   return <>{screen}<Toasts /></>;
 }
 
+/** A faint, repeating name-and-device mark on screens that show student details, so a photo of the screen names its source. */
+const watermark = (text: string) => {
+  const safe = text.replace(/[<>&"']/g, '');
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="420" height="260"><text x="20" y="150" transform="rotate(-22 210 130)" font-family="Inter,Arial,sans-serif" font-size="13" fill="#000" fill-opacity=".04">${safe} · ${new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}</text></svg>`;
+  return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
+};
+
 function Shell({ me: first, onSignOut }: { me: Me; onSignOut: () => void }) {
   const route = useRoute();
   const { data: fresh, reload } = useData<Me>('/api/me', ['queue', 'alert']);
@@ -138,6 +145,7 @@ function Shell({ me: first, onSignOut }: { me: Me; onSignOut: () => void }) {
         </div>
       </aside>
       <main className="main" key={view + route.param}>
+        {(view === 'students' || view === 'student') && <div className="wm" aria-hidden="true" style={{ backgroundImage: watermark(`${me.name} · ${me.device}`) }} />}
         {view === 'today' && <Today me={me} />}
         {view === 'students' && <Students me={me} query={route.query} />}
         {view === 'student' && <Student me={me} id={route.param} />}
