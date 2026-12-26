@@ -1,0 +1,143 @@
+# EduCRM
+
+A CRM for college admission offices, built for the NOVA '26 AI Hackathon case set by TAWG Creatology.
+
+It does the two things the case requires:
+
+1. **No data leaves the office.** Student data opens only on a registered office device on an office network. Contacts stay masked, there is no export, and every view is logged.
+2. **One CRM for every channel.** Calls, WhatsApp, SMS, email, website chat, video sessions and walk-ins all pass through one gateway and land on one student timeline.
+
+It also covers lead capture and allocation, the counselling pipeline, a session calendar, and separate views for counsellors, team leads, managers and the front desk.
+
+![Architecture](docs/architecture.png)
+
+## Try it in two minutes
+
+1. Open the live link. You will be **refused**: your device is not registered and you are not on an office network. The attempt is written to the access log.
+2. Choose **Enter an enrolment code** and use the reviewer code shown on the page (`OFFICE-2026`). This registers your browser and adds your network as an office network, which is what an administrator does for a real office.
+3. Sign in with a test account. The sign-in page fills these in for you.
+
+| Role | Email | Password |
+|---|---|---|
+| Counsellor | `counsellor@educrm.test` | `Nova-Demo-2026` |
+| Team lead | `lead@educrm.test` | `Nova-Demo-2026` |
+| Manager | `manager@educrm.test` | `Nova-Demo-2026` |
+| Front desk | `frontdesk@educrm.test` | `Nova-Demo-2026` |
+
+These are test accounts on synthetic data. The code and password appear on screen only while demo mode is on (`EDUCRM_DEMO=1`).
+
+Things worth trying:
+
+- **Counsellor:** open **Today**, press **Start queue**, reply on WhatsApp, place a call, set the next step. Use **Channel simulator** in the sidebar to fire an inbound message on each channel and watch it land on the timeline.
+- **Website chat:** open `/chat.html` in a private window, start a chat, and answer it from the student's record.
+- **Team lead:** open **Team** to assign new leads and review the paused account. Open **Access log** and choose **Blocked**.
+- **Manager:** open a student and reveal the phone number (a reason is required, and it is logged). Open **Devices** to issue a one-time code or revoke a device; the revoked browser is locked out on its next click.
+- **Try to get data out:** select a list and copy it, open the link in another browser, or open more than 40 student records in ten minutes as a counsellor.
+
+## How each requirement is met
+
+| The case asks for | What EduCRM does | Where |
+|---|---|---|
+| Only registered office devices | Each browser makes a signing key that cannot be exported and signs every request with it. The server checks the signature, a timestamp and a one-time number, so a copied cookie or a replayed request is refused. | `server/perimeter.ts`, `web/src/lib/api.ts` |
+| Only on the office network | Requests must come from a listed office network (IPv4 or IPv6 ranges). | `server/net.ts` |
+| Contacts stay masked | Phone numbers and emails are encrypted in the database (AES-256-GCM). The server sends only `52••• ••545`. Staff call and message by student ID; the number is filled in on the server. A manager can reveal one for 20 seconds with a reason, five times a day. | `server/crypto.ts`, `server/students.ts`, `server/gateway.ts` |
+| Bulk export is blocked | There is no export or download route. Lists come 25 rows at a time. A counsellor who opens more than 40 records in ten minutes is paused and the team lead is alerted. Copying more than a few lines and printing are blocked and logged. Screens with student details carry a faint name-and-device watermark. | `server/policy.ts`, `web/src/App.tsx` |
+| Every view is logged | Every view, send, reveal, sign-in and refusal is written to an access log. Each entry carries the hash of the previous one, and the database rejects edits and deletes, so tampering is detectable. | `server/audit.ts`, `server/db.ts` |
+| Every channel in one timeline | One `receive()` and one `send()` for all seven channels, with an adapter per provider. An inbound event finds its student by phone or email, or creates and assigns a new lead. | `server/gateway.ts` |
+| Lead capture and allocation | New leads go to the least-loaded counsellor on shift, with preference for one who handles the course. A team lead can assign by hand or all at once. | `server/allocate.ts` |
+| Pipeline and roles | Six stages from New to Enrolled; drag cards between stages. Counsellors see their own students, team leads their team, managers everything, the front desk only the walk-in form. | `server/routes-team.ts`, `server/policy.ts` |
+| Consent | Messages go only on channels the student agreed to. Consent can be changed, and a student's personal data can be erased on request. | `server/gateway.ts`, `server/routes-core.ts` |
+
+The one-page security note is in [`docs/security-note.md`](docs/security-note.md), the cost sheet in [`docs/cost-per-seat.md`](docs/cost-per-seat.md) and the stack brief in [`docs/tech-stack.md`](docs/tech-stack.md).
+
+## Run it
+
+Needs Node.js 22.18 or newer. The server has no third-party packages; only the web app has build-time dependencies.
+
+```bash
+cd web && npm ci && npm run build && cd ..
+npm start                # http://localhost:8080
+npm test                 # 20 server tests
+```
+
+The first start creates the database in `data/`, generates the encryption keys there, and loads the synthetic data. In demo mode the sample students are rebuilt once a day so the queues and calendar stay current; devices, networks and the access log are kept.
+
+With Docker:
+
+```bash
+docker build -t educrm . && docker run -p 8080:8080 -v educrm-data:/data educrm
+```
+
+`render.yaml` deploys the same image on Render.
+
+## Settings
+
+| Variable | Purpose | Default |
+|---|---|---|
+| `PORT` | Port to listen on | `8080` |
+| `EDUCRM_DATA_DIR` | Folder for the database and generated keys | `./data` |
+| `EDUCRM_OFFICE_CIDRS` | Office networks, comma separated, for example `203.0.113.0/24` | none |
+| `EDUCRM_IP_HEADER` | Header that carries the visitor's address when the server sits behind a proxy, for example `cf-connecting-ip` or `x-forwarded-for`. Leave unset when there is no proxy. | none |
+| `EDUCRM_TRUSTED_HOPS` | How many proxies add to `x-forwarded-for` | `1` |
+| `EDUCRM_DEMO` | `1` shows the reviewer code, test accounts and channel simulator. Set `0` for a real office. | `1` |
+| `EDUCRM_DATA_KEY`, `EDUCRM_INDEX_KEY` | Base64 32-byte keys for contact encryption and look-up. Generated into the data folder if unset. | generated |
+| `EDUCRM_GATEWAY_KEY` | Shared secret that provider webhooks must send in `x-gateway-key` | generated |
+| `WHATSAPP_TOKEN`, `WHATSAPP_PHONE_ID` | Turns on live sending through the WhatsApp Cloud API | unset |
+
+No keys or passwords are stored in the code. The only credentials in the repository are the test accounts above.
+
+## Connecting providers
+
+Each provider posts its own webhook format to `POST /gateway/in/<channel>` with the gateway key. The adapters accept:
+
+| Channel | Format accepted | Outbound |
+|---|---|---|
+| `whatsapp` | WhatsApp Cloud API webhook (messages and delivery statuses) | Cloud API `messages` call, live when the two WhatsApp variables are set |
+| `sms` | Form fields `From`, `Body`, `MessageSid` | Request built per message; provider call is simulated |
+| `call` | Call events with `CallSid`, `CallFrom`, `CallType`, `DialCallDuration` | Click-to-call that bridges the counsellor's desk line to the student; simulated |
+| `email` | Inbound-parse fields `from`, `subject`, `text` | Simulated |
+| `chat` | Built in (`/chat.html`) | Live |
+| `video` | Jitsi Meet room per session | Live link |
+| `walkin` | Front desk form | Live |
+
+Website chat, video and walk-ins work fully with no provider. WhatsApp, SMS, calls and email run in **test mode** unless provider keys are set: messages are stored, shown on the timeline and given delivery receipts by a timer, but nothing is sent to a real phone. The Team screen shows which channels are in test mode. The WhatsApp live path is written to Meta's documented format but has not been run against a real WhatsApp Business account.
+
+## Layout
+
+```
+server/      Node.js server (TypeScript, run directly by Node)
+  perimeter.ts   network + device + session checks
+  policy.ts      roles, view limits, sign-in throttling
+  crypto.ts      encryption, masking, password hashing
+  audit.ts       hash-chained access log
+  gateway.ts     the seven channel adapters, send and receive
+  allocate.ts    lead allocation
+  routes-*.ts    API
+  seed.ts        synthetic data
+web/         React app (Vite) and the public chat page
+test/        end-to-end server tests
+docs/        architecture diagram, security note, cost sheet, stack brief
+```
+
+## Data
+
+All data is synthetic. Names are generated from common first and last names, phone numbers start with 5 (not a valid Indian mobile prefix) and emails use `example.com`. No real person's data and no material from the partner company is in this repository.
+
+## Limits to know about
+
+- A browser cannot stop someone photographing a screen. Masking means there is little worth photographing, and the watermark names the account and device.
+- The device key lives in the browser profile. Clearing site data means registering again. It cannot be read by scripts, but a full copy of an unlocked computer's disk is outside what it protects, so office computers should use disk encryption and their own logins.
+- One server and one SQLite file suit a single office. Several offices would move the same schema to PostgreSQL.
+- Real call audio needs a telephony provider; in test mode a call is a timed entry with notes.
+
+## Credits
+
+- **AI tool used:** Claude Code (Anthropic) was used to plan, write and test this project.
+- **Runtime:** [Node.js](https://nodejs.org) 22, including its built-in SQLite, HTTP and crypto modules.
+- **Web app:** [React](https://react.dev) 18 (MIT), [Vite](https://vitejs.dev) 5 (MIT), [TypeScript](https://www.typescriptlang.org) (Apache-2.0).
+- **Icons:** [Lucide](https://lucide.dev) (ISC). The WhatsApp glyph is from [Simple Icons](https://simpleicons.org) (CC0).
+- **Fonts:** [Inter](https://rsms.me/inter/), [Plus Jakarta Sans](https://github.com/tokotype/PlusJakartaSans) and [JetBrains Mono](https://www.jetbrains.com/lp/mono/), all under the SIL Open Font License, bundled through [Fontsource](https://fontsource.org).
+- **Video sessions:** [Jitsi Meet](https://jitsi.org) (Apache-2.0).
+- **Logo:** supplied by the entrant.
+
+No code, template or data from any other person or project is included.
