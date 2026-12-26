@@ -257,7 +257,7 @@ function Conversation({ data, id, reload, onVisit }: { data: Data; id: string; r
             <input value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Call notes" aria-label="Call notes" autoFocus />
             <button className="btn sm primary" onClick={endCall}>End call</button></div>
         )}
-        <div className="bar" role="group" aria-label="Reply channel">
+        <div className={cx('bar', options.length > 4 && 'many')} role="group" aria-label="Reply channel">
           {options.map(([c, label]) => { const off = c !== 'note' && c !== 'chat' && !allowed(c); return (
             <button key={c} className="ch" aria-pressed={channel === c} aria-label={label} disabled={off} title={off ? `No consent for ${label}` : label} onClick={() => { setChannel(c); box.current?.focus(); }}><ChannelIcon channel={c} /><span className="lbl">{label}</span></button>
           ); })}

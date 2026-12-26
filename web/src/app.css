@@ -37,7 +37,7 @@ select.btn{appearance:none;padding-right:30px;background-image:url("data:image/s
 
 /* dialogs, menus, toasts */
 .scrim{position:fixed;inset:0;z-index:30;background:rgba(20,20,30,.28);display:grid;place-items:center;padding:24px}
-.dialog{width:min(100%,440px);max-height:calc(100vh - 48px);display:flex;flex-direction:column;background:var(--surface);border-radius:14px;box-shadow:0 0 0 1px var(--line),0 24px 60px rgba(20,20,30,.2)}
+.dialog{white-space:normal;text-align:left;width:min(100%,440px);max-height:calc(100vh - 48px);display:flex;flex-direction:column;background:var(--surface);border-radius:14px;box-shadow:0 0 0 1px var(--line),0 24px 60px rgba(20,20,30,.2)}
 .dialog.wide{width:min(100%,560px)}
 .dialog-h{display:flex;align-items:center;justify-content:space-between;padding:16px 16px 0 20px}
 .dialog h2{font:700 16px/22px var(--display)}

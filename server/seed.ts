@@ -210,7 +210,7 @@ function seedData() {
     [14, ctx('u_lead', 'Desk 07'), 'students.search', { detail: '"sharma" · 6 results' }],
     [21, ctx('u_desk', 'Front desk 1'), 'student.create', { type: 'student', id: someone[0]?.id, name: someone[0]?.name, detail: 'Walk-in' }],
     [33, ctx('u_manager', 'Desk 01'), 'contact.reveal', { type: 'student', id: someone[1]?.id, name: someone[1]?.name, detail: 'Revealed phone · Reason: fee refund call' }],
-    [41, ctx('u_c2', 'Desk 11'), 'copy.blocked', { detail: 'Tried to copy 120 rows from the student list', blocked: true }],
+    [41, ctx('u_c2', 'Desk 11'), 'copy.blocked', { detail: '120 lines from the students screen', blocked: true }],
     [48, ctx('u_c5', 'Desk 12'), 'student.view', { type: 'student', id: someone[2]?.id, name: someone[2]?.name, detail: 'Record 41 in 10 minutes', blocked: true }],
     [60, { ip: '106.51.0.77', office: false, device: null, user: null }, 'access.denied', { detail: 'Outside the office network · Device not registered (Opened the app)', blocked: true }],
   ];

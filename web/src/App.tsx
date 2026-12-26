@@ -68,7 +68,7 @@ export function App() {
       if (text.length < 160 && text.split('\n').length < 4) return;
       e.preventDefault();
       toast('Copying lists is turned off. This was logged.');
-      api('POST', '/api/client-event', { type: 'copy', detail: `Tried to copy ${text.split('\n').length} lines from ${location.hash.replace(/^#\/?/, '').split('/')[0] || 'the app'}` }).catch(() => {});
+      api('POST', '/api/client-event', { type: 'copy', detail: `${text.split('\n').length} lines from the ${location.hash.replace(/^#\/?/, '').split('/')[0] || 'app'} screen` }).catch(() => {});
     };
     const onPrint = () => { api('POST', '/api/client-event', { type: 'print', detail: 'Tried to print or save the page' }).catch(() => {}); };
     document.addEventListener('copy', onCopy);
