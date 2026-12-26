@@ -208,9 +208,10 @@ export function endCall(ctx: Ctx, interactionId: string, seconds: number, notes:
   publish('interaction', { studentId: i.student_id });
 }
 
-/** Video session on Jitsi Meet (free, open source). The join link goes to the student through the gateway. */
+/** Video session on Jitsi Meet (open source). The join link goes to the student through the gateway.
+ *  JITSI_URL points at the office's own Jitsi server; the public service is the fallback for demos only. */
 export function startVideo(ctx: Ctx, s: Student) {
-  const room = `https://meet.jit.si/educrm-${token().slice(0, 14)}`;
+  const room = `${(env('JITSI_URL') || 'https://meet.jit.si').replace(/\/+$/, '')}/educrm-${token().slice(0, 14)}`;
   const consent = JSON.parse(s.consent_channels || '[]') as string[];
   const via = (['whatsapp', 'sms'] as Channel[]).find((c) => consent.includes(c) && s.phone_enc);
   if (via) send(ctx, s, via, `Your counsellor has started a video session. Join here: ${room}`);

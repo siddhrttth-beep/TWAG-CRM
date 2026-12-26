@@ -25,8 +25,8 @@ A device is enrolled with a one-time code issued by a manager, and can be revoke
 
 - No export, download or print route exists. Lists arrive 25 rows at a time.
 - A counsellor who opens more than 40 records in 10 minutes is paused at once, and the team lead gets an alert to review and resume.
-- Copying more than a couple of lines, and printing, are blocked in the app and logged. Screens with student details carry a faint watermark of the account, device and date.
-- A strict Content Security Policy allows scripts, styles, fonts and connections from the app's own origin only, so no third-party script can read a page.
+- Copying more than three lines, and printing, are blocked in the app and logged. Screens with student details carry a faint watermark of the account, device and date.
+- A strict Content Security Policy allows scripts, fonts and connections from the app's own origin only, so no third-party script can read a page.
 
 ## 4. The record of who saw what
 

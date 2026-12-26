@@ -83,6 +83,7 @@ docker build -t educrm . && docker run -p 8080:8080 -v educrm-data:/data educrm
 | `EDUCRM_DATA_KEY`, `EDUCRM_INDEX_KEY` | Base64 32-byte keys for contact encryption and look-up. Generated into the data folder if unset. | generated |
 | `EDUCRM_GATEWAY_KEY` | Shared secret that provider webhooks must send in `x-gateway-key` | generated |
 | `WHATSAPP_TOKEN`, `WHATSAPP_PHONE_ID` | Turns on live sending through the WhatsApp Cloud API | unset |
+| `JITSI_URL` | Address of the office's own Jitsi Meet server for video sessions | `https://meet.jit.si` |
 
 No keys or passwords are stored in the code. The only credentials in the repository are the test accounts above.
 
@@ -97,7 +98,7 @@ Each provider posts its own webhook format to `POST /gateway/in/<channel>` with 
 | `call` | Call events with `CallSid`, `CallFrom`, `CallType`, `DialCallDuration` | Click-to-call that bridges the counsellor's desk line to the student; simulated |
 | `email` | Inbound-parse fields `from`, `subject`, `text` | Simulated |
 | `chat` | Built in (`/chat.html`) | Live |
-| `video` | Jitsi Meet room per session | Live link |
+| `video` | Jitsi Meet room per session | Live link, sent to the student on WhatsApp or SMS |
 | `walkin` | Front desk form | Live |
 
 Website chat, video and walk-ins work fully with no provider. WhatsApp, SMS, calls and email run in **test mode** unless provider keys are set: messages are stored, shown on the timeline and given delivery receipts by a timer, but nothing is sent to a real phone. The Team screen shows which channels are in test mode. The WhatsApp live path is written to Meta's documented format but has not been run against a real WhatsApp Business account.
@@ -129,6 +130,7 @@ All data is synthetic. Names are generated from common first and last names, pho
 - The device key lives in the browser profile. Clearing site data means registering again. It cannot be read by scripts, but a full copy of an unlocked computer's disk is outside what it protects, so office computers should use disk encryption and their own logins.
 - One server and one SQLite file suit a single office. Several offices would move the same schema to PostgreSQL.
 - Real call audio needs a telephony provider; in test mode a call is a timed entry with notes.
+- Video uses the public `meet.jit.si` service by default, where the host signs in to open a room and which Jitsi does not intend for production use. An office should run its own Jitsi Meet server (free, Apache-2.0) and set `JITSI_URL`; the cost sheet includes that server.
 
 ## Credits
 
