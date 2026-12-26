@@ -164,7 +164,7 @@ function seedData() {
     }
     if (depth === 0 && (via === 'call' || via === 'walkin')) run('UPDATE students SET next_step=?, next_due_at=? WHERE id=?', 'Call to introduce yourself', startOfDay(now) + 17 * HOUR, s.id);
     else if (depth < 5 && r() < 0.92) {
-      const due = r() < 0.07 ? now - (0.5 + r() * 2) * DAY : r() < 0.5 ? startOfDay(now) + (9 + r() * 9) * HOUR : now + (1 + r() * 5) * DAY;
+      const due = r() < 0.07 ? now - (0.5 + r() * 2) * DAY : r() < 0.3 ? startOfDay(now) + (9 + r() * 9) * HOUR : now + (1 + r() * 5) * DAY;
       run('UPDATE students SET next_step=?, next_due_at=? WHERE id=?', pick(STEPS), Math.round(due / (15 * MIN)) * 15 * MIN, s.id);
     }
   }

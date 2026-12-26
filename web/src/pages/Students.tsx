@@ -18,6 +18,7 @@ export function nextLabel(r: { stage: string; ownerId?: string | null; waitingSi
 }
 
 export function Students({ me, query }: { me: Me; query: URLSearchParams }) {
+  const team = me.role !== 'counsellor';
   const [q, setQ] = useState('');
   const [term, setTerm] = useState('');
   const [filter, setFilter] = useState(query.get('filter') || 'all');
@@ -50,13 +51,13 @@ export function Students({ me, query }: { me: Me; query: URLSearchParams }) {
       <div className="card scroll">
         {data && data.rows.length === 0 ? <div className="empty"><b>No students found</b>Try a different name, or clear the filters.</div> : (
           <table className="tbl">
-            <thead><tr><th>Student</th><th>Phone</th><th>Stage</th><th>Owner</th><th>Source</th><th>Last contact</th><th>Next step</th></tr></thead>
+            <thead><tr><th>Student</th><th>Phone</th><th>Stage</th>{team && <th>Owner</th>}<th>Source</th><th>Last contact</th><th>Next step</th></tr></thead>
             <tbody>{data?.rows.map((r) => { const n = nextLabel(r); return (
               <tr key={r.id} className="go" onClick={() => openFrom(data.rows.map((x) => x.id), r.id, 'students')}>
                 <td><span className="cell-id"><Avatar name={r.name} /><span><b>{r.name}</b><small>{r.course || 'Course not set'}</small></span></span></td>
                 <td className="mono t">{r.phone || '–'}</td>
                 <td><span className="pill">{r.stage}</span></td>
-                <td>{r.ownerName ? <span className="owner"><Avatar name={r.ownerName} size="xs" />{r.ownerName}</span> : <span className="t">Unassigned</span>}</td>
+                {team && <td>{r.ownerName ? <span className="owner"><Avatar name={r.ownerName} size="xs" />{r.ownerName}</span> : <span className="t">Unassigned</span>}</td>}
                 <td><span className="owner"><ChannelIcon channel={sourceChannel(r.source)} />{r.source || '–'}</span></td>
                 <td className="t num">{ago(r.lastContactAt || r.createdAt)}</td>
                 <td className={cx(n.tone)}>{n.text}</td>

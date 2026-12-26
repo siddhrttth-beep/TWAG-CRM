@@ -14,7 +14,6 @@ export function Simulator({ studentId, onClose }: { studentId?: string; onClose:
     try {
       const r = await api('POST', `/api/simulate/${channel}`, target === 'this' ? { studentId } : {});
       setLast({ channel, provider: r.provider, payload: r.payload, studentId: r.result[0]?.studentId, created: r.result[0]?.created });
-      toast(`${CHANNEL[channel]} event received by the gateway.`);
     } catch (e) { toast(explain(e)); }
   };
   return (
@@ -23,7 +22,7 @@ export function Simulator({ studentId, onClose }: { studentId?: string; onClose:
         {studentId && <div className="seg" style={{ alignSelf: 'flex-start' }}><button aria-pressed={target === 'this'} onClick={() => setTarget('this')}>From this student</button><button aria-pressed={target === 'new'} onClick={() => setTarget('new')}>From a new number</button></div>}
         <div className="chips">{ORDER.map((c) => <button key={c} className="chip" onClick={() => fire(c)} title={WHAT[c]}><ChannelIcon channel={c} />{CHANNEL[c]}</button>)}</div>
         {last && (<>
-          <p className="sub">{last.provider} webhook · {last.created ? 'new lead created and assigned' : 'matched to an existing student'} · <a className="link" onClick={() => { onClose(); go(`/student/${last.studentId}`); }}>Open the timeline</a></p>
+          <p className="sub">{last.provider} · {last.created ? 'new lead created and assigned' : 'matched to an existing student'} · <a className="link" onClick={() => { onClose(); go(`/student/${last.studentId}`); }}>Open the timeline</a></p>
           <pre className="payload">{JSON.stringify(last.payload, null, 2)}</pre>
         </>)}
       </div>

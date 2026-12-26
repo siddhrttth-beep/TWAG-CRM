@@ -259,7 +259,7 @@ function Conversation({ data, id, reload, onVisit }: { data: Data; id: string; r
         )}
         <div className="bar" role="group" aria-label="Reply channel">
           {options.map(([c, label]) => { const off = c !== 'note' && c !== 'chat' && !allowed(c); return (
-            <button key={c} className="ch" aria-pressed={channel === c} disabled={off} title={off ? `No consent for ${label}` : undefined} onClick={() => { setChannel(c); box.current?.focus(); }}><ChannelIcon channel={c} />{label}</button>
+            <button key={c} className="ch" aria-pressed={channel === c} aria-label={label} disabled={off} title={off ? `No consent for ${label}` : label} onClick={() => { setChannel(c); box.current?.focus(); }}><ChannelIcon channel={c} /><span className="lbl">{label}</span></button>
           ); })}
           <span className="sp" />
           <button className="btn sm live call" aria-label="Call" disabled={!!call || !allowed('call')} title={allowed('call') ? 'Call through the office line' : 'No consent for calls'} onClick={startCall}><Phone className="ic" /><span className="lbl">Call</span></button>
@@ -292,7 +292,8 @@ function Entry({ i }: { i: Item }) {
   if (i.kind === 'message') {
     let title = i.meta.subject as string | undefined;
     let body = i.body;
-    if (i.channel === 'email' && !title && body.includes('\n\n')) { title = body.slice(0, body.indexOf('\n\n')); body = body.slice(body.indexOf('\n\n') + 2); }
+    if (i.channel === 'email' && !title && body.includes('\n\n')) title = body.slice(0, body.indexOf('\n\n'));
+    if (title && body.startsWith(title)) body = body.slice(title.length).trimStart();
     return (
       <div className={cx('msg', i.direction === 'in' ? 'in' : 'out')}>
         <div className="bubble">{title && <b>{title}</b>}{body}</div>

@@ -152,9 +152,11 @@ kbd{font:500 11px/16px var(--body);color:var(--text-3);border:1px solid var(--li
 .composer{border-top:1px solid var(--line);padding:10px 12px 12px;flex:none}
 .bar{display:flex;align-items:center;gap:2px}
 .bar .btn{margin-left:6px}
-.ch{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border-radius:7px;font-size:13px;font-weight:500;color:var(--text-2)}
+.ch{display:inline-flex;align-items:center;gap:5px;height:28px;padding:0 8px;border-radius:7px;font-size:13px;font-weight:500;color:var(--text-2)}
 .ch:hover{background:var(--fill)}
 .ch[aria-pressed="true"]{background:var(--hover);color:var(--text)}
+.ch:disabled{opacity:.4}
+@container (max-width:560px){.ch:not([aria-pressed="true"]) .lbl{display:none}}
 .composer textarea{display:block;width:100%;border:0;outline:0;resize:none;font:inherit;padding:12px 8px 8px;background:none;color:var(--text)}
 .composer textarea::placeholder{color:var(--text-3)}
 .task{font-weight:500;margin-bottom:6px}

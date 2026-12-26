@@ -90,7 +90,7 @@ export function addInteraction(n: NewInteraction): string {
       const needsReply = n.kind === 'message' || missed;
       if (needsReply) {
         run(`UPDATE students SET last_contact_at=?, last_channel=?, waiting_since=COALESCE(waiting_since,?), waiting_channel=?, waiting_text=? WHERE id=?`,
-          at, n.channel, at, n.channel, missed ? 'Missed call' : redact(n.body || '').slice(0, 140), n.studentId);
+          at, n.channel, at, n.channel, missed ? 'Missed call' : redact(n.body || '').replace(/\n\n+/, ': ').replace(/\s+/g, ' ').slice(0, 140), n.studentId);
       } else {
         run('UPDATE students SET last_contact_at=?, last_channel=?, waiting_since=NULL, waiting_channel=NULL, waiting_text=NULL WHERE id=?', at, n.channel, n.studentId);
       }
