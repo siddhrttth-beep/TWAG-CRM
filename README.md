@@ -9,6 +9,11 @@ It does the two things the case requires:
 
 It also covers lead capture and allocation, the counselling pipeline, a session calendar, and separate views for counsellors, team leads, managers and the front desk.
 
+| | |
+|---|---|
+| ![Blocked device](docs/screens/blocked.png) | ![Student record](docs/screens/record.png) |
+| ![Access log](docs/screens/access-log.png) | ![Team](docs/screens/team.png) |
+
 ![Architecture](docs/architecture.png)
 
 ## Try it in two minutes
@@ -48,7 +53,16 @@ Things worth trying:
 | Pipeline and roles | Six stages from New to Enrolled; drag cards between stages. Counsellors see their own students, team leads their team, managers everything, the front desk only the walk-in form. | `server/routes-team.ts`, `server/policy.ts` |
 | Consent | Messages go only on channels the student agreed to. Consent can be changed, and a student's personal data can be erased on request. | `server/gateway.ts`, `server/routes-core.ts` |
 
-The one-page security note is in [`docs/security-note.md`](docs/security-note.md), the cost sheet in [`docs/cost-per-seat.md`](docs/cost-per-seat.md) and the stack brief in [`docs/tech-stack.md`](docs/tech-stack.md).
+## Submission documents
+
+| Document | File |
+|---|---|
+| One-page security note | [`docs/security-note.md`](docs/security-note.md) |
+| Cost per counsellor seat | [`docs/cost-per-seat.md`](docs/cost-per-seat.md), with live formulas in [`docs/EduCRM-cost-per-seat.xlsx`](docs/EduCRM-cost-per-seat.xlsx) |
+| Tech stack brief | [`docs/tech-stack.md`](docs/tech-stack.md) |
+| Presentation, 10 slides | [`docs/EduCRM-NOVA26.pptx`](docs/EduCRM-NOVA26.pptx) |
+| Video script | [`docs/video-script.md`](docs/video-script.md) |
+| Architecture diagram | [`docs/architecture.svg`](docs/architecture.svg) |
 
 ## Run it
 
@@ -101,7 +115,7 @@ Each provider posts its own webhook format to `POST /gateway/in/<channel>` with 
 | `video` | Jitsi Meet room per session | Live link, sent to the student on WhatsApp or SMS |
 | `walkin` | Front desk form | Live |
 
-Website chat, video and walk-ins work fully with no provider. WhatsApp, SMS, calls and email run in **test mode** unless provider keys are set: messages are stored, shown on the timeline and given delivery receipts by a timer, but nothing is sent to a real phone. The Team screen shows which channels are in test mode. The WhatsApp live path is written to Meta's documented format but has not been run against a real WhatsApp Business account.
+Website chat, video and walk-ins work fully with no provider. WhatsApp, SMS, calls and email run in **test mode**: messages are stored, shown on the timeline and given delivery receipts by a timer, but nothing is sent to a real phone. The Team screen shows which channels are in test mode. Only WhatsApp has a live send path so far, switched on by its two variables; it is written to Meta's documented format but has not been run against a real WhatsApp Business account. SMS, calls and email accept real provider webhooks, and their outbound side needs a provider call added before they send for real.
 
 ## Layout
 
@@ -117,7 +131,7 @@ server/      Node.js server (TypeScript, run directly by Node)
   seed.ts        synthetic data
 web/         React app (Vite) and the public chat page
 test/        end-to-end server tests
-docs/        architecture diagram, security note, cost sheet, stack brief
+docs/        architecture diagram, security note, cost sheet, stack brief, slides, screenshots
 ```
 
 ## Data
