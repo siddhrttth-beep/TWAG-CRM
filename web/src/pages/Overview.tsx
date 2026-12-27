@@ -1,8 +1,8 @@
-import { ArrowRight, Download, TrendingDown, TrendingUp } from 'lucide-react';
+import { ArrowRight, Download } from 'lucide-react';
 import type { CSSProperties } from 'react';
 import type { Me } from '../App';
 import { api, explain, useData } from '../lib/api';
-import { CHANNEL, clock, dateShort, rupeesShort, span } from '../lib/fmt';
+import { CHANNEL, clock, dateShort, greeting, rupeesShort, span } from '../lib/fmt';
 import { ChannelIcon, cx, Tile, toast } from '../lib/ui';
 
 type Data = {
@@ -24,7 +24,6 @@ const SHORT: Record<string, string> = { Contacted: 'Cont.', Counselled: 'Couns.'
 const dayLetter = (t: number) => new Date(t).toLocaleDateString('en-IN', { weekday: 'narrow' });
 const dayLong = (t: number) => new Date(t).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' });
 /** "14–20 Dec", or "28 Dec – 3 Jan" when the seven days cross a month. */
-const rangeOf = (a: { day: number }[]) => (new Date(a[0].day).getMonth() === new Date(a[6].day).getMonth() ? `${new Date(a[0].day).getDate()}–${dateShort(a[6].day)}` : `${dateShort(a[0].day)} – ${dateShort(a[6].day)}`);
 const WHOSE: Record<Me['role'], string> = { counsellor: 'Your students', lead: 'Your team', manager: 'The whole office' };
 
 /** The four numbers each role needs first. Each one opens the screen where it is acted on. */
@@ -66,7 +65,6 @@ export function Overview({ me }: { me: Me }) {
   // The fortnight as two weeks side by side, on a scale that ends on a round number.
   const total = (a: { n: number }[]) => a.reduce((n, d) => n + d.n, 0);
   const [beforeN, nowN] = [total(data.days.slice(0, 7)), total(data.days.slice(7))];
-  const change = beforeN ? Math.round(((nowN - beforeN) / beforeN) * 100) : null;
   const step = [1, 2, 5, 10, 20, 50, 100, 200, 500].find((n) => dayMax / n <= 4) || 1000;
   const top = Math.ceil(dayMax / step) * step;
   const ticks = Array.from({ length: top / step + 1 }, (_, i) => i * step);
@@ -80,7 +78,7 @@ export function Overview({ me }: { me: Me }) {
   return (
     <section className="view overview">
       <div className="head">
-        <h1><Tile />Overview <span className="count">{WHOSE[data.role]}</span></h1>
+        <h1><Tile />{greeting(me.name)} <span className="count">{WHOSE[data.role]}</span></h1>
         {data.summaryDownload && <button className="btn" onClick={downloadSummary} title="Counts only. No student details."><Download className="ic" />Summary</button>}
         <a className="btn" href={`#/${data.role === 'lead' ? 'team' : 'today'}`}>{data.role === 'counsellor' ? 'Open my day' : data.role === 'lead' ? 'Open the team' : 'Open the office queue'}<ArrowRight className="ic" /></a>
       </div>
@@ -121,18 +119,12 @@ export function Overview({ me }: { me: Me }) {
         <div className="card">
           <div className="card-h">New enquiries <span>Last 14 days</span></div>
           <div className="card-b">
-            <div className="trend">
-              <b>{nowN}</b>
-              <span>in the last 7 days</span>
-              {change != null && change !== 0 && <em className={change > 0 ? 'up' : 'down'}>{change > 0 ? <TrendingUp /> : <TrendingDown />}{Math.abs(change)}%</em>}
-              {data.days[peak].n > 0 && <small>Busiest day <strong>{dayLong(data.days[peak].day)} · {data.days[peak].n}</strong></small>}
-            </div>
             <div className="daychart" role="img" aria-label={`New enquiries a day for the last 14 days: ${data.days.map((d) => `${dateShort(d.day)} ${d.n}`).join(', ')}`}>
               <div className="plot">
                 <div className="ticks">{ticks.map((t) => <span key={t} style={{ bottom: `${(t / top) * 100}%` }}><em>{t}</em></span>)}</div>
                 <div className="colchart days">
                   {data.days.map((d, i) => (
-                    <span className={cx('col', i < 7 && 'before')} key={d.day} style={{ '--i': i, '--h': `${(d.n / top) * 100}%` } as CSSProperties} data-tip={`${i === 13 ? 'Today' : dayLong(d.day)}: ${plural(d.n, 'enquiry', 'enquiries')}`}>
+                    <span className={cx('col', i < 7 && 'before', i === 13 && 'today')} key={d.day} style={{ '--i': i, '--h': `${(d.n / top) * 100}%` } as CSSProperties} data-tip={`${i === 13 ? 'Today' : dayLong(d.day)}: ${plural(d.n, 'enquiry', 'enquiries')}`}>
                       {i === peak && d.n > 0 && <b>{d.n}</b>}<i />
                     </span>
                   ))}
@@ -140,8 +132,8 @@ export function Overview({ me }: { me: Me }) {
               </div>
               <div className="letters">{data.days.map((d, i) => <span key={d.day} className={cx(i === 13 && 'today')}>{dayLetter(d.day)}</span>)}</div>
               <div className="weeks">
-                <span>{rangeOf(data.days.slice(0, 7))}<b>{beforeN}</b></span>
-                <span>{rangeOf(data.days.slice(7))}<b>{nowN}</b></span>
+                <span><i className="before" />Week before <b>{beforeN}</b></span>
+                <span><i />This week <b>{nowN}</b></span>
               </div>
             </div>
           </div>

@@ -107,9 +107,9 @@ input,textarea{caret-color:var(--green)}
 .me{border-top-color:rgba(255,255,255,.10)}
 .me:hover{background:rgba(255,255,255,.05)}
 .me b{color:#fff}.me span{color:#A3B4C8}
-.fold{background:var(--surface);border-color:var(--line-2);color:var(--text-2);box-shadow:0 1px 3px rgba(11,26,46,.18)}
-.fold:hover{color:var(--ink);border-color:var(--edge)}
-@media(min-width:1181px){.rail .fold{background:rgba(255,255,255,.08);border-color:rgba(255,255,255,.18);color:var(--on-navy);box-shadow:none}.rail .fold:hover{color:#fff;border-color:rgba(255,255,255,.34)}}
+.fold{width:24px;height:24px;right:-12px;top:14px;background:#fff;border:1px solid #B5C2D2;color:#0F2A47;box-shadow:0 1px 2px rgba(11,26,46,.16),0 2px 6px rgba(11,26,46,.14)}
+.fold svg{width:15px;height:15px;stroke-width:2.4}
+.fold:hover{background:#F0FAF3;border-color:#15803D;color:#15803D}
 @media(max-width:1180px){.nav .n{display:none}}
 @media(min-width:1181px){.rail .nav .n{display:none}}
 
@@ -197,7 +197,8 @@ h1 span{color:var(--text-2)}
 
 /* charts on Overview: enquiries in navy with today in green, workload in green; stages and channels keep their own hues */
 .colchart .col i{border-radius:5px 5px 0 0;background:var(--bar)}
-.colchart:not(.stages) .col:last-child i{background:var(--green-bright)}
+.daychart .col.before i,.daychart .weeks i.before{background:color-mix(in srgb,var(--bar) 36%,var(--surface))}.daychart .weeks i{background:var(--bar)}
+
 .colchart.stages .col i{background:var(--st-mid)}
 .colchart .col b{font-weight:600}
 .hbar .track{background:var(--track)}
@@ -296,7 +297,7 @@ h1 span{color:var(--text-2)}
 [data-theme="dark"] .btn{box-shadow:none}
 [data-theme="dark"] .btn.primary{box-shadow:inset 0 1px 0 rgba(255,255,255,.10)}
 [data-theme="dark"] .sec-tile{box-shadow:0 0 0 1px rgba(255,255,255,.08)}
-[data-theme="dark"] .fold{box-shadow:none}
+[data-theme="dark"] .fold{background:#EAF0F7;border-color:#EAF0F7;color:#0B1A2E;box-shadow:0 0 0 3px rgba(10,20,35,.55)}[data-theme="dark"] .fold:hover{background:#fff;border-color:#4ADE80;color:#0B1A2E}
 [data-theme="dark"] .gate .card{box-shadow:0 0 0 1px rgba(255,255,255,.09),0 24px 60px -12px rgba(0,0,0,.6)}
 [data-theme="dark"] .gate::before{box-shadow:104px 96px 0 0 #126B33,208px 210px 0 -24px #1C4A2E}
 [data-theme="dark"] .gate::after{box-shadow:-104px 96px 0 0 #126B33,-208px 210px 0 -24px #1C4A2E}

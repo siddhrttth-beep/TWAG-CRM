@@ -320,9 +320,10 @@ a.plain:hover b{text-decoration:underline}
 .daychart .col:nth-child(8),.daychart .letters span:nth-child(8){margin-left:calc(var(--week) - var(--gap))}
 .daychart .letters{display:flex;gap:var(--gap);margin:5px 0 0 var(--gut);font-size:11px;line-height:16px;color:var(--text-3)}
 .daychart .letters span{flex:1 1 0;min-width:0;text-align:center}.daychart .letters .today{font-weight:700;color:var(--text)}
-.daychart .weeks{display:flex;gap:var(--week);margin:6px 0 0 var(--gut);font-size:12px;line-height:16px;color:var(--text-2)}
-.daychart .weeks span{flex:1 1 0;min-width:0;display:flex;justify-content:center;gap:6px;padding-top:5px;border-top:2px solid color-mix(in srgb,var(--blue-mid) 40%,var(--surface));white-space:nowrap}
-.daychart .weeks span+span{border-top-color:var(--blue-mid)}.daychart .weeks b{font-weight:600;color:var(--text);font-variant-numeric:tabular-nums}
+.daychart .weeks{display:flex;flex-wrap:wrap;gap:4px 20px;margin:10px 0 0 var(--gut);font-size:12.5px;line-height:18px;color:var(--text-2)}
+.daychart .weeks span{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.daychart .weeks i{width:10px;height:10px;border-radius:3px;background:var(--blue-mid)}.daychart .weeks i.before{background:color-mix(in srgb,var(--blue-mid) 40%,var(--surface))}
+.daychart .weeks b{font-weight:600;color:var(--text);font-variant-numeric:tabular-nums}
 .colchart .col:first-child[data-tip]:hover::after{left:0;transform:none}.colchart .col:last-child[data-tip]:hover::after{left:auto;right:0;transform:none}
 .colaxis{display:flex;justify-content:space-between;gap:10px;border-top:1px solid var(--line);padding-top:6px;font-size:12px;line-height:16px;color:var(--text-3)}
 .colaxis.stages span{flex:1 1 0;min-width:0;text-align:center;color:var(--text-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

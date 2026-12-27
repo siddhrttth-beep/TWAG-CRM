@@ -64,3 +64,6 @@ export const sourceChannel = (source?: string | null) => {
 };
 export const toLocalInput = (t: number) => { const d = new Date(t); const p = (n: number) => String(n).padStart(2, '0'); return { date: `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`, time: `${p(d.getHours())}:${p(d.getMinutes())}` }; };
 export const fromLocalInput = (date: string, time: string) => new Date(`${date}T${time}:00`).getTime();
+
+/** The greeting on each role's first screen: the time of day and a first name. */
+export const greeting = (name: string, t = Date.now()) => { const h = new Date(t).getHours(); return `Good ${h < 12 ? 'morning' : h < 17 ? 'afternoon' : 'evening'}, ${name.trim().split(/\s+/)[0]}`; };

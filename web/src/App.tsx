@@ -23,14 +23,14 @@ import { WalkIns } from './pages/WalkIns';
 export type Me = { id: string; name: string; email: string; role: 'counsellor' | 'lead' | 'manager'; team: string | null; desk: string | null; presence: string; device: string; demo: boolean; counts?: { today: number; alerts: number; notices?: number; messages?: number; escalations?: number }; channels?: { id: string; label: string }[] };
 type Phase = { at: 'boot' } | { at: 'gate'; gate: GateInfo } | { at: 'signin'; gate: GateInfo } | { at: 'paused' } | { at: 'app'; me: Me };
 
-// Three roles, each a superset of the one below: Overview and a counsellor's four working screens, plus Team and the
+// Three roles, each a superset of the one below: a counsellor's five working screens, plus Overview, Team and the
 // Access log for a team lead, plus Settings for a manager. A screen with more than one page shows them as tabs, so the
-// menu stays short. Everyone lands on Overview, which shows the same few charts in that role's own scope.
+// menu stays short. A counsellor lands on Today, where the work is; a team lead and a manager land on Overview.
 type Role = Me['role'];
 type Page = { id: string; label: string; roles?: Role[]; labels?: Partial<Record<Role, string>> };
 const ALL: Role[] = ['counsellor', 'lead', 'manager'];
 const NAV: { id: string; label: string; icon: typeof Sun; group: string; roles: Role[]; tabs?: Page[] }[] = [
-  { id: 'overview', label: 'Overview', icon: LayoutDashboard, group: 'work', roles: ALL },
+  { id: 'overview', label: 'Overview', icon: LayoutDashboard, group: 'work', roles: ['lead', 'manager'] },
   { id: 'today', label: 'Today', icon: Sun, group: 'work', roles: ALL, tabs: [{ id: 'today', label: 'My day', labels: { manager: 'Office queue' } }, { id: 'walk-ins', label: 'Walk-ins' }] },
   { id: 'students', label: 'Students', icon: GraduationCap, group: 'work', roles: ALL },
   { id: 'pipeline', label: 'Pipeline', icon: Columns3, group: 'work', roles: ALL },
@@ -41,7 +41,7 @@ const NAV: { id: string; label: string; icon: typeof Sun; group: string; roles: 
   { id: 'devices', label: 'Settings', icon: Settings, group: 'admin', roles: ['manager'], tabs: [{ id: 'devices', label: 'Devices and limits' }, { id: 'setup', label: 'Setup' }] },
 ];
 const pagesOf = (n: (typeof NAV)[number], role: Role) => (n.tabs || [{ id: n.id, label: n.label } as Page]).filter((t) => !t.roles || t.roles.includes(role)).map((t) => ({ id: t.id, label: t.labels?.[role] || t.label }));
-const home = (_role: string) => 'overview';
+const home = (role: string) => (role === 'counsellor' ? 'today' : 'overview');
 /** New leads are handed to counsellors and team leads, so only they set themselves available or away. */
 const takesLeads = (role: string) => role === 'counsellor' || role === 'lead';
 
@@ -196,12 +196,13 @@ function Shell({ me: first, onSignOut }: { me: Me; onSignOut: () => void }) {
   );
 }
 
-/** Night mode is a display preference kept on this device; it holds nothing about students. Read once, before the first paint. */
+/** Every visit starts in day mode. Night mode is on only once someone switches it on, and lasts for that browser tab. */
 function setTheme(dark: boolean) {
   if (dark) document.documentElement.dataset.theme = 'dark'; else delete document.documentElement.dataset.theme;
-  try { localStorage.setItem('educrm.theme', dark ? 'dark' : 'light'); } catch { /* storage may be off; the choice then lasts for this visit */ }
+  try { if (dark) sessionStorage.setItem('educrm.theme', 'dark'); else sessionStorage.removeItem('educrm.theme'); } catch { /* storage may be off; the choice then lasts until the page is reloaded */ }
 }
-try { if (localStorage.getItem('educrm.theme') === 'dark') document.documentElement.dataset.theme = 'dark'; } catch { /* stays light */ }
+try { localStorage.removeItem('educrm.theme'); } catch { /* an older build kept the choice for good; it no longer does */ }
+try { if (sessionStorage.getItem('educrm.theme') === 'dark') document.documentElement.dataset.theme = 'dark'; } catch { /* stays in day mode */ }
 
 type Notice = { id: string; kind: string; title: string; detail: string; link: string; at: number; readAt: number | null };
 /** What now needs this person: a student handed to them, an escalation waiting on them, a decision that came back. Opens from the top of the menu. */
