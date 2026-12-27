@@ -4,7 +4,7 @@ import { all, get, run, tx } from './db.ts';
 import { publish } from './sse.ts';
 import { seesAll, type Channel, type Student, type User } from './types.ts';
 
-/** Counsellors see their own students, team leads their team's and the unassigned, managers and the owner everyone. */
+/** Counsellors see their own students, team leads their team's and the unassigned, managers everyone. */
 export function scope(user: User, alias = 's'): { sql: string; params: string[] } {
   if (seesAll(user.role)) return { sql: '1=1', params: [] };
   if (user.role === 'lead') {
@@ -18,6 +18,12 @@ export function canSee(user: User, s: Student): boolean {
   if (user.role === 'counsellor') return s.owner_id === user.id;
   if (user.role === 'lead') return !s.owner_id || !!get('SELECT 1 FROM users WHERE id=? AND team=?', s.owner_id, user.team || '');
   return false;
+}
+
+/** Tells open screens that a record changed. Only people who may open that record hear its id. */
+export function tellStudent(studentId: string) {
+  const s = get<Student>('SELECT * FROM students WHERE id=?', studentId);
+  if (s) publish('interaction', { studentId }, (u) => canSee(u, s));
 }
 
 /** What leaves the server for a list row. Contact details are masked here, so the real values never reach a browser. */
@@ -104,7 +110,7 @@ export function addInteraction(n: NewInteraction): string {
       if (s?.stage === 'New') setStage(n.studentId, 'Contacted', at + 1);
     }
   });
-  if (!n.quiet) publish('interaction', { studentId: n.studentId });
+  if (!n.quiet) tellStudent(n.studentId);
   return id;
 }
 

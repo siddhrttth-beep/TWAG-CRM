@@ -65,7 +65,7 @@ That is about ₹3.2 lakh a year before GST. Four of every five rupees are phone
 | Email | Amazon SES, Mumbai region | Sending domain verified with SPF and DKIM | ₹9.30 per 1,000 emails |
 | Web chat | Built into EduCRM | A page on the EduCRM server, linked from the college website | ₹0 |
 | Video | Jitsi Meet on the office's own server | Open source, self-hosted, India region | Server only (section A) |
-| Walk-ins | Built into EduCRM | Front desk screen | ₹0 |
+| Walk-ins | Built into EduCRM | Walk-ins tab | ₹0 |
 
 Zoho ZeptoMail is the India-hosted alternative for email, at ₹150 per 10,000. The public meet.jit.si service is not used: its terms limit free use and it is not meant for production.
 

@@ -57,7 +57,7 @@ export function Students({ me, query }: { me: Me; query: URLSearchParams }) {
       </div>
       <div className="card scroll">
         {data && data.rows.length === 0 ? <div className="empty"><b>No students found</b>Try a different name, or clear the filters.</div> : (
-          <table className="tbl">
+          <table className={cx('tbl', team && 'wide')}>
             <thead><tr><th>Student</th><th>Phone</th><th>Stage</th>{team && <th>Owner</th>}<th>Source</th><th>Last contact</th><th>Next step</th></tr></thead>
             <tbody>{data?.rows.map((r) => { const n = nextLabel(r); return (
               <tr key={r.id} className="go" onClick={() => openFrom(data.rows.map((x) => x.id), r.id, 'students')}>
@@ -67,7 +67,7 @@ export function Students({ me, query }: { me: Me; query: URLSearchParams }) {
                 {team && <td><OwnerPick ownerId={r.ownerId} ownerName={r.ownerName} people={data.assignees} onPick={(p) => assign(r, p)} /></td>}
                 <td><span className="owner"><ChannelIcon channel={sourceChannel(r.source)} />{r.source || '–'}</span></td>
                 <td className="t num">{ago(r.lastContactAt || r.createdAt)}</td>
-                <td className={cx(n.tone)}>{n.text}</td>
+                <td className={cx('next', n.tone)} title={n.text}>{n.text}</td>
               </tr>
             ); })}</tbody>
           </table>

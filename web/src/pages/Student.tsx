@@ -117,7 +117,7 @@ export function Student({ me, id }: { me: Me; id: string }) {
                 <dt>Viewed by</dt><dd>{data.viewers} {data.viewers === 1 ? 'person' : 'people'} this week</dd>
               </dl>
               {me.role !== 'counsellor' && <a className="link" href={`#/access-log?q=${encodeURIComponent(s.name)}`}>Access log<ArrowUpRight className="ic" /></a>}
-              {(me.role === 'manager' || me.role === 'owner') && <button className="link danger-link" style={{ marginLeft: 16 }} onClick={() => setDialog('erase')}>Erase on request</button>}
+              {me.role === 'manager' && <button className="link danger-link" style={{ marginLeft: 16 }} onClick={() => setDialog('erase')}>Erase on request</button>}
             </div>
           </div>
         </div>

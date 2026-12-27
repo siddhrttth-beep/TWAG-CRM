@@ -29,8 +29,7 @@ export function subscribeStaff(res: ServerResponse, user: User, deviceId: string
 export function publish(event: string, data: Record<string, unknown> = {}, only?: (u: User) => boolean) {
   for (const c of [...staff]) {
     if (only && !only(c.user)) continue;
-    // The front desk cannot open a record, so it is told that something changed, not which student it was.
-    if (!write(c.res, frame(event, c.user.role === 'frontdesk' ? {} : data))) staff.delete(c);
+    if (!write(c.res, frame(event, data))) staff.delete(c);
   }
 }
 /** Ends someone's live streams. Each is taken out of the set first, so nothing can be written to it afterwards. */

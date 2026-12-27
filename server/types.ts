@@ -1,9 +1,9 @@
-export type Role = 'counsellor' | 'lead' | 'manager' | 'frontdesk' | 'owner';
+export type Role = 'counsellor' | 'lead' | 'manager';
 /** Seniority. Someone can manage accounts only of a lower rank than their own. */
-export const RANK: Record<Role, number> = { frontdesk: 0, counsellor: 1, lead: 2, manager: 3, owner: 4 };
+export const RANK: Record<Role, number> = { counsellor: 1, lead: 2, manager: 3 };
 export const ROLES = Object.keys(RANK) as Role[];
-/** Managers and the owner see every student; the owner's view is for oversight and never includes a contact reveal. */
-export const seesAll = (role: string) => role === 'manager' || role === 'owner';
+/** Managers see every student. */
+export const seesAll = (role: string) => role === 'manager';
 export type Channel = 'whatsapp' | 'call' | 'sms' | 'email' | 'chat' | 'video' | 'walkin';
 export const CHANNELS: Channel[] = ['whatsapp', 'call', 'sms', 'email', 'chat', 'video', 'walkin'];
 export const STAGES = ['New', 'Contacted', 'Counselled', 'Applied', 'Offer', 'Enrolled'];

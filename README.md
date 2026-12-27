@@ -7,13 +7,13 @@ It does the two things the case requires:
 1. **No data leaves the office.** Student data opens only on a registered office device on an office network. Contacts stay masked, there is no export, and every view is logged.
 2. **One CRM for every channel.** Calls, WhatsApp, SMS, email, website chat, video sessions and walk-ins all pass through one gateway and land on one student timeline.
 
-It also covers lead capture and allocation, the counselling pipeline, a session calendar, colleges and fees on each record, staff accounts with attendance, a public booking page, and separate views for counsellors, team leads, managers, the owner and the front desk.
+It also covers lead capture and allocation, the counselling pipeline, a session calendar, colleges and fees on each record, staff accounts with attendance, a public booking page, and the three role-based views the case names: counsellor, team lead and manager.
 
 | | |
 |---|---|
 | ![Blocked device](docs/screens/blocked.png) | ![Student record](docs/screens/record.png) |
 | ![Access log](docs/screens/access-log.png) | ![Team](docs/screens/team.png) |
-| ![Front desk](docs/screens/front-desk.png) | ![Staff](docs/screens/staff.png) |
+| ![Walk-ins](docs/screens/walk-ins.png) | ![Staff](docs/screens/staff.png) |
 
 ![Architecture](docs/architecture.png)
 
@@ -28,19 +28,15 @@ It also covers lead capture and allocation, the counselling pipeline, a session 
 | Counsellor | `counsellor@educrm.test` | `Nova-Demo-2026` |
 | Team lead | `lead@educrm.test` | `Nova-Demo-2026` |
 | Manager | `manager@educrm.test` | `Nova-Demo-2026` |
-| Owner | `owner@educrm.test` | `Nova-Demo-2026` |
-| Front desk | `frontdesk@educrm.test` | `Nova-Demo-2026` |
 
 These are test accounts on synthetic data. The code and password appear on screen only while demo mode is on (`EDUCRM_DEMO=1`).
 
 Things worth trying:
 
-- **Counsellor:** open **Today**, press **Start queue**, reply on WhatsApp, place a call, set the next step. Use **Channel simulator** in the sidebar to fire an inbound message on each channel and watch it land on the timeline.
+- **Counsellor** (Today, Students, Pipeline, Calendar): open **Today**, press **Start queue**, reply on WhatsApp, place a call, set the next step. Use **Channel simulator** in the sidebar to fire an inbound message on each channel and watch it land on the timeline. On the **Walk-ins** tab of Today, register a visitor, correct the entry with the pencil, and mark a booked visitor as arrived.
 - **Web chat and booking:** open `/chat.html` in a private window, start a chat, and answer it from the student's record. Open `/book.html` and book a free half-hour slot; it appears as a new lead with a session on a counsellor's calendar. Both pages switch between English and Hindi.
-- **Team lead:** open **Team** to assign new leads (the arrow beside each one lists the whole team) and review the paused account. In **Students**, click an owner's name to hand a student to someone else. Open **Access log** and choose **Blocked**.
-- **Manager:** open a student and reveal the phone number (a reason is required, and it is logged). Open **Devices** to issue a one-time code or revoke a device; the revoked browser is locked out on its next click. Open **Staff** to add a counsellor or switch an account off. The limits on the Devices screen are shown but cannot be changed by a manager.
-- **Owner:** open **Devices** and change a limit or an office network; open **Staff** and **Setup**. The owner cannot reveal a contact: the person who sets the limits is not the person the limits apply to.
-- **Front desk:** register a walk-in, correct it with the pencil, and mark a booked visitor as arrived.
+- **Team lead** (the same, plus Team and Access log): open **Team** to assign new leads (the arrow beside each one lists the whole team) and review the paused account. In **Students**, click an owner's name to hand a student to someone else. Open **Access log** and choose **Blocked**.
+- **Manager** (the same, plus Settings): **Today** shows the office-wide queue. Open a student and reveal the phone number (a reason is required, and it is logged). In **Team**, the **Staff** tab adds a counsellor or team lead, or switches an account off. In **Settings**, issue a one-time device code or revoke a device (the revoked browser is locked out on its next click), and change how many records a counsellor or a team lead may open in ten minutes. The limits that bind managers themselves are shown there as fixed at install.
 - **On a record:** edit the enquiry (course, college of interest, college advised, fee quoted), record a payment, close the student as lost with a reason, then reopen.
 - **Try to get data out:** select a list and copy it, open the link in another browser, or open more than 40 student records in ten minutes as a counsellor.
 
@@ -51,13 +47,13 @@ Things worth trying:
 | Only registered office devices | Each browser makes a signing key that cannot be exported and signs every request with it. The server checks the signature, a timestamp and a one-time number, so a copied cookie or a replayed request is refused. | `server/perimeter.ts`, `web/src/lib/api.ts` |
 | Only on the office network | Requests must come from a listed office network (IPv4 or IPv6 ranges). | `server/net.ts` |
 | Contacts stay masked | Phone numbers and emails are encrypted in the database (AES-256-GCM). The server sends only `52••• ••545`. Staff call and message by student ID; the number is filled in on the server. A manager can reveal one for 20 seconds with a reason, five times a day. | `server/crypto.ts`, `server/students.ts`, `server/gateway.ts` |
-| Bulk export is blocked | There is no export or download route. Lists come 25 rows at a time. A counsellor who opens more than 40 records in ten minutes is paused and the team lead is alerted. The owner can change these limits on the **Devices** screen, but only inside fixed ranges, so none can be switched off, and each change is logged. A manager, who can reveal contacts, cannot change them. Copying more than a few lines and printing are blocked and logged. Screens with student details carry a faint name-and-device watermark. | `server/policy.ts`, `server/limits.ts`, `web/src/App.tsx` |
+| Bulk export is blocked | There is no export or download route. Lists come 25 rows at a time. A counsellor who opens more than 40 records in ten minutes is paused and the team lead is alerted. Nobody sets a limit that binds themselves: a manager can move the limits on counsellors and team leads, inside fixed ranges, and each change is logged where team leads can read it; the limits on managers (reveals per day, records per ten minutes, page size, idle sign-out) and the office networks are fixed when the server is installed. Copying more than a few lines and printing are blocked and logged. Screens with student details carry a faint name-and-device watermark. | `server/policy.ts`, `server/limits.ts`, `web/src/App.tsx` |
 | Every view is logged | Every view, send, reveal, sign-in and refusal is written to an access log. Each entry carries the hash of the previous one, and the database rejects edits and deletes, so tampering is detectable. | `server/audit.ts`, `server/db.ts` |
 | Every channel in one timeline | One `receive()` and one `send()` for all seven channels, with an adapter per provider. An inbound event finds its student by phone or email, or creates and assigns a new lead. | `server/gateway.ts` |
 | Lead capture and allocation | New leads go to the least-loaded counsellor on shift, with preference for one who handles the course. A team lead or manager can assign or reassign by hand, to anyone on the team, or assign all at once. | `server/allocate.ts` |
-| Pipeline and roles | Six stages from New to Enrolled; drag cards between stages. Counsellors see their own students, team leads their team, managers everything, the front desk only the walk-in form and a list of the walk-ins that person registered today (name, course, time, counsellor; no contact details). | `server/routes-team.ts`, `server/policy.ts` |
+| Pipeline and roles | Six stages from New to Enrolled; drag cards between stages. Three roles, each seeing everything the one below sees plus more: counsellors work their own students (Today, Students, Pipeline, Calendar); team leads see their team and the unassigned, and add Team and the Access log; managers see everything and add Staff and Settings. | `server/routes-team.ts`, `server/policy.ts` |
 | Colleges, fees and lost reasons | Each record holds the college the student asked about and the college the counsellor advised, the fee quoted, and payments received (never edited; a manager voids one with a reason). A student who drops out is closed as lost with a reason and leaves the working lists; Team shows fees received, fees due from offers and the top reason for losses. | `server/catalog.ts`, `server/routes-core.ts` |
-| Staff and attendance | An account is created, changed or switched off only by someone of a higher rank. Switching one off ends its sessions and returns its open students for reassignment. Attendance is the first and last activity from an office device each day. | `server/routes-admin.ts`, `server/perimeter.ts` |
+| Staff and attendance | A manager adds, changes or switches off the accounts of team leads and counsellors. A manager account is created only at the server, and one manager can switch a fellow manager's account off but nothing else. Switching an account off ends its sessions and returns its open students for reassignment. Attendance is the first and last activity from an office device each day. | `server/routes-admin.ts`, `server/perimeter.ts` |
 | Consent | Messages go only on channels the student agreed to. Consent can be changed, and a student's personal data can be erased on request. | `server/gateway.ts`, `server/routes-core.ts` |
 
 ## Submission documents
@@ -80,8 +76,8 @@ cd web && npm ci && npm run build && cd ..
 npm start                # demo mode with sample data, http://localhost:8080
 npm test                 # 42 server tests
 
-# a real office: no sample data; the first start prints one owner sign-in and one device code
-EDUCRM_OWNER_EMAIL=you@office.example npm run serve
+# a real office: no sample data; the first start prints one manager sign-in and one device code
+EDUCRM_MANAGER_EMAIL=you@office.example npm run serve
 ```
 
 The first start creates the database in `data/`, generates the encryption keys there, and loads the synthetic data. In demo mode the sample students are rebuilt once a day so the queues and calendar stay current; devices, networks and the access log are kept.
@@ -104,7 +100,11 @@ docker build -t educrm . && docker run -p 8080:8080 -v educrm-data:/data -e EDUC
 | `EDUCRM_IP_HEADER` | Header that carries the visitor's address when the server sits behind a proxy, for example `cf-connecting-ip` or `x-forwarded-for`. Leave unset when there is no proxy. | none |
 | `EDUCRM_TRUSTED_HOPS` | How many proxies add to `x-forwarded-for` | `1` |
 | `EDUCRM_DEMO` | `1` loads sample data and shows the reviewer code, test accounts and channel simulator. Leave unset for a real office. | off |
-| `EDUCRM_OWNER_EMAIL`, `EDUCRM_OWNER_NAME` | The first owner account, created at the first start when demo mode is off. | none |
+| `EDUCRM_MANAGER_EMAIL`, `EDUCRM_MANAGER_NAME` | A manager account, created at start when no account has that address. This is the only way a manager account is made. | none |
+| `EDUCRM_REVEAL_PER_DAY` | Contact reveals a manager can make per day (0 to 20) | `5` |
+| `EDUCRM_MANAGER_VIEW_LIMIT` | Records a manager can open in ten minutes (20 to 300) | `120` |
+| `EDUCRM_PAGE_SIZE` | Rows per list page (10 to 100) | `25` |
+| `EDUCRM_IDLE_MINUTES` | Sign-out after no activity (5 to 240) | `60` |
 | `EDUCRM_AUDIT_KEY` | Base64 32-byte key for the access log's chain. Generated into the data folder if unset. | generated |
 | `EDUCRM_DATA_KEY`, `EDUCRM_INDEX_KEY` | Base64 32-byte keys for contact encryption and look-up. Generated into the data folder if unset. | generated |
 | `EDUCRM_GATEWAY_KEY` | Shared secret that provider webhooks must send in `x-gateway-key` | generated |
@@ -126,7 +126,7 @@ Each provider posts its own webhook format to `POST /gateway/in/<channel>` with 
 | `email` | Inbound-parse fields `from`, `subject`, `text` | Simulated |
 | `chat` | Built in (`/chat.html`) | Live |
 | `video` | Jitsi Meet room per session | Live link, sent to the student on WhatsApp or SMS |
-| `walkin` | Front desk form | Live |
+| `walkin` | Walk-ins tab | Live |
 
 Web chat, video and walk-ins work fully with no provider. WhatsApp, SMS, calls and email run in **test mode**: messages are stored, shown on the timeline and given delivery receipts by a timer, but nothing is sent to a real phone. The Team screen shows which channels are in test mode. Only WhatsApp has a live send path so far, switched on by its two variables; it is written to Meta's documented format but has not been run against a real WhatsApp Business account. SMS, calls and email accept real provider webhooks, and their outbound side needs a provider call added before they send for real.
 
@@ -141,7 +141,7 @@ server/      Node.js server (TypeScript, run directly by Node)
   gateway.ts     the seven channel adapters, send and receive
   allocate.ts    lead allocation
   catalog.ts     courses, colleges, lost reasons, payment kinds
-  boot.ts        first start of a real office (owner account, device code)
+  boot.ts        first start of a real office (manager account, device code)
   routes-*.ts    API
   seed.ts        synthetic data
 web/         React app (Vite) and the public chat and booking pages

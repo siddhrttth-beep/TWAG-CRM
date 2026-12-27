@@ -7,13 +7,13 @@ import { Avatar, ChoiceField, cx, Dialog, Field, Menu, SelectField, toast } from
 
 type Row = {
   id: string; name: string; email: string; role: string; team: string | null; desk: string | null; courses: string[]; status: string; presence: string;
-  open: number; inAt: number | null; lastAt: number | null; days: number; canManage: boolean; sample: boolean;
+  open: number; inAt: number | null; lastAt: number | null; days: number; canManage: boolean; canSwitchOff: boolean; sample: boolean;
 };
 type Data = { rows: Row[]; workdays: number; roles: string[]; teams: string[]; courses: string[] };
 
 /**
  * Everyone with an account: who they are, what they handle, and whether they are in today.
- * An account can be added, changed or switched off only by someone in a role above it.
+ * A manager adds, changes and switches off team leads and counsellors. Manager accounts are made where the server is installed.
  * Attendance is not a separate register: the first and last signed request from an office device are the day's marks.
  */
 export function Staff({ me }: { me: Me }) {
@@ -45,14 +45,14 @@ export function Staff({ me }: { me: Me }) {
               <td className="r num">{r.role === 'counsellor' || r.role === 'lead' ? r.open : '–'}</td>
               <td><span className="state"><span className={cx('dot', dot)} />{r.inAt && r.status !== 'off' ? <span className="num">{clock(r.inAt)} – {clock(r.lastAt || r.inAt)}</span> : label}</span></td>
               <td className="r num">{r.days}<span className="of"> / {data.workdays}</span></td>
-              <td className="r">{r.canManage && (
+              <td className="r">{r.canSwitchOff && !r.canManage && <button className="btn sm" onClick={() => setDialog({ kind: 'off', row: r })}>Switch off</button>}{r.canManage && (
                 <Menu float align="right" button={(open, isOpen) => <button className="btn ghost sm icon" aria-haspopup="menu" aria-expanded={isOpen} aria-label={`Manage ${r.name}`} onClick={open}><Ellipsis className="ic" /></button>}>
                   {(close) => (<>
                     <button role="menuitem" onClick={() => { close(); setDialog({ kind: 'edit', row: r }); }}>Edit details</button>
                     <button role="menuitem" onClick={() => { close(); reset(r); }}>Issue a new password</button>
                     <hr />
                     {r.status === 'off'
-                      ? <button role="menuitem" onClick={() => { close(); act(() => api('PATCH', `/api/staff/${r.id}`, { status: 'active' }), `${r.name} can sign in again.`); }}>Switch the account on</button>
+                      ? <button role="menuitem" onClick={() => { close(); (async () => { try { const out = await api('PATCH', `/api/staff/${r.id}`, { status: 'active' }); reload(); if (out.password) setIssued({ name: r.name, email: r.email, password: out.password }); else toast(`${r.name} can sign in again.`); } catch (e) { toast(explain(e)); } })(); }}>Switch the account on</button>
                       : <button role="menuitem" className="danger" onClick={() => { close(); setDialog({ kind: 'off', row: r }); }}>Switch the account off…</button>}
                   </>)}
                 </Menu>

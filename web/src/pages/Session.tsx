@@ -53,7 +53,7 @@ export function SessionDialog({ student, at, onClose, onDone }: { student?: Pick
     if (!who) return;
     setBusy(true);
     try {
-      await api('POST', '/api/appointments', { studentId: who.id, kind, minutes, startAt: fromLocalInput(date, time), place: kind === 'visit' ? 'Admissions block, front desk' : undefined });
+      await api('POST', '/api/appointments', { studentId: who.id, kind, minutes, startAt: fromLocalInput(date, time), place: kind === 'visit' ? 'Admissions block, reception' : undefined });
       toast(`${KIND[kind]} booked with ${who.name}.`);
       onDone();
     } catch (err) { setError(explain(err)); setBusy(false); }

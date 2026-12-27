@@ -6,8 +6,8 @@ import { newId, redactDeep, sameSecret, sha256, token, unseal } from './crypto.t
 import { all, get, run, setSetting, setting } from './db.ts';
 import { adapters, channelHealth, receive } from './gateway.ts';
 import { on, STREAM, type Req } from './http.ts';
-import { LIMIT_BOUNDS, LIMIT_KEYS, limits, setLimit, type LimitKey } from './limits.ts';
-import { clientIp, forgetCidrs, tooWide, validCidr } from './net.ts';
+import { FIXED_LIMITS, LIMIT_BOUNDS, LIMIT_KEYS, limits, setLimit, type LimitKey } from './limits.ts';
+import { clientIp, forgetCidrs, inCidr, officeCidrs } from './net.ts';
 import { forgetDeviceKey } from './perimeter.ts';
 import { openAlerts, rateLimit, resumeUser } from './policy.ts';
 import { auditOnce, DAY, dayStart, load } from './routes-core.ts';
@@ -17,8 +17,8 @@ import { addInteraction, canSee, createStudent, findByContact, findStudent, row,
 import { CHANNELS, HttpError, RANK, STAGES, type Channel, type Student, type User } from './types.ts';
 
 const str = (v: unknown, max = 200) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
-const LEADS = ['lead', 'manager', 'owner'] as const;
-const ADMINS = ['manager', 'owner'] as const;
+const LEADS = ['lead', 'manager'] as const;
+const ADMINS = ['manager'] as const;
 
 // ── Pipeline ─────────────────────────────────────────────────────────────────────────────────────────────────────
 on('GET', '/api/pipeline', (req) => {
@@ -177,8 +177,8 @@ const chainStatus = (fresh = false) => {
 on('GET', '/api/audit', { roles: [...LEADS] }, (req) => {
   const where = ['1=1'];
   const params: (string | number)[] = [];
-  // A lead reads their own team's rows, and the rows of the people above them: managers and the owner are overseen too.
-  if (req.user.role === 'lead') (where.push("(a.actor_id IS NULL OR a.role IN ('manager','owner') OR a.actor_id IN (SELECT id FROM users WHERE team=?))"), params.push(req.user.team || ''));
+  // A lead reads their own team's rows, and the rows of the people above them: managers are overseen too.
+  if (req.user.role === 'lead') (where.push("(a.actor_id IS NULL OR a.role IN('manager','owner') OR a.actor_id IN (SELECT id FROM users WHERE team=?))"), params.push(req.user.team || ''));
   const q = str(req.query.get('q'), 60).replace(/[%_]/g, '');
   if (q) (where.push('(a.actor_name LIKE ? OR a.target_name LIKE ? OR a.device_label LIKE ? OR a.detail LIKE ?)'), params.push(`%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`));
   if (req.query.get('result') === 'blocked') where.push("a.result='blocked'");
@@ -197,9 +197,18 @@ on('GET', '/api/audit', { roles: [...LEADS] }, (req) => {
   // Reading the log is itself logged, once a minute per person, so nobody studies it unseen.
   auditOnce(req.ctx, 'audit.view', 'audit', { detail: q || person || action ? 'Filtered view' : undefined }, 60_000);
   const lead = req.user.role === 'lead';
+  const ids = [...new Set(rows.map((r) => r.targetId).filter(Boolean))] as string[];
+  if (lead && ids.length) {
+    // A lead reads what managers and their own team did, but a row about a student outside the team does not name them.
+    const marks = ids.map(() => '?').join(',');
+    const sc = scope(req.user);
+    const students = new Set(all<{ id: string }>(`SELECT id FROM students WHERE id IN (${marks})`, ...ids).map((r) => r.id));
+    const open = new Set(all<{ id: string }>(`SELECT s.id FROM students s WHERE s.id IN (${marks}) AND ${sc.sql}`, ...ids, ...sc.params).map((r) => r.id));
+    for (const r of rows) if (students.has(r.targetId) && !open.has(r.targetId)) { r.targetId = null; r.target = 'A student outside your team'; }
+  }
   return {
     total, page, pages: Math.max(1, Math.ceil(total / 50)), rows, chain: chainStatus(),
-    people: all<any>(`SELECT id,name FROM users ${lead ? "WHERE team=? OR role IN ('manager','owner')" : ''} ORDER BY name`, ...(lead ? [req.user.team || ''] : [])),
+    people: all<any>(`SELECT id,name FROM users ${lead ? "WHERE team=? OR role='manager'" : ''} ORDER BY name`, ...(lead ? [req.user.team || ''] : [])),
     alerts: openAlerts(req.user),
   };
 });
@@ -216,12 +225,17 @@ on('POST', '/api/client-event', (req) => {
 
 const rules = () => {
   const l = limits();
-  return { viewLimit: { ...config.viewLimit, counsellor: l.viewLimit }, viewWindowMinutes: config.viewWindowMs / 60_000, pageSize: l.pageSize, revealPerDay: l.revealPerDay, idleMinutes: l.idleMinutes, bounds: LIMIT_BOUNDS };
+  return {
+    viewLimit: { counsellor: l.viewLimit, lead: l.leadViewLimit, manager: l.managerViewLimit }, viewWindowMinutes: config.viewWindowMs / 60_000,
+    pageSize: l.pageSize, revealPerDay: l.revealPerDay, idleMinutes: l.idleMinutes,
+    adjustable: LIMIT_KEYS.map((key) => ({ key, ...LIMIT_BOUNDS[key], value: l[key] })), fixed: FIXED_LIMITS(),
+  };
 };
 
-// Only the owner may move a limit, and only inside its fixed bounds. The owner cannot reveal a contact, so nobody sets a
-// limit on a power they hold themselves. Every change is written to the access log with the old and new value.
-on('POST', '/api/admin/limits', { roles: ['owner'] }, (req) => {
+// A manager moves only the limits on counsellors and team leads, inside fixed bounds. Whatever also binds the manager
+// (contact reveals, rows per page, idle sign-out, office networks) is fixed at install, so nobody sets a limit on
+// themselves. Every change is written to the access log with the old and new value, where team leads can read it.
+on('POST', '/api/admin/limits', { roles: [...ADMINS] }, (req) => {
   const now = limits();
   const next: [LimitKey, number][] = [];
   for (const k of LIMIT_KEYS) {
@@ -237,14 +251,16 @@ on('POST', '/api/admin/limits', { roles: ['owner'] }, (req) => {
   return { rules: rules(), changed: changes.length };
 });
 
-// ── Security settings. Managers run the devices day to day; the perimeter itself (networks, limits) is the owner's. ──
+/** True when this network is the only one that lets the caller in, so taking it away would lock them out. */
+const onlyCover = (ip: string, cidr: string) => inCidr(ip, cidr) && !officeCidrs().some((c) => c !== cidr && inCidr(ip, c));
+
+// ── Security settings. Managers run the devices day to day; the office networks are fixed at install. ──
 on('GET', '/api/admin/security', { roles: [...ADMINS] }, (req) => ({
   devices: all<any>('SELECT id,label,status,enrolled_at enrolledAt,last_seen_at lastSeenAt,user_agent userAgent FROM devices ORDER BY enrolled_at DESC'),
-  networks: [...config.officeCidrs.map((cidr) => ({ cidr, label: 'Set in configuration', fixed: true })), ...all<any>('SELECT cidr,label,added_at addedAt FROM networks ORDER BY added_at')],
+  networks: [...config.officeCidrs.map((cidr) => ({ cidr, label: 'Set in configuration', fixed: true })), ...all<any>('SELECT cidr,label,added_at addedAt FROM networks ORDER BY added_at').map((n) => ({ ...n, yours: onlyCover(req.ctx.ip, n.cidr) }))],
   codes: all<any>('SELECT label,created_at createdAt,expires_at expiresAt,uses_left usesLeft,adds_network addsNetwork FROM enrol_codes ORDER BY created_at DESC'),
   rules: rules(),
   thisDevice: req.ctx.device!.id,
-  canSetPolicy: req.user.role === 'owner',
 }));
 
 on('POST', '/api/admin/codes', { roles: [...ADMINS] }, (req) => {
@@ -252,7 +268,7 @@ on('POST', '/api/admin/codes', { roles: [...ADMINS] }, (req) => {
   const code = token().replace(/[^A-Za-z0-9]/g, '').slice(0, 8).toUpperCase();
   const hours = Math.max(1, Math.min(72, Number(req.body.hours) || 24));
   run('INSERT INTO enrol_codes(code_hash,label,created_by,created_at,expires_at,uses_left,adds_network) VALUES(?,?,?,?,?,?,?)',
-    sha256(code), label, req.user.id, Date.now(), Date.now() + hours * 3_600_000, 1, req.body.addsNetwork && req.user.role === 'owner' ? 1 : 0);
+    sha256(code), label, req.user.id, Date.now(), Date.now() + hours * 3_600_000, 1, 0); // a code made in the app never adds a network
   audit(req.ctx, 'device.code', { detail: `One-time code for "${label}", valid ${hours} h` });
   return { code, label, hours }; // shown once; only its hash is stored
 });
@@ -268,18 +284,15 @@ on('POST', '/api/admin/devices/:id/revoke', { roles: [...ADMINS] }, (req) => {
   audit(req.ctx, 'device.revoke', { type: 'device', id: d.id, name: d.label });
 });
 
-on('POST', '/api/admin/networks', { roles: ['owner'] }, (req) => {
+// Office networks are set where the server is installed (EDUCRM_OFFICE_CIDRS, or the first device's code). No screen
+// adds one: a manager is bound by the network like everyone else. A manager can only take one away, which tightens it.
+on('POST', '/api/admin/networks/remove', { roles: [...ADMINS] }, (req) => {
   const cidr = str(req.body.cidr, 50);
-  if (!validCidr(cidr)) throw new HttpError(400, 'bad_cidr');
-  if (tooWide(cidr)) throw new HttpError(400, 'network_too_wide'); // 0.0.0.0/0 would switch the network check off for everyone
-  run('INSERT OR REPLACE INTO networks(cidr,label,added_by,added_at) VALUES(?,?,?,?)', cidr, str(req.body.label, 40) || 'Office network', req.user.id, Date.now());
+  if (!get('SELECT 1 FROM networks WHERE cidr=?', cidr)) throw new HttpError(404, 'not_found');
+  if (onlyCover(req.ctx.ip, cidr)) throw new HttpError(409, 'own_network'); // it would lock out the person removing it
+  run('DELETE FROM networks WHERE cidr=?', cidr);
   forgetCidrs();
-  audit(req.ctx, 'network.add', { detail: cidr });
-});
-on('POST', '/api/admin/networks/remove', { roles: ['owner'] }, (req) => {
-  run('DELETE FROM networks WHERE cidr=?', str(req.body.cidr, 50));
-  forgetCidrs();
-  audit(req.ctx, 'network.remove', { detail: str(req.body.cidr, 50) });
+  audit(req.ctx, 'network.remove', { detail: cidr });
 });
 
 // ── Gateway: provider webhooks, the simulator, live updates ──────────────────────────────────────────────────────

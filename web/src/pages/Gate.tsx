@@ -62,7 +62,7 @@ export function Gate({ gate, onDone }: { gate: GateInfo; onDone: () => void }) {
   );
 }
 
-const ACCOUNTS = [['Counsellor', 'counsellor@educrm.test'], ['Team lead', 'lead@educrm.test'], ['Manager', 'manager@educrm.test'], ['Owner', 'owner@educrm.test'], ['Front desk', 'frontdesk@educrm.test']];
+const ACCOUNTS = [['Counsellor', 'counsellor@educrm.test'], ['Team lead', 'lead@educrm.test'], ['Manager', 'manager@educrm.test']];
 
 export function SignIn({ gate, onDone }: { gate: GateInfo; onDone: (me: Me) => void }) {
   const [email, setEmail] = useState('');

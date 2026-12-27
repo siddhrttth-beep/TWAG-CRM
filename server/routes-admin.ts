@@ -16,12 +16,12 @@ import { addInteraction, createStudent, findByContact } from './students.ts';
 import { HttpError, RANK, ROLES, type Role, type User } from './types.ts';
 
 const str = (v: unknown, max = 200) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
-const ADMINS: Role[] = ['manager', 'owner'];
+const ADMINS: Role[] = ['manager'];
 
 // ── Staff ────────────────────────────────────────────────────────────────────────────────────────────────────────
-// One rule decides everything here: an account can be created, changed or switched off only by someone of a higher
-// rank. The owner manages managers; a manager manages team leads, counsellors and the front desk; nobody manages
-// themselves or a peer.
+// One rule decides everything here: an account can be created or changed only by someone of a higher rank, so a
+// manager manages team leads and counsellors. Manager accounts are created where the server is installed, never in
+// the app; a manager can switch another manager's account off (someone has left) and nothing else, and never their own.
 const below = (actor: User, role: string) => RANK[role as Role] !== undefined && RANK[role as Role] < RANK[actor.role];
 const tempPassword = () => `Edu-${token().replace(/[^A-Za-z0-9]/g, '').slice(0, 10)}`;
 const courses = (v: unknown) => JSON.stringify((Array.isArray(v) ? v : String(v || '').split(',')).map((c) => str(c, 30)).filter(Boolean).slice(0, 12));
@@ -35,8 +35,8 @@ on('GET', '/api/staff', { roles: ADMINS }, (req) => {
             (SELECT first_at FROM attendance a WHERE a.user_id=u.id AND a.day=?) inAt,
             (SELECT last_at FROM attendance a WHERE a.user_id=u.id AND a.day=?) lastAt,
             (SELECT COUNT(*) FROM attendance a WHERE a.user_id=u.id AND a.day>=?) days
-       FROM users u ORDER BY CASE u.role WHEN 'owner' THEN 0 WHEN 'manager' THEN 1 WHEN 'lead' THEN 2 WHEN 'counsellor' THEN 3 ELSE 4 END, u.name`, today, today, monthStart)
-    .map((r) => ({ ...r, courses: JSON.parse(r.courses || '[]'), canManage: below(req.user, r.role) && !locked(r), sample: locked(r) }));
+       FROM users u ORDER BY CASE u.role WHEN 'manager' THEN 1 WHEN 'lead' THEN 2 ELSE 3 END, u.name`, today, today, monthStart)
+    .map((r) => ({ ...r, courses: JSON.parse(r.courses || '[]'), canManage: below(req.user, r.role) && !locked(r), canSwitchOff: peer(req.user, r) && !locked(r) && r.status !== 'off', sample: locked(r) }));
   // Working days so far this month, Monday to Saturday. A Sunday counts only when it is today and someone is in.
   const inToday = rows.some((r) => r.inAt);
   let workdays = 0;
@@ -65,33 +65,38 @@ on('POST', '/api/staff', { roles: ADMINS }, (req) => {
   return { id, password }; // shown once; only its hash is stored
 });
 
-// In the public demo the five sign-in accounts stay as they are, so one reviewer cannot lock the next one out.
-const SAMPLE_LOGINS = new Set(['owner', 'manager', 'lead', 'counsellor', 'frontdesk'].map((r) => `${r}@educrm.test`));
+// In the public demo the three sign-in accounts stay as they are, so one reviewer cannot lock the next one out.
+const SAMPLE_LOGINS = new Set(['manager', 'lead', 'counsellor'].map((r) => `${r}@educrm.test`));
 const locked = (u: { id: string; email: string }) => config.demo && SAMPLE_LOGINS.has(u.email) && STAFF.some((s) => s[0] === u.id);
-const target = (req: { params: Record<string, string>; user: User }) => {
+/** Another manager's account: it can be switched off by a fellow manager, and that is all. */
+const peer = (actor: User, u: { id: string; role: string }) => u.role === 'manager' && actor.role === 'manager' && u.id !== actor.id;
+const target = (req: { params: Record<string, string>; user: User; body?: any }, peerOff = false) => {
   const u = get<User>('SELECT * FROM users WHERE id=?', req.params.id);
   if (!u) throw new HttpError(404, 'not_found');
-  if (!below(req.user, u.role)) throw new HttpError(403, 'rank');
+  const onlyOff = peerOff && peer(req.user, u) && Object.keys(req.body || {}).every((k) => k === 'status') && req.body?.status === 'off';
+  if (!below(req.user, u.role) && !onlyOff) throw new HttpError(403, 'rank');
   if (locked(u)) throw new HttpError(409, 'demo_account');
   return u;
 };
 
 on('PATCH', '/api/staff/:id', { roles: ADMINS }, (req) => {
-  const u = target(req);
+  const u = target(req, true);
   const b = req.body;
   const changed: string[] = [];
   const set = (col: string, value: string | null, label: string) => { if (value !== ((u as any)[col] ?? null)) { run(`UPDATE users SET ${col}=? WHERE id=?`, value, u.id); changed.push(label); } };
+  // Refusals come before the first write, so a request that is turned away changes nothing.
+  if (typeof b.role === 'string' && b.role !== u.role && !below(req.user, b.role)) throw new HttpError(403, 'rank');
   if (typeof b.name === 'string' && str(b.name, 60).length >= 2) set('name', str(b.name, 60), 'name');
   if (typeof b.team === 'string') set('team', str(b.team, 30) || null, 'team');
   if (typeof b.desk === 'string') set('desk', str(b.desk, 30) || null, 'desk');
   if (b.courses !== undefined) set('courses', courses(b.courses), 'courses');
   if (typeof b.role === 'string' && b.role !== u.role) {
-    if (!below(req.user, b.role)) throw new HttpError(403, 'rank');
     set('role', b.role, `role ${u.role} → ${b.role}`);
     run('DELETE FROM sessions WHERE user_id=?', u.id); // the new role starts from a fresh sign-in
     dropUser(u.id);
   }
   let released = 0;
+  let password: string | undefined;
   if (b.status === 'off' && u.status !== 'off') {
     // Switching an account off ends its sessions at once and hands its open students back for reassignment.
     tx(() => {
@@ -104,15 +109,17 @@ on('PATCH', '/api/staff/:id', { roles: ADMINS }, (req) => {
     changed.push(`deactivated${released ? ` · ${released} open students returned for reassignment` : ''}`);
   }
   if (b.status === 'active' && u.status !== 'active') {
-    run("UPDATE users SET status='active', paused_at=NULL, presence='available' WHERE id=?", u.id);
-    changed.push('reactivated');
+    // An account that comes back starts on a new temporary password: whatever it had while it was off is not trusted.
+    password = tempPassword();
+    run("UPDATE users SET status='active', paused_at=NULL, presence='available', pass_hash=? WHERE id=?", hashPassword(password), u.id);
+    changed.push('reactivated with a new temporary password');
   }
   if (changed.length) {
     audit(req.ctx, 'staff.change', { type: 'user', id: u.id, name: str(b.name, 60) || u.name, detail: changed.join(' · ') });
     publish('queue', {});
     publish('alert', {});
   }
-  return { changed, released };
+  return { changed, released, password };
 });
 
 on('POST', '/api/staff/:id/password', { roles: ADMINS }, (req) => {
@@ -226,7 +233,7 @@ on('POST', '/public/book', { gate: 'public' }, (req) => {
       addInteraction({ studentId: s.id, channel: 'system', direction: 'internal', kind: 'system', body: `Auto-assigned to ${to.name}`, quiet: true });
     }
     run('INSERT INTO appointments(id,student_id,owner_id,kind,start_at,minutes,status,place) VALUES(?,?,?,?,?,?,?,?)',
-      newId('apt'), s.id, to.id, kind, startAt, 30, 'booked', kind === 'visit' ? 'Admissions block, front desk' : null);
+      newId('apt'), s.id, to.id, kind, startAt, 30, 'booked', kind === 'visit' ? 'Admissions block, reception' : null);
     addInteraction({ studentId: s.id, channel: 'system', direction: 'internal', kind: 'system', body: `${LABEL[kind]} booked for ${when} on the booking page` });
     if (created) run('UPDATE students SET next_step=?, next_due_at=? WHERE id=?', `${LABEL[kind]} booked on the website`, startAt, s.id);
     audit({ ip: clientIp(req.node), office: false, device: null, user: null }, 'booking.create', { type: 'student', id: s.id, name: s.name, detail: `${LABEL[kind]} · ${when}`, actor: 'Booking page' });

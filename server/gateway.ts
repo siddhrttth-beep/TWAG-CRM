@@ -8,7 +8,7 @@ import { autoAssign } from './allocate.ts';
 import { maskEmail, maskPhone, newId, redact, token, unseal } from './crypto.ts';
 import { all, get, run } from './db.ts';
 import { publish, tellVisitor } from './sse.ts';
-import { addInteraction, createStudent, findByContact } from './students.ts';
+import { tellStudent, addInteraction, createStudent, findByContact } from './students.ts';
 import { HttpError, type Channel, type Ctx, type Student } from './types.ts';
 
 export type Inbound =
@@ -102,10 +102,10 @@ export const adapters: Record<Channel, Adapter> = {
     sample: (w) => ({ studentId: w.studentId, room: `educrm-${token().slice(0, 10)}`, minutes: 25, notes: 'Joined from the link. Walked through the curriculum and fees.' }),
   },
   walkin: {
-    label: 'Walk-ins', provider: 'Front desk form', source: 'Walk-in',
+    label: 'Walk-ins', provider: 'Walk-in form', source: 'Walk-in',
     parse: (p) => (p?.name || p?.studentId ? [{ type: 'event', studentId: p.studentId, phone: p.phone, email: p.email, name: p.name, course: p.course, kind: 'visit', body: p.purpose || 'Visited the campus', status: 'completed', meta: { minutes: Number(p.minutes || 0) } }] : []),
     live: () => true,
-    sample: (w) => ({ studentId: w.studentId, name: w.name, phone: w.phone, course: 'BBA', purpose: 'Came to the front desk to ask about hostel fees.', minutes: 20 }),
+    sample: (w) => ({ studentId: w.studentId, name: w.name, phone: w.phone, course: 'BBA', purpose: 'Came to reception to ask about hostel fees.', minutes: 20 }),
   },
 };
 
@@ -121,7 +121,7 @@ export function receive(channel: Channel, payload: unknown): { studentId: string
       const i = get<{ student_id: string }>('SELECT student_id FROM interactions WHERE provider_ref=?', item.ref);
       if (i) {
         run('UPDATE interactions SET status=? WHERE provider_ref=?', item.status, item.ref);
-        publish('interaction', { studentId: i.student_id });
+        tellStudent(i.student_id);
       }
       continue;
     }
@@ -189,7 +189,7 @@ function setStatus(ref: string, status: string, providerRef?: string) {
   const i = get<{ student_id: string }>('SELECT student_id FROM interactions WHERE provider_ref=?', ref);
   if (!i) return;
   run('UPDATE interactions SET status=?, provider_ref=COALESCE(?,provider_ref) WHERE provider_ref=?', status, providerRef ?? null, ref);
-  publish('interaction', { studentId: i.student_id });
+  tellStudent(i.student_id);
 }
 
 /** Click-to-call by student id. */
@@ -211,7 +211,7 @@ export function endCall(ctx: Ctx, interactionId: string, seconds: number, notes:
   if (!i || i.actor_id !== ctx.user?.id) throw new HttpError(404, 'not_found');
   const secs = Math.max(0, Math.min(4 * 3600, Math.round(seconds)));
   run('UPDATE interactions SET status=?, body=?, meta=? WHERE id=?', secs > 0 ? 'completed' : 'no-answer', notes.slice(0, 2000), JSON.stringify({ durationSec: secs }), interactionId);
-  publish('interaction', { studentId: i.student_id });
+  tellStudent(i.student_id);
 }
 
 /** Video session on Jitsi Meet (open source). The join link goes to the student through the gateway.

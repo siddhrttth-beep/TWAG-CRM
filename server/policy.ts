@@ -3,7 +3,7 @@ import { audit } from './audit.ts';
 import { config } from './config.ts';
 import { newId } from './crypto.ts';
 import { all, get, run, tx } from './db.ts';
-import { limits } from './limits.ts';
+import { viewLimitFor } from './limits.ts';
 import { dropUser, publish } from './sse.ts';
 import { HttpError, type Ctx, type Student, type User } from './types.ts';
 
@@ -15,7 +15,7 @@ export function guardStudentView(ctx: Ctx, s: Student) {
   const now = Date.now();
   const again = get("SELECT 1 FROM audit WHERE actor_id=? AND target_id=? AND action='student.view' AND result='allowed' AND at>? LIMIT 1", u.id, s.id, now - REOPEN_MS);
   if (again) return;
-  const limit = u.role === 'counsellor' ? limits().viewLimit : (config.viewLimit[u.role] ?? 40);
+  const limit = viewLimitFor(u.role);
   const opened = get<{ n: number }>("SELECT COUNT(DISTINCT target_id) n FROM audit WHERE actor_id=? AND action='student.view' AND result='allowed' AND at>?", u.id, now - config.viewWindowMs)!.n;
   if (opened >= limit) {
     const minutes = Math.round(config.viewWindowMs / 60_000);
@@ -33,7 +33,7 @@ export function pauseUser(u: User, title: string, detail: string) {
     run('INSERT INTO alerts(id,kind,user_id,title,detail,at) VALUES(?,?,?,?,?,?)', newId('alt'), 'paused', u.id, title, detail, Date.now());
   });
   dropUser(u.id);
-  publish('alert', {}, (x) => x.role !== 'counsellor' && x.role !== 'frontdesk');
+  publish('alert', {}, (x) => x.role !== 'counsellor');
 }
 
 /** Open alerts this person may see. A team lead sees and acts on alerts about their own team only. */

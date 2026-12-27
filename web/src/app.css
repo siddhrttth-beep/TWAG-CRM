@@ -252,3 +252,29 @@ input.num{font-variant-numeric:tabular-nums}
 
 /* College names are long: let the enquiry rows wrap instead of cutting them. */
 .props.wrap dd{white-space:normal;overflow:visible}
+
+/* Tabs for a menu item with more than one page, and the page below them filling what is left. */
+.main.tabbed{display:flex;flex-direction:column}
+.tabs{flex:none;display:flex;gap:22px;padding:0 24px;border-bottom:1px solid var(--line);background:var(--surface)}
+.tabs a{display:inline-flex;align-items:center;height:42px;font-size:13px;font-weight:500;color:var(--text-2);text-decoration:none;box-shadow:inset 0 -2px 0 transparent}
+.tabs a:hover{color:var(--text)}
+.tabs a[aria-current="page"]{color:var(--text);box-shadow:inset 0 -2px 0 var(--text)}
+.tabs a:focus-visible{outline-offset:-2px}
+.main.tabbed>.view{flex:1 0 auto;min-height:0}
+.main.tabbed>.view.fit{flex:1 1 0;height:auto}
+.rules .grp{margin:6px 0 0;font-size:12px;font-weight:500;color:var(--text-3);display:flex;justify-content:space-between;gap:12px}
+.rules .grp:first-child{margin-top:0}
+.rules .grp span{font-weight:400}
+a.plain{color:inherit;text-decoration:none}
+a.plain:hover b{text-decoration:underline}
+
+/* The students list with an Owner column still fits a 1280 laptop: tighter cells, long text ends in an ellipsis. */
+.tbl.wide th,.tbl.wide td{padding-left:12px;padding-right:12px}
+.tbl.wide .cell-id>span{min-width:0;max-width:240px}
+.tbl.wide .cell-id b,.tbl.wide .cell-id small,.tbl td.next{overflow:hidden;text-overflow:ellipsis}
+.tbl td.next{max-width:190px}
+@media(min-width:1500px){.tbl.wide .cell-id>span{max-width:340px}.tbl td.next{max-width:260px}}
+.row.office{grid-template-columns:28px minmax(0,190px) minmax(0,1fr) 120px 76px}
+.row.office .when{text-align:right}
+.row .by{font-size:13px;color:var(--text-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row .by.none{color:var(--peach-ink)}

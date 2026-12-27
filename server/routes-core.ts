@@ -13,7 +13,7 @@ import { forgetCidrs, networkOf } from './net.ts';
 import { deny, markPresent } from './perimeter.ts';
 import { demoAutoResume, guardStudentView, loginAllowed, loginFailed, loginOk, openAlerts, pauseUser, rateLimit, revealsToday } from './policy.ts';
 import { publish } from './sse.ts';
-import { addInteraction, canSee, createStudent, findByContact, findStudent, record, row, scope, setStage, timeline } from './students.ts';
+import { tellStudent, addInteraction, canSee, createStudent, findByContact, findStudent, record, row, scope, setStage, timeline } from './students.ts';
 import { CHANNELS, HttpError, RANK, STAGES, type Channel, type Ctx, type Student } from './types.ts';
 
 const str = (v: unknown, max = 200) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
@@ -134,7 +134,7 @@ on('GET', '/api/me', (req) => {
   const u = req.user;
   const waiting = get<{ n: number }>('SELECT COUNT(*) n FROM students WHERE owner_id=? AND waiting_since IS NOT NULL AND lost_at IS NULL', u.id)!.n;
   const due = get<{ n: number }>("SELECT COUNT(*) n FROM students WHERE owner_id=? AND waiting_since IS NULL AND next_due_at<? AND stage<>'Enrolled' AND lost_at IS NULL", u.id, dayStart() + DAY)!.n;
-  const alerts = u.role === 'counsellor' || u.role === 'frontdesk' ? 0 : openAlerts(u).length;
+  const alerts = u.role === 'counsellor' ? 0 : openAlerts(u).length;
   return { ...me(u, req.ctx.device!.label), counts: { today: waiting + due, alerts } };
 });
 
@@ -148,14 +148,20 @@ on('POST', '/api/me/presence', (req) => {
 on('GET', '/api/today', (req) => {
   const id = req.user.id;
   const end = dayStart() + DAY;
-  const waiting = all<Student>('SELECT * FROM students WHERE owner_id=? AND waiting_since IS NOT NULL AND lost_at IS NULL ORDER BY waiting_since LIMIT 60', id);
-  const due = all<Student>("SELECT * FROM students WHERE owner_id=? AND waiting_since IS NULL AND next_due_at<? AND stage<>'Enrolled' AND lost_at IS NULL ORDER BY next_due_at LIMIT 60", id, end);
-  const fresh = all<Student>("SELECT * FROM students WHERE owner_id=? AND stage='New' AND waiting_since IS NULL AND first_out_at IS NULL AND lost_at IS NULL AND (next_due_at IS NULL OR next_due_at>=?) ORDER BY created_at DESC LIMIT 60", id, end);
+  // A manager owns no students, so their day is the office's: who has waited longest and which follow-ups are overdue, with the owner named.
+  const office = req.user.role === 'manager';
+  const from = 'SELECT s.*, o.name owner_name FROM students s LEFT JOIN users o ON o.id=s.owner_id';
+  const who = office ? '1=1' : 's.owner_id=?';
+  const mine = office ? [] : [id];
+  const cap = office ? 20 : 60;
+  const waiting = all<Student>(`${from} WHERE ${who} AND s.waiting_since IS NOT NULL AND s.lost_at IS NULL ORDER BY s.waiting_since LIMIT ${cap}`, ...mine);
+  const due = all<Student>(`${from} WHERE ${who} AND s.waiting_since IS NULL AND s.next_due_at<? AND s.stage<>'Enrolled' AND s.lost_at IS NULL ORDER BY s.next_due_at LIMIT ${cap}`, ...mine, office ? Date.now() : end);
+  const fresh = office ? [] : all<Student>(`${from} WHERE s.owner_id=? AND s.stage='New' AND s.waiting_since IS NULL AND s.first_out_at IS NULL AND s.lost_at IS NULL AND (s.next_due_at IS NULL OR s.next_due_at>=?) ORDER BY s.created_at DESC LIMIT 60`, id, end);
   const schedule = all<any>(
-    `SELECT a.id,a.kind,a.start_at startAt,a.minutes,a.status,a.student_id studentId,s.name FROM appointments a JOIN students s ON s.id=a.student_id
-      WHERE a.owner_id=? AND a.start_at>=? AND a.start_at<? AND a.status<>'cancelled' AND ${scope(req.user).sql} ORDER BY a.start_at`, id, dayStart(), end, ...scope(req.user).params);
-  auditOnce(req.ctx, 'queue.view', 'today', { detail: `${waiting.length + due.length + fresh.length} students` });
-  return { waiting: waiting.map(row), due: due.map(row), fresh: fresh.map(row), schedule };
+    `SELECT a.id,a.kind,a.start_at startAt,a.minutes,a.status,a.student_id studentId,s.name,${office ? 'o.name' : 'NULL'} ownerName FROM appointments a JOIN students s ON s.id=a.student_id LEFT JOIN users o ON o.id=a.owner_id
+      WHERE ${office ? '1=1' : 'a.owner_id=?'} AND a.start_at>=? AND a.start_at<? AND a.status<>'cancelled' AND ${scope(req.user).sql} ORDER BY a.start_at`, ...mine, dayStart(), end, ...scope(req.user).params);
+  auditOnce(req.ctx, 'queue.view', 'today', { detail: `${waiting.length + due.length + fresh.length} students${office ? ', office-wide' : ''}` });
+  return { office, waiting: waiting.map(row), due: due.map(row), fresh: fresh.map(row), schedule };
 });
 
 // ── Students ─────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -203,61 +209,71 @@ on('GET', '/api/students', (req) => {
   return { total, page, pages: Math.max(1, Math.ceil(total / size)), rows: rows.map(row), courses: courseList(), colleges: collegeList(), assignees: assignable(u) };
 });
 
-// ── Front desk ───────────────────────────────────────────────────────────────────────────────────────────────────
-// The reception screen is the most exposed one in the building, so it holds the least: today's walk-ins it registered
-// itself and today's booked campus visits. No number, no record id, nothing from an earlier day except a count.
-const deskVisit = (id: string, userId: string) => get<any>(
+// ── Walk-ins ─────────────────────────────────────────────────────────────────────────────────────────────────────
+// Whoever meets a visitor registers the visit. The list is today only and follows the same scope as every other
+// screen: a counsellor's own students, a team lead's team, a manager's office. No number is ever shown back.
+const myVisit = (id: string, userId: string) => get<any>(
   `SELECT i.id, i.at, i.body, i.student_id FROM interactions i WHERE i.id=? AND i.channel='walkin' AND i.kind='visit' AND i.actor_id=? AND i.at>=?`, id, userId, dayStart());
-/** A walk-in's details can be corrected by the desk only while the record is still the desk's own entry of today. */
-const deskOwns = (s: Student) => s.source === 'Walk-in' && s.created_at >= dayStart();
+/** A walk-in's details can be corrected only while the record is still today's own walk-in entry. */
+const freshWalkin = (s: Student) => s.source === 'Walk-in' && s.created_at >= dayStart();
 
-on('GET', '/api/frontdesk/today', { roles: ['frontdesk'] }, (req) => {
+on('GET', '/api/walkins/today', (req) => {
   const start = dayStart();
+  const sc = scope(req.user);
   const rows = all<any>(
-    `SELECT i.id, i.at, i.body reason, s.name, s.course, s.college, o.name ownerName, (s.source='Walk-in' AND s.created_at>=?) editable
+    `SELECT i.id, i.at, i.body reason, i.actor_id actorId, s.id studentId, s.name, s.course, s.college, o.name ownerName, (${sc.sql}) mine,
+            (s.source='Walk-in' AND s.created_at>=?) fresh
        FROM interactions i JOIN students s ON s.id=i.student_id LEFT JOIN users o ON o.id=s.owner_id
-      WHERE i.channel='walkin' AND i.kind='visit' AND i.actor_id=? AND i.at>=? ORDER BY i.at DESC, i.rowid DESC LIMIT 50`, start, req.user.id, start)
-    .map((r) => ({ ...r, editable: !!r.editable }));
+      WHERE i.channel='walkin' AND i.kind='visit' AND i.at>=? AND (i.actor_id=? OR ${sc.sql}) ORDER BY i.at DESC, i.rowid DESC LIMIT 50`,
+    ...sc.params, start, start, req.user.id, ...sc.params)
+    // A visit added to a record this person cannot open is listed without the name or the course on that record.
+    .map((r) => (r.mine
+      ? { id: r.id, at: r.at, reason: redact(r.reason || ''), studentId: r.studentId, name: r.name, course: r.course, college: r.college, ownerName: r.ownerName, editable: r.actorId === req.user.id, fresh: !!r.fresh }
+      : { id: r.id, at: r.at, reason: redact(r.reason || ''), studentId: null, name: null, course: null, college: null, ownerName: null, editable: false, fresh: false }));
   const expected = all<any>(
-    `SELECT a.id, a.start_at at, a.minutes, s.name, s.course, o.name ownerName,
+    `SELECT a.id, a.start_at at, a.minutes, s.id studentId, s.name, s.course, o.name ownerName,
             EXISTS(SELECT 1 FROM interactions i WHERE i.student_id=s.id AND i.channel='walkin' AND i.at>=?) arrived
        FROM appointments a JOIN students s ON s.id=a.student_id LEFT JOIN users o ON o.id=a.owner_id
-      WHERE a.kind='visit' AND a.status IN('booked','tentative','done') AND a.start_at>=? AND a.start_at<? ORDER BY a.start_at LIMIT 40`, start, start, start + DAY)
+      WHERE a.kind='visit' AND a.status IN('booked','tentative','done') AND a.start_at>=? AND a.start_at<? AND ${sc.sql} ORDER BY a.start_at LIMIT 40`, start, start, start + DAY, ...sc.params)
     .map((r) => ({ ...r, arrived: !!r.arrived }));
-  const week = get<{ n: number }>("SELECT COUNT(*) n FROM interactions WHERE channel='walkin' AND kind='visit' AND at>=?", start - 6 * DAY)!.n;
-  auditOnce(req.ctx, 'frontdesk.view', 'today', { detail: `${rows.length} walk-ins, ${expected.length} booked visits today` });
+  const week = get<{ n: number }>(`SELECT COUNT(*) n FROM interactions i JOIN students s ON s.id=i.student_id WHERE i.channel='walkin' AND i.kind='visit' AND i.at>=? AND ${sc.sql}`, start - 6 * DAY, ...sc.params)!.n;
+  auditOnce(req.ctx, 'walkin.view', 'today', { detail: `${rows.length} walk-ins, ${expected.length} booked visits today` });
   return { rows, expected, week, courses: courseList(), colleges: collegeList() };
 });
 
-/** Reception marks a booked visitor as arrived in one click: the visit lands on the timeline and the counsellor is told. */
-on('POST', '/api/frontdesk/arrive/:id', { roles: ['frontdesk'] }, (req) => {
+/** A booked visitor is marked as arrived in one click: the visit lands on the timeline and the counsellor is told. */
+on('POST', '/api/walkins/arrive/:id', (req) => {
   const a = get<any>("SELECT a.*, s.name FROM appointments a JOIN students s ON s.id=a.student_id WHERE a.id=? AND a.kind='visit' AND a.start_at>=? AND a.start_at<?", req.params.id, dayStart(), dayStart() + DAY);
-  if (!a) throw new HttpError(404, 'not_found');
+  const s = a && findStudent(a.student_id);
+  if (!a || !s || !canSee(req.user, s)) throw new HttpError(404, 'not_found');
   addInteraction({ studentId: a.student_id, channel: 'walkin', direction: 'in', kind: 'visit', body: 'Arrived for the booked campus visit', status: 'completed', actorId: req.user.id });
-  audit(req.ctx, 'frontdesk.arrive', { type: 'student', id: a.student_id, name: a.name, detail: 'Booked campus visit' });
+  audit(req.ctx, 'walkin.arrive', { type: 'student', id: a.student_id, name: a.name, detail: 'Booked campus visit' });
   publish('queue', {});
 });
 
 /** Correcting a walk-in entered today. A new number can be typed over the old one; the old one is never shown back. */
-on('PATCH', '/api/frontdesk/visits/:id', { roles: ['frontdesk'] }, (req) => {
-  const v = deskVisit(req.params.id, req.user.id);
+on('PATCH', '/api/walkins/visits/:id', (req) => {
+  const v = myVisit(req.params.id, req.user.id);
   const s = v && findStudent(v.student_id);
-  if (!v || !s) throw new HttpError(404, 'not_found');
+  if (!v || !s || !canSee(req.user, s)) throw new HttpError(404, 'not_found');
   const b = req.body;
   const changed: string[] = [];
-  if (typeof b.purpose === 'string' && str(b.purpose, 500) && str(b.purpose, 500) !== v.body) {
-    run('UPDATE interactions SET body=? WHERE id=?', str(b.purpose, 500), v.id);
+  const purpose = redact(str(b.purpose, 500));
+  if (typeof b.purpose === 'string' && purpose && purpose !== v.body) {
+    run('UPDATE interactions SET body=? WHERE id=?', purpose, v.id);
     changed.push('reason');
   }
   const details = ['name', 'course', 'college', 'phone'].some((k) => typeof b[k] === 'string' && b[k].trim());
-  if (details && !deskOwns(s)) throw new HttpError(409, 'not_yours_to_edit');
-  if (deskOwns(s)) {
+  if (details && !freshWalkin(s)) throw new HttpError(409, 'not_yours_to_edit');
+  if (freshWalkin(s)) {
     const name = str(b.name, 80);
+    if (/\p{Nd}{4,}/u.test(name.replace(/[^\p{L}\p{Nd}]/gu, ''))) throw new HttpError(400, 'name_required'); // a number is not a name
     if (name.length >= 2 && name !== s.name) (run('UPDATE students SET name=? WHERE id=?', name, s.id), changed.push('name'));
     if (typeof b.course === 'string' && knownCourse(str(b.course, 40)) !== (s.course || '')) (run('UPDATE students SET course=? WHERE id=?', knownCourse(str(b.course, 40)) || null, s.id), changed.push('course'));
     if (typeof b.college === 'string' && knownCollege(str(b.college, 60)) !== (s.college || '')) (run('UPDATE students SET college=? WHERE id=?', knownCollege(str(b.college, 60)) || null, s.id), changed.push('college'));
     const phone = normPhone(str(b.phone, 20));
     if (str(b.phone, 20)) {
+      rateLimit(`create:${req.user.id}`, 30, 10 * 60_000); // the same ceiling as new entries, so a correction cannot be used to test numbers
       if (phone.length !== 10) throw new HttpError(400, 'bad_phone');
       const other = get<{ id: string }>('SELECT id FROM students WHERE phone_idx=?', blind(phone));
       if (other && other.id !== s.id) throw new HttpError(409, 'phone_on_file');
@@ -266,8 +282,8 @@ on('PATCH', '/api/frontdesk/visits/:id', { roles: ['frontdesk'] }, (req) => {
   }
   if (changed.length) {
     forgetCatalog();
-    audit(req.ctx, 'frontdesk.edit', { type: 'student', id: s.id, name: str(b.name, 80) || s.name, detail: `Corrected the ${changed.join(', ')}` });
-    publish('interaction', { studentId: s.id });
+    audit(req.ctx, 'walkin.edit', { type: 'student', id: s.id, name: str(b.name, 80) || s.name, detail: `Corrected the ${changed.join(', ')}` });
+    tellStudent(s.id);
     publish('queue', {});
   }
   return { changed };
@@ -283,7 +299,7 @@ on('GET', '/api/students/:id', (req) => {
   const received = payments.filter((p) => !p.voidedAt).reduce((n, p) => n + p.amount, 0);
   return {
     student: record(s), timeline: timeline(s.id), upcoming, viewers, chatLive, assignees: assignable(req.user),
-    fees: { quoted: s.fee_quoted, received, payments, kinds: PAYMENT_KINDS, modes: PAYMENT_MODES, canVoid: RANK[req.user.role] >= RANK.manager },
+    fees: { quoted: s.fee_quoted, received, payments, kinds: PAYMENT_KINDS, modes: PAYMENT_MODES, canVoid: req.user.role === 'manager' },
     courses: courseList(), colleges: collegeList(), lostReasons: LOST_REASONS,
   };
 });
@@ -295,15 +311,17 @@ on('POST', '/api/students', (req) => {
   if (!b.consent) throw new HttpError(400, 'consent_required');
   rateLimit(`create:${req.user.id}`, 30, 10 * 60_000);
   const walkin = b.source === 'Walk-in';
-  const desk = req.user.role === 'frontdesk';
   let s = findByContact(str(b.phone, 20), str(b.email, 120));
   const existing = !!s;
   if (s && !canSee(req.user, s)) {
     // The number or address belongs to a record this person cannot open. They are told it is on file and nothing more:
-    // no id, no name, no owner. Only the front desk, registering a visitor who is standing there, adds the visit to it.
-    audit(req.ctx, 'student.match', { type: 'student', id: s.id, name: s.name, detail: `${walkin && desk ? 'Walk-in added to' : 'New entry matched'} a record they cannot open` });
-    if (walkin && desk) {
-      addInteraction({ studentId: s.id, channel: 'walkin', direction: 'in', kind: 'visit', body: str(b.purpose, 500) || 'Visited the campus', status: 'completed', actorId: req.user.id });
+    // no id, no name. A walk-in is the one case where something is added: the visitor is standing there, so the visit
+    // goes on their timeline and their own counsellor is told.
+    audit(req.ctx, 'student.match', { type: 'student', id: s.id, name: s.name, detail: `${walkin ? 'Walk-in added to' : 'New entry matched'} a record they cannot open` });
+    if (walkin) {
+      // Fixed wording: someone who cannot open the record cannot put their own text on it.
+      addInteraction({ studentId: s.id, channel: 'walkin', direction: 'in', kind: 'visit', body: `Walked in. Met by ${req.user.name}.`, status: 'completed', actorId: req.user.id, quiet: true });
+      tellStudent(s.id);
       publish('queue', {});
     }
     return { ok: true, existing: true };
@@ -319,7 +337,7 @@ on('POST', '/api/students', (req) => {
     if (!s.owner_id) autoAssign(s);
     forgetCatalog();
   }
-  if (walkin) addInteraction({ studentId: s.id, channel: 'walkin', direction: 'in', kind: 'visit', body: str(b.purpose, 500) || 'Visited the campus', status: 'completed', actorId: req.user.id });
+  if (walkin) addInteraction({ studentId: s.id, channel: 'walkin', direction: 'in', kind: 'visit', body: redact(str(b.purpose, 500)) || 'Visited the campus', status: 'completed', actorId: req.user.id });
   publish('queue', {});
   return { id: s.id, existing };
 });
@@ -380,7 +398,7 @@ on('PATCH', '/api/students/:id', (req) => {
     audit(req.ctx, 'student.reopen', { type: 'student', id: s.id, name: s.name });
   }
   forgetCatalog();
-  publish('interaction', { studentId: s.id });
+  tellStudent(s.id);
   publish('queue', {});
 });
 
@@ -402,7 +420,7 @@ on('POST', '/api/students/:id/video', (req) => startVideo(req.ctx, load(req)));
 
 on('POST', '/api/students/:id/visit', (req) => {
   const s = load(req);
-  const id = addInteraction({ studentId: s.id, channel: 'walkin', direction: 'in', kind: 'visit', body: str(req.body.purpose, 500) || 'Visited the campus', status: 'completed', actorId: req.user.id, meta: { minutes: Number(req.body.minutes) || 0 } });
+  const id = addInteraction({ studentId: s.id, channel: 'walkin', direction: 'in', kind: 'visit', body: redact(str(req.body.purpose, 500)) || 'Visited the campus', status: 'completed', actorId: req.user.id, meta: { minutes: Number(req.body.minutes) || 0 } });
   audit(req.ctx, 'visit.log', { type: 'student', id: s.id, name: s.name });
   return { id };
 });
@@ -434,11 +452,11 @@ on('POST', '/api/students/:id/consent', (req) => {
   const channels = (Array.isArray(req.body.channels) ? req.body.channels : []).filter((c: string) => CHANNELS.includes(c as Channel));
   run('UPDATE students SET consent_channels=?, consent_at=? WHERE id=?', JSON.stringify(channels), Date.now(), s.id);
   audit(req.ctx, 'consent.update', { type: 'student', id: s.id, name: s.name, detail: channels.join(', ') || 'Withdrawn for every channel' });
-  publish('interaction', { studentId: s.id });
+  tellStudent(s.id);
 });
 
 /** Erasure on request (DPDP Act): contact details and message text are removed; the access log keeps that it happened. */
-on('POST', '/api/students/:id/erase', { roles: ['manager', 'owner'] }, (req) => {
+on('POST', '/api/students/:id/erase', { roles: ['manager'] }, (req) => {
   const s = load(req);
   run(`UPDATE students SET name='Erased on request', phone_enc=NULL, phone_idx=NULL, phone_mask=NULL, email_enc=NULL, email_idx=NULL, email_mask=NULL,
         city=NULL, marks=NULL, consent_channels='[]', next_step=NULL, next_due_at=NULL, waiting_since=NULL, waiting_text=NULL WHERE id=?`, s.id);
@@ -449,12 +467,12 @@ on('POST', '/api/students/:id/erase', { roles: ['manager', 'owner'] }, (req) => 
   run('UPDATE payments SET note=NULL WHERE student_id=?', s.id);
   run("UPDATE appointments SET status='cancelled' WHERE student_id=? AND start_at>?", s.id, Date.now());
   audit(req.ctx, 'student.erase', { type: 'student', id: s.id, name: 'Erased on request', detail: str(req.body.reason, 200) || 'Erasure request' });
-  publish('interaction', { studentId: s.id });
+  tellStudent(s.id);
 });
 
 // ── Fees ─────────────────────────────────────────────────────────────────────────────────────────────────────────
-// A payment is recorded against the student by whoever took it. It cannot be edited or deleted; a manager or the
-// owner can void a wrong entry, and both the entry and the void stay in the access log.
+// A payment is recorded against the student by whoever took it. It cannot be edited or deleted; a manager
+// can void a wrong entry, and both the entry and the void stay in the access log.
 on('POST', '/api/students/:id/payments', (req) => {
   const s = load(req);
   const amount = Math.round(Number(req.body.amount));
@@ -466,11 +484,11 @@ on('POST', '/api/students/:id/payments', (req) => {
   const rupees = `₹${amount.toLocaleString('en-IN')}`;
   addInteraction({ studentId: s.id, channel: 'system', direction: 'internal', kind: 'system', body: `${kind} received: ${rupees} by ${mode}`, actorId: req.user.id, quiet: true });
   audit(req.ctx, 'payment.record', { type: 'student', id: s.id, name: s.name, detail: `${kind} · ${rupees} · ${mode}` });
-  publish('interaction', { studentId: s.id });
+  tellStudent(s.id);
   return { id };
 });
 
-on('POST', '/api/payments/:id/void', { roles: ['manager', 'owner'] }, (req) => {
+on('POST', '/api/payments/:id/void', { roles: ['manager'] }, (req) => {
   const p = get<any>('SELECT * FROM payments WHERE id=? AND voided_at IS NULL', req.params.id);
   const s = p && findStudent(p.student_id);
   if (!p || !s) throw new HttpError(404, 'not_found');
@@ -480,5 +498,5 @@ on('POST', '/api/payments/:id/void', { roles: ['manager', 'owner'] }, (req) => {
   const rupees = `₹${Number(p.amount).toLocaleString('en-IN')}`;
   addInteraction({ studentId: s.id, channel: 'system', direction: 'internal', kind: 'system', body: `Payment of ${rupees} voided: ${reason}`, actorId: req.user.id, quiet: true });
   audit(req.ctx, 'payment.void', { type: 'student', id: s.id, name: s.name, detail: `${p.kind} · ${rupees} · ${reason}` });
-  publish('interaction', { studentId: s.id });
+  tellStudent(s.id);
 });

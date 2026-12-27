@@ -16,8 +16,8 @@ A device is enrolled with a one-time code and revoked in one click.
 
 ## 2. What a signed-in person can see
 
-- **Roles.** Counsellors open their own students, team leads their team, managers and the owner all. The front desk sees today's walk-ins and booked visits only: name, course, time, counsellor. No contacts, no records.
-- **Separation of duties.** The owner sets the limits and office networks and cannot reveal a contact. A manager can reveal a contact and cannot change a limit. A staff account is managed only by someone of a higher rank.
+- **Roles.** Three, as the case asks: counsellors open their own students, team leads their team and the unassigned, managers all. Walk-ins are registered by whoever meets the visitor, and that list follows the same rule; if the number belongs to a record the person cannot open, they are told only that it is already on file: no name, no owner, and no live update or log entry that names it.
+- **Nobody sets a limit that binds themselves.** A manager can move the limits on counsellors and team leads. The limits on managers (reveals per day, records per ten minutes, page size, idle sign-out) and the office networks are fixed when the server is installed; no screen changes them, and a manager can only remove a network. Manager accounts are created at the server, not in the app.
 - **Masked contacts.** Phones and emails are encrypted at rest (AES-256-GCM). The API returns a mask such as `52••• ••545`. Calls and messages are placed by student ID on the server, so the number never reaches the browser.
 - **Reveal.** A manager can see one contact for 20 seconds after typing a reason. Five a day, each logged.
 
@@ -25,13 +25,13 @@ A device is enrolled with a one-time code and revoked in one click.
 
 - No export, download or print route exists. Lists arrive 25 rows at a time.
 - A counsellor who opens more than 40 records in 10 minutes is paused, and the team lead is alerted.
-- The owner can change four limits inside ranges fixed in the server, so a limit can be loosened but never removed. Each change is logged with the old and new value.
+- A manager can change the two record limits for counsellors and team leads, inside ranges fixed in the server, so a limit can be loosened but never removed. Each change is logged with the old and new value, where team leads can read it.
 - Copying more than three lines, and printing, are blocked and logged. Student screens carry a watermark of the account, device and date.
 - A strict Content Security Policy allows scripts and connections from the app's own origin only.
 
 ## 4. The record of who saw what
 
-Every view, list page, edit, payment, message, call, reveal, sign-in, staff or device change and refusal is written with the person, device, network and time. Reading the log is logged too, and team leads see what managers and the owner did. Each entry carries a keyed hash (HMAC-SHA-256) of the one before it, and database triggers reject any change or deletion, so tampering breaks the chain and shows on the Access log screen.
+Every view, list page, edit, payment, message, call, reveal, sign-in, staff or device change and refusal is written with the person, device, network and time. Reading the log is logged too, and team leads see what managers did. Each entry carries a keyed hash (HMAC-SHA-256) of the one before it, and database triggers reject any change or deletion, so tampering breaks the chain and shows on the Access log screen.
 
 ## 5. Channels
 
@@ -49,7 +49,7 @@ Providers post to one gateway with a shared key; repeats are dropped. The public
 
 - A phone camera pointed at a screen. Masking limits what a photo holds; the watermark names the source.
 - A copied, unlocked office computer. Use disk encryption and separate logins.
-- Not yet built: verified parental consent for under-18s (the forms ask for a confirmation only), two-step sign-in for managers and the owner, and encrypted off-site backups.
-- Demo mode shares one password across sample accounts. It is off unless switched on; a real office starts with one owner account and no sample data.
+- Not yet built: verified parental consent for under-18s (the forms ask for a confirmation only), two-step sign-in for managers, and encrypted off-site backups.
+- Demo mode shares one password across sample accounts. It is off unless switched on; a real office starts with one manager account and no sample data.
 
 **Tests.** 42 automated server tests cover the controls above, and 23 browser journeys were run across the roles. Run `npm test`.

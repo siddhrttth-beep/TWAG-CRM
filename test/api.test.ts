@@ -60,8 +60,6 @@ const lastAudit = () => db.get<any>('SELECT * FROM audit ORDER BY seq DESC LIMIT
 
 const desk3 = await newDevice(); // counsellor's desk
 const desk1 = await newDevice(); // manager's desk
-const desk0 = await newDevice(); // the owner's desk
-let frontDesk: Device; // registered in the front desk test
 let lead: Device; // registered in the oversight test
 
 /** Registers one more office device with a manager's one-time code and signs someone in on it. */
@@ -91,7 +89,7 @@ const phoneOf = async (id: string) => (await import('../server/crypto.ts')).unse
 /** Starts a second copy of the server on its own data folder and port; resolves once it listens or exits. */
 function boot(dir: string, port: number, env: Record<string, string>) {
   const vars: Record<string, string | undefined> = { ...process.env, EDUCRM_DATA_DIR: dir, PORT: String(port), ...env };
-  for (const k of ['EDUCRM_DEMO', 'EDUCRM_OWNER_EMAIL']) if (!(k in env)) delete vars[k];
+  for (const k of ['EDUCRM_DEMO', 'EDUCRM_MANAGER_EMAIL']) if (!(k in env)) delete vars[k];
   const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', 'server/index.ts'], { env: vars, cwd: join(import.meta.dirname, '..') });
   let out = '';
   return new Promise<{ code: number | null; out: string; stop: () => Promise<void> }>((resolve) => {
@@ -132,7 +130,7 @@ test('a wrong enrolment code is refused', async () => {
 test('an admin code enrols the device; a private key in the request is rejected', async () => {
   const bad = await call(null, 'POST', '/api/gate/enrol', { code: cfg.config.demoEnrolCode, label: 'Desk 03', publicKey: { ...desk3.jwk, d: 'x' } });
   assert.equal(bad.status, 400);
-  for (const [d, label] of [[desk3, 'Desk 03'], [desk1, 'Desk 01'], [desk0, "Director's office"]] as const) {
+  for (const [d, label] of [[desk3, 'Desk 03'], [desk1, 'Desk 01']] as const) {
     const r = await call(null, 'POST', '/api/gate/enrol', { code: cfg.config.demoEnrolCode, label, publicKey: d.jwk });
     assert.equal(r.status, 200);
     d.id = r.json.deviceId;
@@ -151,7 +149,6 @@ test('sign-in works only from a registered device on the office network', async 
   assert.equal(wrong.status, 401);
   assert.equal((await signIn(desk3, 'counsellor@educrm.test')).status, 200);
   assert.equal((await signIn(desk1, 'manager@educrm.test')).status, 200);
-  assert.equal((await signIn(desk0, 'owner@educrm.test')).status, 200);
 });
 
 test('a replayed request and a stolen session cookie are both useless', async () => {
@@ -270,23 +267,28 @@ test('the access log cannot be edited, and its hash chain verifies', async () =>
   assert.equal((await call(desk3, 'GET', '/api/audit')).status, 403, 'counsellors cannot read the log');
 });
 
-test('the owner sets the limits and cannot reveal a contact; a manager reveals and cannot set the limits', async () => {
-  assert.equal((await call(desk3, 'POST', '/api/admin/limits', { pageSize: 10 })).status, 403, 'a counsellor cannot');
-  assert.equal((await call(desk1, 'POST', '/api/admin/limits', { revealPerDay: 20 })).status, 403, 'a manager cannot raise the limit on their own reveals');
+test('nobody sets a limit that binds themselves: a manager moves the limits on staff below and nothing else', async () => {
+  assert.equal((await call(desk3, 'POST', '/api/admin/limits', { viewLimit: 100 })).status, 403, 'a counsellor cannot');
   assert.match(lastAudit().detail, /Role not allowed/);
-  const tooHigh = await call(desk0, 'POST', '/api/admin/limits', { viewLimit: 100000 });
-  assert.equal(tooHigh.status, 400, 'no limit can be switched off, even by the owner');
+  const tooHigh = await call(desk1, 'POST', '/api/admin/limits', { viewLimit: 100000 });
+  assert.equal(tooHigh.status, 400, 'no limit can be switched off');
   assert.equal(tooHigh.json.max, 200);
-  assert.equal((await call(desk0, 'POST', '/api/admin/limits', { pageSize: 10 })).status, 200);
-  assert.match(lastAudit().detail, /Rows per list page: 25 → 10/);
-  assert.equal((await call(desk1, 'GET', '/api/students?page=2')).json.rows.length, 10);
-  assert.equal((await call(desk0, 'POST', '/api/admin/limits', { pageSize: 25 })).status, 200);
-  const seen = await call(desk1, 'GET', '/api/admin/security');
-  assert.deepEqual([seen.json.rules.pageSize, seen.json.canSetPolicy], [25, false], 'a manager can read the limits');
-  const id = db.get<any>("SELECT id FROM students WHERE phone_enc IS NOT NULL LIMIT 1").id;
-  assert.equal((await call(desk0, 'POST', `/api/students/${id}/reveal`, { field: 'phone', reason: 'Checking a complaint' })).status, 403, 'the owner cannot reveal a contact');
-  assert.match(lastAudit().detail, /Tried to reveal/);
-  assert.equal((await call(desk1, 'POST', '/api/admin/networks', { cidr: '203.0.113.0/24' })).status, 403, 'only the owner changes the office network');
+  const moved = await call(desk1, 'POST', '/api/admin/limits', { viewLimit: 60, leadViewLimit: 150 });
+  assert.deepEqual([moved.status, moved.json.changed], [200, 2]);
+  assert.match(lastAudit().detail, /Records a counsellor can open in 10 minutes: 40 → 60 · Records a team lead can open in 10 minutes: 120 → 150/);
+  // What also binds the manager is not adjustable from any screen: the request changes nothing.
+  const own = await call(desk1, 'POST', '/api/admin/limits', { revealPerDay: 20, pageSize: 100, idleMinutes: 240, managerViewLimit: 300 });
+  assert.deepEqual([own.status, own.json.changed], [200, 0]);
+  const seen = (await call(desk1, 'GET', '/api/admin/security')).json.rules;
+  assert.deepEqual([seen.revealPerDay, seen.pageSize, seen.idleMinutes, seen.viewLimit.manager], [5, 25, 60, 120]);
+  assert.deepEqual(seen.adjustable.map((l: any) => [l.key, l.value]), [['viewLimit', 60], ['leadViewLimit', 150]]);
+  assert.equal(seen.fixed.length, 4);
+  assert.equal((await call(desk1, 'GET', '/api/students?page=2')).json.rows.length, 25);
+  assert.equal((await call(desk1, 'POST', '/api/admin/limits', { viewLimit: 40, leadViewLimit: 120 })).status, 200);
+  // The office network is the same: no screen adds one, and a code made in the app never adds one either.
+  assert.equal((await call(desk1, 'POST', '/api/admin/networks', { cidr: '203.0.113.0/24' })).status, 404, 'there is no way to add a network from the app');
+  await call(desk1, 'POST', '/api/admin/codes', { label: 'Tries to add a network', addsNetwork: true });
+  assert.equal(db.get<any>("SELECT adds_network FROM enrol_codes WHERE label='Tries to add a network'").adds_network, 0);
 });
 
 test('staff are managed only by someone of a higher rank; a deactivated account is out at once', async () => {
@@ -296,8 +298,14 @@ test('staff are managed only by someone of a higher rank; a deactivated account 
   assert.match(add.json.password, /^Edu-\w{10}$/, 'a temporary password is issued once');
   assert.equal((await call(desk1, 'POST', '/api/staff', { name: 'Nitin Two', email: 'nitin@educrm.test', role: 'counsellor' })).status, 409, 'one account per email');
   assert.equal((await call(desk1, 'POST', '/api/staff', { name: 'Second Manager', email: 'm2@educrm.test', role: 'manager' })).status, 403, 'a manager cannot create a peer');
-  assert.equal((await call(desk1, 'PATCH', '/api/staff/u_owner', { status: 'off' })).status, 403, 'nor touch the owner');
-  assert.equal((await call(desk0, 'POST', '/api/staff', { name: 'Second Manager', email: 'm2@educrm.test', role: 'manager' })).status, 200, 'the owner can');
+  assert.equal((await call(desk1, 'PATCH', '/api/staff/u_manager', { status: 'off' })).status, 403, 'nor switch themselves off');
+  // A second manager exists only if the server created one. A fellow manager can switch that account off, and nothing else.
+  db.run("INSERT INTO users(id,name,email,role,pass_hash,status,created_at) VALUES('u_m2','Second Manager','m2@educrm.test','manager','x','active',?)", Date.now());
+  assert.equal((await call(desk1, 'PATCH', '/api/staff/u_m2', { name: 'Renamed' })).status, 403, 'a manager cannot edit a peer');
+  assert.equal((await call(desk1, 'POST', '/api/staff/u_m2/password', {})).status, 403, 'nor take over a peer by resetting the password');
+  assert.equal((await call(desk1, 'PATCH', '/api/staff/u_m2', { status: 'off' })).status, 200, 'a manager who has left can be switched off');
+  assert.equal(db.get<any>("SELECT status FROM users WHERE id='u_m2'").status, 'off');
+  db.run("DELETE FROM users WHERE id='u_m2'");
   const list = await call(desk1, 'GET', '/api/staff');
   const row = list.json.rows.find((r: any) => r.id === add.json.id);
   assert.deepEqual([row.email, row.courses, row.canManage], ['nitin@educrm.test', ['BBA', 'B.Com'], true]);
@@ -315,8 +323,17 @@ test('staff are managed only by someone of a higher rank; a deactivated account 
   assert.equal((await call(nitin, 'POST', '/api/auth/login', { email: 'nitin@educrm.test', password: add.json.password })).status, 403);
   assert.equal(db.get<any>('SELECT owner_id FROM students WHERE id=?', s.id).owner_id, null);
   assert.equal((await call(desk1, 'POST', '/api/assign', { studentId: s.id, userId: 'u_c2' })).json.assigned, 1);
-  assert.equal((await call(desk0, 'POST', '/api/staff/u_c2/password', {})).status, 200);
-  assert.equal((await call(desk0, 'POST', '/api/staff/u_manager/password', {})).status, 409, 'sample sign-ins stay as they are in demo mode');
+  assert.equal((await call(desk1, 'POST', '/api/staff/u_c2/password', {})).status, 200);
+  // A refused change writes nothing: the promotion is turned away before the name is touched.
+  assert.equal((await call(desk1, 'PATCH', `/api/staff/${add.json.id}`, { name: 'Slipped Through', role: 'manager' })).status, 403);
+  assert.equal(db.get<any>('SELECT name FROM users WHERE id=?', add.json.id).name, 'Nitin Arora');
+  // An account switched back on gets a new temporary password; the one it had before no longer works.
+  const on = await call(desk1, 'PATCH', `/api/staff/${add.json.id}`, { status: 'active' });
+  assert.ok(on.json.password && on.json.password !== add.json.password);
+  assert.equal((await call(nitin, 'POST', '/api/auth/login', { email: 'nitin@educrm.test', password: add.json.password })).status, 401);
+  assert.equal((await call(nitin, 'POST', '/api/auth/login', { email: 'nitin@educrm.test', password: on.json.password })).status, 200);
+  assert.equal((await call(desk1, 'PATCH', `/api/staff/${add.json.id}`, { status: 'off' })).status, 200);
+  assert.equal((await call(desk1, 'POST', '/api/staff/u_lead/password', {})).status, 409, 'sample sign-ins stay as they are in demo mode');
 });
 
 test('a student carries the college asked about and the college advised; either one finds them', async () => {
@@ -384,60 +401,82 @@ test('the booking page offers times only, books a free counsellor, and gives not
 test('a manager can hand a student to a named counsellor; anyone else is refused', async () => {
   const s = db.get<any>("SELECT id FROM students WHERE owner_id='u_c1' ORDER BY id DESC LIMIT 1");
   const other = db.get<any>("SELECT id, name FROM users WHERE role='counsellor' AND id<>'u_c1' AND status='active' ORDER BY id LIMIT 1");
-  assert.equal((await call(desk1, 'POST', '/api/assign', { studentId: s.id, userId: 'u_desk' })).status, 400, 'the front desk cannot own students');
+  assert.equal((await call(desk1, 'POST', '/api/assign', { studentId: s.id, userId: 'u_manager' })).status, 400, 'a manager does not own students');
   assert.equal((await call(desk3, 'POST', '/api/assign', { studentId: s.id, userId: other.id })).status, 403, 'a counsellor cannot assign');
   const people = (await call(desk1, 'GET', '/api/students')).json.assignees;
-  assert.ok(people.some((p: any) => p.id === other.id) && people.every((p: any) => p.id !== 'u_desk'));
+  assert.ok(people.some((p: any) => p.id === other.id) && people.every((p: any) => p.id !== 'u_manager'));
   assert.equal((await call(desk1, 'POST', '/api/assign', { studentId: s.id, userId: other.id })).json.assigned, 1);
   assert.equal(db.get<any>('SELECT owner_id FROM students WHERE id=?', s.id).owner_id, other.id);
   assert.match(lastAudit().detail, new RegExp(`Reassigned to ${other.name}`));
   assert.equal((await call(desk3, 'GET', `/api/students/${s.id}`)).status, 403, 'the previous owner can no longer open it');
 });
 
-test('the front desk sees only today, with no number or record id; it can correct its own entries and check in a booked visitor', async () => {
-  const desk = (frontDesk = await newDevice());
-  const code = (await call(desk1, 'POST', '/api/admin/codes', { label: 'Front desk 1' })).json.code;
-  desk.id = (await call(null, 'POST', '/api/gate/enrol', { code, label: 'Front desk 1', publicKey: desk.jwk })).json.deviceId;
-  assert.equal((await signIn(desk, 'frontdesk@educrm.test')).status, 200);
+test('walk-ins: whoever meets the visitor registers them; the list is today only, in scope, and never shows a number', async () => {
   const known = db.get<any>('SELECT course FROM students WHERE course IS NOT NULL LIMIT 1').course;
-  const visitor = (course: string, phone: string) => call(desk, 'POST', '/api/students', { name: 'Walk In Visitor', phone, course, source: 'Walk-in', consent: true, channels: ['call'] });
+  const visitor = (course: string, phone: string) => call(desk3, 'POST', '/api/students', { name: 'Walk In Visitor', phone, course, source: 'Walk-in', consent: true, channels: ['call'] });
   const a = await visitor(known.toLowerCase(), '5550012345');
   const b = await visitor('Hotel  Management', '5550012346');
   assert.equal(db.get<any>('SELECT course FROM students WHERE id=?', a.json.id).course, known, 'a typed course keeps the spelling on file');
-  assert.equal(db.get<any>('SELECT course FROM students WHERE id=?', b.json.id).course, 'Hotel Management');
-  const today = await call(desk, 'GET', '/api/frontdesk/today');
+  assert.equal(db.get<any>('SELECT course, owner_id FROM students WHERE id=?', b.json.id).course, 'Hotel Management');
+  assert.equal(db.get<any>('SELECT owner_id FROM students WHERE id=?', b.json.id).owner_id, 'u_c1', 'the counsellor who met the visitor owns the enquiry');
+  const today = await call(desk3, 'GET', '/api/walkins/today');
   assert.equal(today.status, 200);
   assert.deepEqual(today.json.rows.slice(0, 2).map((r: any) => r.course), ['Hotel Management', known]);
   assert.ok(today.json.courses.includes('Hotel Management'));
-  assert.ok(!/\d{3}/.test(today.json.rows.map((r: any) => JSON.stringify({ ...r, at: 0, id: '' })).join('')) && !today.text.includes(a.json.id), 'no number, masked or not, and no record id leaves the server');
-  assert.equal((await call(desk, 'GET', `/api/students/${a.json.id}`)).status, 403, 'the front desk still cannot open a record');
-  assert.equal((await call(desk3, 'GET', '/api/frontdesk/today')).status, 403);
+  assert.ok(!/\d{3}/.test(today.json.rows.map((r: any) => JSON.stringify({ ...r, at: 0, id: '', studentId: '' })).join('')), 'no number, masked or not, leaves the server');
+  const theirs = new Set(db.all<any>("SELECT id FROM students WHERE owner_id='u_c1'").map((r: any) => r.id));
+  assert.ok(today.json.rows.every((r: any) => !r.studentId || theirs.has(r.studentId)) && today.json.expected.every((e: any) => theirs.has(e.studentId)), 'a counsellor sees only their own students here');
+  assert.ok((await call(desk1, 'GET', '/api/walkins/today')).json.rows.length >= today.json.rows.length, 'a manager sees the whole office');
 
-  // A wrong entry can be corrected the same day; an older record cannot be changed from the desk.
+  // A wrong entry can be corrected the same day; an older record cannot be changed from here.
   const visit = today.json.rows[0];
-  assert.equal(visit.editable, true);
-  const fix = await call(desk, 'PATCH', `/api/frontdesk/visits/${visit.id}`, { name: 'Walk In Visitor Jr', college: 'Thar School of Business', phone: '5550012399', purpose: 'Asked about the hostel' });
+  assert.deepEqual([visit.editable, visit.fresh], [true, true]);
+  const fix = await call(desk3, 'PATCH', `/api/walkins/visits/${visit.id}`, { name: 'Walk In Visitor Jr', college: 'Thar School of Business', phone: '5550012399', purpose: 'Asked about the hostel' });
   assert.deepEqual(fix.json.changed, ['reason', 'name', 'college', 'mobile number']);
   assert.match(lastAudit().detail, /Corrected the reason, name, college, mobile number/);
   assert.ok(!lastAudit().detail.includes('5550012399'), 'the log names the field, not the number');
-  assert.equal((await call(desk, 'PATCH', `/api/frontdesk/visits/${visit.id}`, { phone: '5550012345' })).status, 409, 'a number that belongs to someone else is refused');
-  const old = db.get<any>("SELECT id FROM students WHERE source<>'Walk-in' AND phone_enc IS NOT NULL AND lost_at IS NULL LIMIT 1");
-  const phone = (await import('../server/crypto.ts')).unseal(db.get<any>('SELECT phone_enc FROM students WHERE id=?', old.id).phone_enc);
-  await call(desk, 'POST', '/api/students', { name: 'Someone Else', phone, source: 'Walk-in', consent: true, purpose: 'Came back' });
-  const again = (await call(desk, 'GET', '/api/frontdesk/today')).json.rows[0];
-  assert.equal(again.editable, false);
-  assert.equal((await call(desk, 'PATCH', `/api/frontdesk/visits/${again.id}`, { name: 'Renamed By Desk' })).status, 409, 'a record that existed before today is not the desk\'s to rename');
-  assert.equal((await call(desk, 'PATCH', `/api/frontdesk/visits/${again.id}`, { purpose: 'Came back for the form' })).status, 200);
+  assert.equal((await call(desk3, 'PATCH', `/api/walkins/visits/${visit.id}`, { phone: '5550012345' })).status, 409, 'a number that belongs to someone else is refused');
+  assert.equal((await call(desk1, 'PATCH', `/api/walkins/visits/${visit.id}`, { purpose: 'Someone else' })).status, 404, 'only the person who entered a visit corrects it');
+  const { unseal } = await import('../server/crypto.ts');
+  const mine = db.get<any>("SELECT id, phone_enc FROM students WHERE owner_id='u_c1' AND source<>'Walk-in' AND phone_enc IS NOT NULL AND lost_at IS NULL LIMIT 1");
+  await call(desk3, 'POST', '/api/students', { name: 'Someone Else', phone: unseal(mine.phone_enc), source: 'Walk-in', consent: true, purpose: 'Came back' });
+  const again = (await call(desk3, 'GET', '/api/walkins/today')).json.rows[0];
+  assert.deepEqual([again.editable, again.fresh, again.studentId], [true, false, mine.id]);
+  assert.equal((await call(desk3, 'PATCH', `/api/walkins/visits/${again.id}`, { name: 'Renamed At Reception' })).status, 409, 'a record that existed before today is not renamed from here');
+  assert.equal((await call(desk3, 'PATCH', `/api/walkins/visits/${again.id}`, { purpose: 'Came back for the form. Call father on 98765 43210' })).status, 200);
+  const kept = (await call(desk3, 'GET', '/api/walkins/today')).text;
+  assert.ok(!kept.includes('43210') && kept.includes('Call father on'), 'a number typed into the reason is masked');
+  assert.equal((await call(desk3, 'PATCH', `/api/walkins/visits/${visit.id}`, { name: '98765 43210' })).status, 400, 'a number is not accepted as a name');
 
-  // A visitor with a booked campus visit is checked in with one click.
-  const who = db.get<any>("SELECT id, owner_id FROM students WHERE owner_id IS NOT NULL AND lost_at IS NULL AND stage='Counselled' LIMIT 1");
+  // A visitor who is another counsellor's student: the visit goes on their timeline, and nothing about them comes back.
+  const other = db.get<any>("SELECT id, name, phone_enc FROM students WHERE owner_id='u_c2' AND phone_enc IS NOT NULL AND lost_at IS NULL LIMIT 1");
+  const stream = await listen('/api/events', await sign(desk3, 'GET', '/api/events'));
+  await soon();
+  const blind = await call(desk3, 'POST', '/api/students', { name: 'Typed Name', phone: unseal(other.phone_enc), source: 'Walk-in', consent: true, purpose: 'Asked for Rahul' });
+  assert.deepEqual(blind.json, { ok: true, existing: true });
+  await soon();
+  stream.stop();
+  assert.ok(!stream.text.includes(other.id), 'the live update for that record is not sent to someone who cannot open it');
+  assert.equal(db.get<any>("SELECT body FROM interactions WHERE student_id=? AND channel='walkin' ORDER BY at DESC, rowid DESC LIMIT 1", other.id).body, 'Walked in. Met by Vikram Singh.');
+  const listed = await call(desk3, 'GET', '/api/walkins/today');
+  const row = listed.json.rows.find((r: any) => r.name === null);
+  assert.deepEqual([row.name, row.studentId, row.course, row.ownerName, row.editable], [null, null, null, null, false]);
+  assert.ok(!listed.text.includes('Rahul Bose'), 'nor who owns it');
+  assert.ok(!listed.text.includes(other.id) && !listed.text.includes(other.name), 'neither the id nor the name on that record is sent');
+
+  // A visitor with a booked campus visit is checked in with one click, by someone who can see that student.
+  const who = db.get<any>("SELECT id, owner_id FROM students WHERE owner_id='u_c1' AND lost_at IS NULL AND stage='Counselled' AND id NOT IN (SELECT student_id FROM interactions WHERE channel='walkin' AND at>?) LIMIT 1", Date.now() - 86_400_000);
   const at = new Date(); at.setHours(23, 0, 0, 0);
   db.run("INSERT INTO appointments(id,student_id,owner_id,kind,start_at,minutes,status) VALUES('apt_test_visit',?,?,'visit',?,30,'booked')", who.id, who.owner_id, at.getTime());
-  const due = (await call(desk, 'GET', '/api/frontdesk/today')).json.expected.find((e: any) => e.id === 'apt_test_visit');
-  assert.equal(due.arrived, false);
-  assert.equal((await call(desk, 'POST', '/api/frontdesk/arrive/apt_test_visit', {})).status, 200);
-  assert.equal((await call(desk, 'GET', '/api/frontdesk/today')).json.expected.find((e: any) => e.id === 'apt_test_visit').arrived, true);
-  assert.equal(db.get<any>("SELECT body FROM interactions WHERE student_id=? AND channel='walkin' ORDER BY at DESC LIMIT 1", who.id).body, 'Arrived for the booked campus visit');
+  db.run("INSERT INTO appointments(id,student_id,owner_id,kind,start_at,minutes,status) VALUES('apt_other_visit',?,'u_c2','visit',?,30,'booked')", other.id, at.getTime());
+  const due = (await call(desk3, 'GET', '/api/walkins/today')).json.expected;
+  assert.equal(due.find((e: any) => e.id === 'apt_test_visit').arrived, false);
+  assert.ok(!due.some((e: any) => e.id === 'apt_other_visit'));
+  assert.equal((await call(desk3, 'POST', '/api/walkins/arrive/apt_other_visit', {})).status, 404);
+  assert.equal((await call(desk3, 'POST', '/api/walkins/arrive/apt_test_visit', {})).status, 200);
+  assert.equal((await call(desk3, 'GET', '/api/walkins/today')).json.expected.find((e: any) => e.id === 'apt_test_visit').arrived, true);
+  assert.equal(db.get<any>("SELECT body FROM interactions WHERE student_id=? AND channel='walkin' ORDER BY at DESC, rowid DESC LIMIT 1", who.id).body, 'Arrived for the booked campus visit');
+  db.run("DELETE FROM appointments WHERE id='apt_other_visit'");
 });
 
 test('a number or an address typed into a search, a name or a subject line is masked before it is stored', async () => {
@@ -469,13 +508,17 @@ test('adding a student whose number belongs to someone else reveals nothing, is 
   assert.ok(!r.text.includes(other.id));
   const logged = lastAudit();
   assert.deepEqual([logged.action, logged.target_id, logged.actor_id], ['student.match', other.id, 'u_c1']);
-  assert.equal(db.get<any>('SELECT COUNT(*) n FROM interactions WHERE student_id=?', other.id).n, before, 'a counsellor cannot write on a record they cannot open');
+  assert.equal(db.get<any>('SELECT COUNT(*) n FROM interactions WHERE student_id=?', other.id).n, before + 1, 'the visit is marked on their timeline');
+  assert.equal(db.get<any>("SELECT body FROM interactions WHERE student_id=? ORDER BY at DESC, rowid DESC LIMIT 1", other.id).body, 'Walked in. Met by Vikram Singh.', 'in fixed words: none of the text typed by someone who cannot open the record is stored on it');
+  const plain = await call(desk3, 'POST', '/api/students', { name: 'Looks New', phone, consent: true });
+  assert.deepEqual(plain.json, { ok: true, existing: true });
+  assert.equal(db.get<any>('SELECT COUNT(*) n FROM interactions WHERE student_id=?', other.id).n, before + 1, 'and an entry that is not a walk-in writes nothing at all');
   assert.equal(db.get<any>("SELECT COUNT(*) n FROM students WHERE name='Looks New'").n, 0);
-  // The front desk may add records, but not without limit: 30 in ten minutes, then it is told to slow down.
+  // Records can be added, but not without limit: 30 in ten minutes, then it is told to slow down.
   let allowed = 0;
   let last = 0;
   for (let i = 0; i < 31 && last !== 429; i++) {
-    last = (await call(frontDesk, 'POST', '/api/students', { name: 'Looks New', phone, consent: true })).status;
+    last = (await call(desk3, 'POST', '/api/students', { name: 'Looks New', phone, consent: true })).status;
     if (last === 200) allowed++;
   }
   assert.equal(last, 429);
@@ -577,18 +620,19 @@ test('the access log chain is keyed: an entry cannot be re-hashed without the au
   assert.equal(auditLog.verifyChain().ok, true);
 });
 
-test('an office network cannot be the whole internet, and a team lead oversees their team and the people above them, no one else', async () => {
-  for (const wide of ['0.0.0.0/0', '10.0.0.0/8', '::/0', '2001:db8::/32']) {
-    const r = await call(desk0, 'POST', '/api/admin/networks', { cidr: wide, label: 'Everything' });
-    assert.deepEqual([r.status, r.json.error], [400, 'network_too_wide'], wide);
-  }
-  assert.equal((await call(desk0, 'POST', '/api/admin/networks', { cidr: '172.20.0.0/16', label: 'Annexe' })).status, 200);
-  assert.equal((await call(desk0, 'POST', '/api/admin/networks/remove', { cidr: '172.20.0.0/16' })).status, 200);
+test('a manager can only tighten the office network, and a team lead oversees their team and the people above them, no one else', async () => {
+  const net = await import('../server/net.ts');
+  for (const wide of ['0.0.0.0/0', '10.0.0.0/8', '::/0', '2001:db8::/32']) assert.equal(net.tooWide(wide), true, wide);
+  db.run("INSERT INTO networks(cidr,label,added_by,added_at) VALUES('172.20.0.0/16','Annexe','u_manager',?)", Date.now());
+  net.forgetCidrs();
+  assert.equal((await call(desk3, 'POST', '/api/admin/networks/remove', { cidr: '172.20.0.0/16' })).status, 403);
+  assert.equal((await call(desk1, 'POST', '/api/admin/networks/remove', { cidr: '172.20.0.0/16' })).status, 200);
+  assert.equal((await call(desk1, 'POST', '/api/admin/networks/remove', { cidr: '172.20.0.0/16' })).status, 404);
 
   lead = await deskFor('lead@educrm.test', 'Desk 07');
   const log = await call(lead, 'GET', '/api/audit?days=1&action=network');
   assert.equal(log.status, 200);
-  assert.ok(log.json.rows.some((r: any) => r.role === 'owner' && r.action === 'network.remove'), 'the owner\'s changes are visible to a lead');
+  assert.ok(log.json.rows.some((r: any) => r.role === 'manager' && r.action === 'network.remove'), 'a manager\'s changes are visible to a lead');
   // Someone in another team: the lead sees neither their rows nor their alert, and cannot resume them.
   db.run("INSERT INTO users(id,name,email,role,team,pass_hash,status,created_at) VALUES('u_south','South Counsellor','south@educrm.test','counsellor','South','x','paused',?)", Date.now());
   db.run("INSERT INTO alerts(id,kind,user_id,title,detail,at) VALUES('al_south','bulk_view','u_south','Paused','Opened many records',?)", Date.now());
@@ -601,11 +645,21 @@ test('an office network cannot be the whole internet, and a team lead oversees t
   assert.equal(db.get<any>("SELECT status FROM users WHERE id='u_south'").status, 'paused');
   assert.equal((await call(lead, 'POST', '/api/alerts/al_north/resolve', {})).status, 200);
   assert.equal((await call(desk1, 'POST', '/api/alerts/al_south/resolve', {})).status, 200, 'a manager reviews any team');
+  // A walk-in for a number that belongs to another team tells the lead nothing, in the answer or in the log.
+  const far = db.get<any>("SELECT id, name, owner_id FROM students WHERE owner_id='u_c2' AND phone_enc IS NOT NULL AND lost_at IS NULL ORDER BY id DESC LIMIT 1");
+  db.run("UPDATE students SET owner_id='u_south' WHERE id=?", far.id);
+  assert.deepEqual((await call(lead, 'POST', '/api/students', { name: 'Typed', phone: await phoneOf(far.id), source: 'Walk-in', consent: true })).json, { ok: true, existing: true });
+  const probe = await call(lead, 'GET', '/api/audit?days=1&action=student.match');
+  assert.ok(probe.json.rows.length > 0 && !probe.text.includes(far.id) && !probe.text.includes(far.name), 'the log does not name a student outside the team');
+  assert.ok((await call(desk1, 'GET', '/api/audit?days=1&action=student.match')).text.includes(far.id), 'a manager still sees which record it was');
+  db.run('UPDATE students SET owner_id=? WHERE id=?', far.owner_id, far.id);
   db.run("DELETE FROM users WHERE id='u_south'");
 });
 
 test('a failed enrolment adds nothing: no network, no device, and the code is not spent', async () => {
-  const code = (await call(desk0, 'POST', '/api/admin/codes', { label: 'Branch desk', addsNetwork: true })).json.code;
+  // Only a code made at the server adds the network it is used from (the first device, or the reviewer code in the demo).
+  const code = 'BRANCH77';
+  db.run('INSERT INTO enrol_codes(code_hash,label,created_by,created_at,expires_at,uses_left,adds_network) VALUES(?,?,?,?,?,1,1)', (await import('../server/crypto.ts')).sha256(code), 'Branch desk', 'u_manager', Date.now(), Date.now() + 3_600_000);
   const from = '203.0.113.77';
   const state = () => [db.get<any>('SELECT COUNT(*) n FROM networks').n, db.get<any>('SELECT COUNT(*) n FROM devices').n, db.get<any>("SELECT uses_left FROM enrol_codes WHERE label='Branch desk'").uses_left];
   const before = state();
@@ -691,23 +745,23 @@ test('a live stream ends cleanly when its user is dropped or its device is revok
   assert.equal((await call(desk1, 'GET', '/api/me')).status, 200);
 });
 
-test('demo mode is opt-in: without it there are no sample accounts, no reviewer code, and the first start creates one owner', async () => {
+test('demo mode is opt-in: without it there are no sample accounts, no reviewer code, and the first start creates one manager', async () => {
   const fresh = mkdtempSync(join(tmpdir(), 'educrm-real-'));
   // No demo flag and nobody to sign in: the server says what it needs and stops.
   const refused = await boot(fresh, 8111, {});
   assert.equal(refused.code, 1);
-  assert.match(refused.out, /EDUCRM_OWNER_EMAIL/);
-  // With the owner's address it creates exactly one account and one one-time device code, printed once.
-  const real = await boot(fresh, 8111, { EDUCRM_OWNER_EMAIL: 'Head@Office.Example' });
+  assert.match(refused.out, /EDUCRM_MANAGER_EMAIL/);
+  // With the manager's address it creates exactly one account and one one-time device code, printed once.
+  const real = await boot(fresh, 8111, { EDUCRM_MANAGER_EMAIL: 'Head@Office.Example' });
   try {
     assert.equal(real.code, null, real.out);
-    assert.match(real.out, /Owner sign-in:\s+head@office\.example/);
+    assert.match(real.out, /Manager sign-in:\s+head@office\.example/);
     const password = real.out.match(/Temporary password: (\S+)/)![1];
     const code = real.out.match(/Device code:\s+(\S+)/)![1];
     const gate = await (await fetch('http://127.0.0.1:8111/api/gate')).json() as any;
     assert.equal(gate.demo, undefined, 'the sign-in screens are told no code and no password');
     const d = new DatabaseSync(join(fresh, 'educrm.db'), { readOnly: true });
-    assert.deepEqual(d.prepare('SELECT email, role, status FROM users').all().map((u: any) => ({ ...u })), [{ email: 'head@office.example', role: 'owner', status: 'active' }]);
+    assert.deepEqual(d.prepare('SELECT email, role, status FROM users').all().map((u: any) => ({ ...u })), [{ email: 'head@office.example', role: 'manager', status: 'active' }]);
     assert.equal((d.prepare('SELECT COUNT(*) n FROM students').get() as any).n, 0);
     assert.deepEqual({ ...(d.prepare('SELECT uses_left, adds_network FROM enrol_codes').get() as any) }, { uses_left: 1, adds_network: 1 });
     const stored = JSON.stringify([d.prepare('SELECT * FROM users').all(), d.prepare('SELECT * FROM enrol_codes').all(), d.prepare('SELECT * FROM audit').all()]);
@@ -722,10 +776,10 @@ test('demo mode is opt-in: without it there are no sample accounts, no reviewer 
   const demo = await boot(used, 8112, { EDUCRM_DEMO: '1' });
   assert.equal(demo.code, null, demo.out);
   await demo.stop();
-  const later = await boot(used, 8112, { EDUCRM_OWNER_EMAIL: 'head@office.example' });
+  const later = await boot(used, 8112, { EDUCRM_MANAGER_EMAIL: 'head@office.example' });
   try {
     assert.equal(later.code, null, later.out);
-    assert.match(later.out, /switched off 9 account\(s\).*removed the reviewer code/);
+    assert.match(later.out, /switched off 7 account\(s\).*removed the reviewer code/);
     const d = new DatabaseSync(join(used, 'educrm.db'), { readOnly: true });
     assert.deepEqual(d.prepare("SELECT email FROM users WHERE status<>'off'").all().map((u: any) => u.email), ['head@office.example']);
     assert.equal((d.prepare('SELECT COUNT(*) n FROM enrol_codes WHERE code_hash=?').get(createHash('sha256').update('OFFICE-2026').digest('hex')) as any).n, 0);

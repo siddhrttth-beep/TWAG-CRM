@@ -9,7 +9,7 @@ db.exec('PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=30
 db.exec(`
 CREATE TABLE IF NOT EXISTS users(
   id TEXT PRIMARY KEY, name TEXT NOT NULL, email TEXT NOT NULL UNIQUE,
-  role TEXT NOT NULL CHECK(role IN('counsellor','lead','manager','frontdesk','owner')),
+  role TEXT NOT NULL CHECK(role IN('counsellor','lead','manager')),
   team TEXT, desk TEXT, courses TEXT NOT NULL DEFAULT '[]', pass_hash TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'active', presence TEXT NOT NULL DEFAULT 'available', paused_at INTEGER, created_at INTEGER);
 
@@ -84,16 +84,21 @@ CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 const columns = (table: string) => (db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((c) => c.name);
 const addColumn = (table: string, name: string, type: string) => { if (!columns(table).includes(name)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${type}`); };
 const usersSql = (db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='users'").get() as { sql: string }).sql;
-if (!usersSql.includes("'owner'")) {
-  // The role list lives in a CHECK, which SQLite cannot alter in place: copy the table under the new rule.
+if (usersSql.includes("'frontdesk'")) {
+  // The role list lives in a CHECK, which SQLite cannot alter in place: copy the table under the new rule. An earlier
+  // version had two more roles; an owner becomes a manager; a front desk account becomes a counsellor that is switched off, so it takes no leads until a manager turns it on.
   db.exec(`PRAGMA foreign_keys=OFF; BEGIN;
     CREATE TABLE users_new(
       id TEXT PRIMARY KEY, name TEXT NOT NULL, email TEXT NOT NULL UNIQUE,
-      role TEXT NOT NULL CHECK(role IN('counsellor','lead','manager','frontdesk','owner')),
+      role TEXT NOT NULL CHECK(role IN('counsellor','lead','manager')),
       team TEXT, desk TEXT, courses TEXT NOT NULL DEFAULT '[]', pass_hash TEXT NOT NULL,
       status TEXT NOT NULL DEFAULT 'active', presence TEXT NOT NULL DEFAULT 'available', paused_at INTEGER, created_at INTEGER);
-    INSERT INTO users_new(id,name,email,role,team,desk,courses,pass_hash,status,presence,paused_at) SELECT id,name,email,role,team,desk,courses,pass_hash,status,presence,paused_at FROM users;
-    DROP TABLE users; ALTER TABLE users_new RENAME TO users; COMMIT; PRAGMA foreign_keys=ON;`);
+    INSERT INTO users_new(id,name,email,role,team,desk,courses,pass_hash,status,presence,paused_at,created_at)
+      SELECT id,name,email,CASE role WHEN 'owner' THEN 'manager' WHEN 'frontdesk' THEN 'counsellor' ELSE role END,team,desk,courses,pass_hash,
+             CASE role WHEN 'frontdesk' THEN 'off' ELSE status END, CASE role WHEN 'frontdesk' THEN 'away' ELSE presence END, paused_at, ${columns('users').includes('created_at') ? 'created_at' : 'NULL'} FROM users;
+    DROP TABLE users; ALTER TABLE users_new RENAME TO users;
+    UPDATE users SET status='off', presence='away' WHERE id IN('u_owner','u_desk');
+    DELETE FROM sessions WHERE user_id IN(SELECT id FROM users WHERE status='off'); COMMIT; PRAGMA foreign_keys=ON;`);
 }
 addColumn('users', 'created_at', 'INTEGER');
 for (const [name, type] of [['college', 'TEXT'], ['college_advised', 'TEXT'], ['fee_quoted', 'INTEGER'], ['lost_at', 'INTEGER'], ['lost_reason', 'TEXT']]) addColumn('students', name, type);

@@ -26,6 +26,11 @@ function secret(envName: string, file: string): Buffer {
 }
 
 const list = (v: string | undefined) => (v || '').split(',').map((s) => s.trim()).filter(Boolean);
+/** A whole number from the environment, kept inside fixed bounds; anything else falls back to the default. */
+const bounded = (name: string, fallback: number, min: number, max: number) => {
+  const v = Number(process.env[name]);
+  return process.env[name] && Number.isInteger(v) && v >= min && v <= max ? v : fallback;
+};
 
 export const config = {
   port: Number(process.env.PORT || 8080),
@@ -39,10 +44,10 @@ export const config = {
   officeCidrs: list(process.env.EDUCRM_OFFICE_CIDRS), // e.g. "10.0.0.0/8,203.0.113.7"
   ipHeaders: list(process.env.EDUCRM_IP_HEADER).map((h) => h.toLowerCase()), // set only behind a trusted proxy, e.g. "cf-connecting-ip" or "x-forwarded-for"
   trustedHops: Number(process.env.EDUCRM_TRUSTED_HOPS || 1),
-  pageSize: 25,
-  viewLimit: { counsellor: 40, frontdesk: 10, lead: 120, manager: 120, owner: 120 } as Record<string, number>,
+  pageSize: bounded('EDUCRM_PAGE_SIZE', 25, 10, 100),
+  viewLimit: { counsellor: 40, lead: 120, manager: bounded('EDUCRM_MANAGER_VIEW_LIMIT', 120, 20, 300) } as Record<string, number>,
   viewWindowMs: 10 * 60_000,
-  revealPerDay: 5,
+  revealPerDay: bounded('EDUCRM_REVEAL_PER_DAY', 5, 0, 20),
   sessionMs: 12 * 3_600_000,
-  idleMs: 60 * 60_000,
+  idleMs: bounded('EDUCRM_IDLE_MINUTES', 60, 5, 240) * 60_000,
 };

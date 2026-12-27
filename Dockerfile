@@ -7,7 +7,7 @@ COPY web/ ./
 RUN npm run build
 
 # Demo mode is opt-in. Run with -e EDUCRM_DEMO=1 for the demo (sample accounts and data), or with
-# -e EDUCRM_OWNER_EMAIL=you@office.example for a real office: the first start prints one owner sign-in and one device code.
+# -e EDUCRM_MANAGER_EMAIL=you@office.example for a real office: the first start prints one manager sign-in and one device code.
 FROM node:22-slim
 ENV NODE_ENV=production PORT=8080 EDUCRM_DATA_DIR=/data
 WORKDIR /app

@@ -15,6 +15,6 @@
 | Hosting | One small container or virtual server | Dockerfile and Render blueprint included |
 | Tests | Node's built-in test runner; Playwright for browser journeys | No test dependencies in the repository |
 
-**Size:** about 6,800 lines across server, web app and tests.
+**Size:** about 7,000 lines across server, web app, styles and tests.
 
 **AI tool used:** Claude Code (Anthropic), for planning, code, tests and documents.

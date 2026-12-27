@@ -6,23 +6,19 @@ import { cx, Dialog, Field, toast } from '../lib/ui';
 
 type Data = {
   devices: { id: string; label: string; status: string; enrolledAt: number; lastSeenAt: number | null; userAgent: string | null }[];
-  networks: { cidr: string; label: string; fixed?: boolean }[];
+  networks: { cidr: string; label: string; fixed?: boolean; yours?: boolean }[];
   rules: Rules;
   thisDevice: string;
-  canSetPolicy: boolean;
 };
-type LimitKey = 'viewLimit' | 'pageSize' | 'revealPerDay' | 'idleMinutes';
-type Rules = { viewLimit: Record<string, number>; viewWindowMinutes: number; pageSize: number; revealPerDay: number; idleMinutes: number; bounds?: Record<LimitKey, { min: number; max: number }> };
+type Rules = { adjustable: { key: string; label: string; min: number; max: number; value: number }[]; fixed: { label: string; value: number }[] };
 const browser = (ua: string | null) => { const u = ua || ''; const b = /Edg\//.test(u) ? 'Edge' : /Chrome\//.test(u) ? 'Chrome' : /Firefox\//.test(u) ? 'Firefox' : /Safari\//.test(u) ? 'Safari' : 'Browser'; const os = /Windows/.test(u) ? 'Windows' : /Mac OS/.test(u) ? 'macOS' : /Android/.test(u) ? 'Android' : /iPhone|iPad/.test(u) ? 'iOS' : /Linux/.test(u) ? 'Linux' : ''; return os ? `${b} on ${os}` : b; };
 
-/** The office perimeter: which devices and networks may open student data, and the limits that apply inside it. */
+/** The office perimeter: which devices and networks may open student data, and the limits that apply inside it. Networks are fixed at install; a manager can only take one away. */
 export function Devices() {
   const { data, reload } = useData<Data>('/api/admin/security');
   const [adding, setAdding] = useState(false);
-  const [cidr, setCidr] = useState('');
   if (!data) return <section className="view" />;
   const revoke = async (id: string, label: string) => { try { await api('POST', `/api/admin/devices/${id}/revoke`, {}); toast(`${label} can no longer open EduCRM.`); reload(); } catch (e) { toast(explain(e)); } };
-  const addNetwork = async (e: FormEvent) => { e.preventDefault(); try { await api('POST', '/api/admin/networks', { cidr: cidr.trim(), label: 'Office network' }); setCidr(''); reload(); } catch (err) { toast(explain(err)); } };
   const removeNetwork = async (c: string) => { await api('POST', '/api/admin/networks/remove', { cidr: c }).catch((e) => toast(explain(e))); reload(); };
   const r = data.rules;
 
@@ -46,13 +42,12 @@ export function Devices() {
         </div>
         <div className="stack">
           <div className="card">
-            <div className="card-h">Office networks{!data.canSetPolicy && <span>Set by the owner</span>}</div>
+            <div className="card-h">Office networks <span>Fixed at install</span></div>
             <div className="list">{data.networks.map((n) => (
-              <div className="li" key={n.cidr} style={{ gridTemplateColumns: 'minmax(0,1fr) auto' }}><div><b className="mono">{n.cidr}</b><small>{n.label}</small></div>{!n.fixed && data.canSetPolicy && <button className="btn sm" onClick={() => removeNetwork(n.cidr)}>Remove</button>}</div>
+              <div className="li" key={n.cidr} style={{ gridTemplateColumns: 'minmax(0,1fr) auto' }}><div><b className="mono">{n.cidr}</b><small>{n.label}</small></div>{n.yours ? <span className="sub">You are on this network</span> : !n.fixed && <button className="btn sm" onClick={() => removeNetwork(n.cidr)}>Remove</button>}</div>
             ))}</div>
-            {data.canSetPolicy && <form className="inline" onSubmit={addNetwork}><input className="input" value={cidr} onChange={(e) => setCidr(e.target.value)} placeholder="203.0.113.0/24" aria-label="Network to add" required /><button className="btn sm">Add</button></form>}
           </div>
-          <Limits rules={r} canEdit={data.canSetPolicy} onSaved={reload} />
+          <Limits rules={r} onSaved={reload} />
         </div>
       </div>
       {adding && <NewCode onClose={() => { setAdding(false); reload(); }} />}
@@ -60,30 +55,31 @@ export function Devices() {
   );
 }
 
-/** The working limits. Only the owner can move them, inside fixed bounds, because the owner is the one role they do not restrain: a manager reads them here but cannot raise the limit on their own reveals. */
-function Limits({ rules, canEdit, onSaved }: { rules: Rules; canEdit: boolean; onSaved: () => void }) {
-  const now = { viewLimit: rules.viewLimit.counsellor, pageSize: rules.pageSize, revealPerDay: rules.revealPerDay, idleMinutes: rules.idleMinutes };
-  const [f, setF] = useState<Record<LimitKey, string> | null>(null);
-  const rows: [LimitKey, string, string][] = [
-    ['viewLimit', `Records a counsellor can open in ${rules.viewWindowMinutes} minutes`, ''], ['pageSize', 'Rows per list page', ''],
-    ['revealPerDay', 'Contact reveals a manager can make per day', ''], ['idleMinutes', 'Minutes of no activity before sign-out', ''],
-  ];
-  const edit = () => setF({ viewLimit: String(now.viewLimit), pageSize: String(now.pageSize), revealPerDay: String(now.revealPerDay), idleMinutes: String(now.idleMinutes) });
+/**
+ * The working limits. Nobody sets a limit that binds themselves: a manager moves the limits on counsellors and team
+ * leads, inside fixed bounds, and reads the ones that also bind managers, which are fixed when the server is installed.
+ */
+function Limits({ rules, onSaved }: { rules: Rules; onSaved: () => void }) {
+  const [f, setF] = useState<Record<string, string> | null>(null);
+  const edit = () => setF(Object.fromEntries(rules.adjustable.map((l) => [l.key, String(l.value)])));
   const save = async (e: FormEvent) => {
     e.preventDefault();
     if (!f) return;
-    const body: Partial<Record<LimitKey, number>> = {};
-    for (const [k] of rows) if (Number(f[k]) !== now[k]) body[k] = Number(f[k]);
+    const body: Record<string, number> = {};
+    for (const l of rules.adjustable) if (Number(f[l.key]) !== l.value) body[l.key] = Number(f[l.key]);
     try { if (Object.keys(body).length) { await api('POST', '/api/admin/limits', body); toast('Limits updated.'); onSaved(); } setF(null); } catch (err) { toast(explain(err)); }
   };
   return (
     <form className="card" onSubmit={save}>
-      <div className="card-h">Limits{!canEdit ? <span>Set by the owner</span> : !f && <button type="button" className="btn ghost sm icon" aria-label="Edit the limits" title="Edit" onClick={edit}><PenLine className="ic" /></button>}</div>
+      <div className="card-h">Limits{!f && <button type="button" className="btn ghost sm icon" aria-label="Edit the limits for counsellors and team leads" title="Edit" onClick={edit}><PenLine className="ic" /></button>}</div>
       <div className="card-b"><dl className={cx('rules', f && 'editing')}>
-        {rows.map(([k, label, unit]) => (
-          <div key={k}><dt>{f ? <label htmlFor={`limit-${k}`}>{label}</label> : label}</dt>
-            <dd>{f ? <input id={`limit-${k}`} className="input num" type="text" inputMode="numeric" pattern="[0-9]{1,4}" title={`${rules.bounds?.[k].min} to ${rules.bounds?.[k].max}`} value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })} required /> : now[k]}{unit && ` ${unit}`}</dd></div>
+        <p className="grp">Counsellors and team leads</p>
+        {rules.adjustable.map((l) => (
+          <div key={l.key}><dt>{f ? <label htmlFor={`limit-${l.key}`}>{l.label}</label> : l.label}</dt>
+            <dd>{f ? <input id={`limit-${l.key}`} className="input num" type="text" inputMode="numeric" pattern="[0-9]{1,4}" title={`${l.min} to ${l.max}`} value={f[l.key]} onChange={(e) => setF({ ...f, [l.key]: e.target.value })} required /> : l.value}</dd></div>
         ))}
+        <p className="grp">Everyone, managers included <span>Fixed at install</span></p>
+        {rules.fixed.map((l) => <div key={l.label}><dt>{l.label}</dt><dd>{l.value}</dd></div>)}
         <div><dt>Export or download of lists</dt><dd>Off</dd></div>
       </dl>
       {f && <div className="btn-row" style={{ justifyContent: 'flex-end', marginTop: 14 }}><button type="button" className="btn sm" onClick={() => setF(null)}>Cancel</button><button className="btn sm primary">Save</button></div>}

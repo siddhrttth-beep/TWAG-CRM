@@ -39,7 +39,6 @@ const today = () => String(startOfDay(Date.now()));
 export function seedIfEmpty() {
   if (!config.demo) return false; // sample accounts and synthetic students exist only in demo mode
   if (get('SELECT 1 FROM users LIMIT 1')) {
-    if (config.demo && !get("SELECT 1 FROM users WHERE role='owner'")) seedStaff(); // a database from before the owner role existed
     return false;
   }
   tx(() => { seedStaff(); seedData(); });
@@ -61,7 +60,6 @@ export function refreshDemoData() {
 }
 
 export const STAFF: [string, string, string, string, string | null, string, string[], string, string][] = [
-  ['u_owner', 'Dr. Kavita Rao', 'owner@educrm.test', 'owner', null, 'Director\'s office', [], 'active', 'available'],
   ['u_manager', 'Priya Menon', 'manager@educrm.test', 'manager', null, 'Desk 01', [], 'active', 'available'],
   ['u_lead', 'Anita Kapoor', 'lead@educrm.test', 'lead', 'North', 'Desk 07', ['BBA', 'MBA'], 'active', 'available'],
   ['u_c1', 'Vikram Singh', 'counsellor@educrm.test', 'counsellor', 'North', 'Desk 03', ['B.Tech', 'BCA'], 'active', 'available'],
@@ -69,7 +67,6 @@ export const STAFF: [string, string, string, string, string | null, string, stri
   ['u_c3', 'Sneha Nair', 'sneha@educrm.test', 'counsellor', 'North', 'Desk 05', ['MBA', 'B.Des'], 'active', 'available'],
   ['u_c4', 'Imran Sheikh', 'imran@educrm.test', 'counsellor', 'North', 'Desk 09', ['B.Sc', 'BCA'], 'active', 'away'],
   ['u_c5', 'Karan Malhotra', 'karan@educrm.test', 'counsellor', 'North', 'Desk 12', ['B.Com'], 'paused', 'available'],
-  ['u_desk', 'Meera Pillai', 'frontdesk@educrm.test', 'frontdesk', 'North', 'Front desk 1', [], 'active', 'available'],
 ];
 
 /** Creates the sample accounts, or puts them back as they were. */
@@ -83,7 +80,7 @@ function seedStaff() {
       id, name, email, role, team, desk, JSON.stringify(courses), pass, status, presence, status === 'paused' ? now - 20 * MIN : null, now - 200 * DAY);
   }
   if (config.demo) {
-    run('INSERT OR IGNORE INTO enrol_codes(code_hash,label,created_by,created_at,adds_network) VALUES(?,?,?,?,1)', sha256(config.demoEnrolCode.toUpperCase()), 'Reviewer access', 'u_owner', now);
+    run('INSERT OR IGNORE INTO enrol_codes(code_hash,label,created_by,created_at,adds_network) VALUES(?,?,?,?,1)', sha256(config.demoEnrolCode.toUpperCase()), 'Reviewer access', 'u_manager', now);
   }
 }
 
@@ -139,7 +136,7 @@ function seedData() {
       addInteraction({ studentId: s.id, channel, direction, kind, body, at: at(), quiet: true, actorId: direction === 'in' ? null : owner, ...extra });
 
     if (via === 'call') add('call', 'in', 'call', 'Asked about fees and placements.', { status: 'completed', meta: { durationSec: 120 + Math.floor(r() * 300) } });
-    else if (via === 'walkin') add('walkin', 'in', 'visit', `Walked in with a parent to ask about ${course}.`, { status: 'completed', meta: { minutes: 20 }, actorId: 'u_desk' });
+    else if (via === 'walkin') add('walkin', 'in', 'visit', `Walked in with a parent to ask about ${course}.`, { status: 'completed', meta: { minutes: 20 }, actorId: owner });
     else add(via, 'in', 'message', firstMsg[via](course));
     if (depth >= 1) {
       add('whatsapp', 'out', 'message', `Hello ${first}, thank you for your interest in ${course}. I am sending the fee structure and the brochure. When is a good time to talk?`, { status: 'read' });
@@ -148,7 +145,7 @@ function seedData() {
     if (depth >= 2) {
       add('whatsapp', 'in', 'message', 'Thank you. Can I visit the campus this week?');
       add('sms', 'out', 'message', 'Reminder: your campus visit is tomorrow at 4:30 PM. Please carry a photo ID.', { status: 'delivered' });
-      if (r() < 0.5) add('walkin', 'in', 'visit', 'Came with a parent. Toured the hostel and the library.', { status: 'completed', meta: { minutes: 40 }, actorId: 'u_desk' });
+      if (r() < 0.5) add('walkin', 'in', 'visit', 'Came with a parent. Toured the hostel and the library.', { status: 'completed', meta: { minutes: 40 }, actorId: owner });
       else add('video', 'out', 'session', 'Walked through the curriculum and placements.', { status: 'completed', meta: { minutes: 25 } });
       setStage(s.id, 'Counselled', at());
     }
@@ -201,14 +198,14 @@ function seedData() {
   for (const [name, course, ch, mins] of fresh) {
     const s = createStudent({ name: name + '', phone: `5${String(Math.floor(r() * 1e9)).padStart(9, '0')}`, course, college: ch === 'call' ? undefined : COLLEGES[OFFERS[course][0]], source: sourceOf[ch], consentChannels: [ch, 'call'], at: now - mins * MIN });
     if (ch === 'call') addInteraction({ studentId: s.id, channel: 'call', direction: 'in', kind: 'call', status: 'missed', at: now - mins * MIN, quiet: true });
-    else if (ch === 'walkin') addInteraction({ studentId: s.id, channel: 'walkin', direction: 'in', kind: 'visit', body: 'At the front desk, asking about the course.', status: 'completed', actorId: 'u_desk', at: now - mins * MIN, quiet: true });
+    else if (ch === 'walkin') addInteraction({ studentId: s.id, channel: 'walkin', direction: 'in', kind: 'visit', body: 'At reception, asking about the course.', status: 'completed', actorId: 'u_lead', at: now - mins * MIN, quiet: true });
     else addInteraction({ studentId: s.id, channel: ch, direction: 'in', kind: 'message', body: `Hello, I want to know about ${course} admissions.`, at: now - mins * MIN, quiet: true });
   }
 
-  // Earlier walk-ins today, so the front desk opens on a morning's work and not an empty list.
+  // Earlier walk-ins today, so the walk-in list opens on a morning's work and not an empty list.
   const visits: [number, string][] = [[68, 'Came with a parent to see the hostel.'], [97, 'Asked about the scholarship test.'], [151, 'Collected the fee structure.']];
-  const visitors = all<{ id: string }>("SELECT id FROM students WHERE owner_id IS NOT NULL AND waiting_since IS NULL AND lost_at IS NULL AND stage IN('Contacted','Counselled') AND source<>'Walk-in' ORDER BY id LIMIT ?", visits.length);
-  visitors.forEach((v, i) => addInteraction({ studentId: v.id, channel: 'walkin', direction: 'in', kind: 'visit', body: visits[i][1], status: 'completed', meta: { minutes: 15 }, actorId: 'u_desk', at: now - visits[i][0] * MIN, quiet: true }));
+  const visitors = all<{ id: string; owner_id: string }>("SELECT id, owner_id FROM students WHERE owner_id='u_c1' AND waiting_since IS NULL AND lost_at IS NULL AND stage IN('Contacted','Counselled') AND source<>'Walk-in' ORDER BY id LIMIT ?", visits.length);
+  visitors.forEach((v, i) => addInteraction({ studentId: v.id, channel: 'walkin', direction: 'in', kind: 'visit', body: visits[i][1], status: 'completed', meta: { minutes: 15 }, actorId: v.owner_id, at: now - visits[i][0] * MIN, quiet: true }));
 
   // Sessions this week: 15, 30 and 45 minutes, Monday to Saturday, 9 AM to 6 PM.
   const monday = startOfDay(now) - ((new Date(now).getDay() + 6) % 7) * DAY;
@@ -223,10 +220,19 @@ function seedData() {
         const minutes = kind === 'call' ? 15 : kind === 'video' ? 30 : 45;
         const status = t + minutes * MIN < now ? 'done' : r() < 0.12 ? 'tentative' : 'booked';
         run('INSERT INTO appointments(id,student_id,owner_id,kind,start_at,minutes,status,place) VALUES(?,?,?,?,?,?,?,?)',
-          newId('apt'), mine[i++ % mine.length].id, owner, kind, t, minutes, status, kind === 'visit' ? 'Admissions block, front desk' : null);
+          newId('apt'), mine[i++ % mine.length].id, owner, kind, t, minutes, status, kind === 'visit' ? 'Admissions block, reception' : null);
         t += minutes * MIN + (3 + Math.floor(r() * 8)) * 15 * MIN;
       }
     }
+  }
+
+  // Campus visits booked for later today, so the walk-in screen shows who is still expected.
+  for (const [owner, ahead] of [['u_c1', 40], ['u_c2', 70], ['u_lead', 100]] as const) {
+    const who = get<{ id: string }>("SELECT id FROM students WHERE owner_id=? AND stage IN('Counselled','Applied') AND lost_at IS NULL ORDER BY id DESC LIMIT 1", owner);
+    let t = Math.ceil((now + ahead * MIN) / (15 * MIN)) * 15 * MIN;
+    const clash = () => get("SELECT 1 FROM appointments WHERE owner_id=? AND status<>'cancelled' AND start_at<? AND start_at+minutes*60000>?", owner, t + 45 * MIN, t);
+    while (clash() && t < startOfDay(now) + DAY) t += 15 * MIN;
+    if (who && t + 45 * MIN <= startOfDay(now) + DAY) run('INSERT INTO appointments(id,student_id,owner_id,kind,start_at,minutes,status,place) VALUES(?,?,?,?,?,?,?,?)', newId('apt'), who.id, owner, 'visit', t, 45, 'booked', 'Admissions block, reception');
   }
 
   // Earlier today in the access log, including the kinds of event the office wants to catch.
@@ -240,7 +246,7 @@ function seedData() {
     [0, ctx('u_c2', 'Laptop R-22', false), 'access.denied', { detail: 'Outside the office network (POST /api/auth/login)', blocked: true }],
     [9, ctx('u_c5', 'Desk 12'), 'auth.signin', {}],
     [14, ctx('u_lead', 'Desk 07'), 'students.search', { detail: '"sharma" · 6 results' }],
-    [21, ctx('u_desk', 'Front desk 1'), 'student.create', { type: 'student', id: someone[0]?.id, name: someone[0]?.name, detail: 'Walk-in' }],
+    [21, ctx('u_c3', 'Desk 05'), 'student.create', { type: 'student', id: someone[0]?.id, name: someone[0]?.name, detail: 'Walk-in' }],
     [33, ctx('u_manager', 'Desk 01'), 'contact.reveal', { type: 'student', id: someone[1]?.id, name: someone[1]?.name, detail: 'Revealed phone · Reason: fee refund call' }],
     [41, ctx('u_c2', 'Desk 11'), 'copy.blocked', { detail: '120 lines from the students screen', blocked: true }],
     [48, ctx('u_c5', 'Desk 12'), 'student.view', { type: 'student', id: someone[2]?.id, name: someone[2]?.name, detail: 'Record 41 in 10 minutes', blocked: true }],
@@ -252,10 +258,10 @@ function seedData() {
   // Attendance for the month so far: most people are in on most working days, at slightly different times.
   run('DELETE FROM attendance');
   const monthStart = new Date(new Date(now).getFullYear(), new Date(now).getMonth(), 1).getTime();
-  for (const [id, , , role] of staff) {
+  for (const [id] of staff) {
     for (let d = monthStart; d <= startOfDay(now); d += DAY) {
       const isToday = d === startOfDay(now);
-      if ((new Date(d + 12 * HOUR).getDay() === 0 && !isToday) || (!isToday && r() < (role === 'owner' ? 0.3 : 0.08))) continue;
+      if ((new Date(d + 12 * HOUR).getDay() === 0 && !isToday) || (!isToday && r() < 0.08)) continue;
       if (isToday && id === 'u_c4') continue; // away today
       const inAt = d + 9 * HOUR + Math.floor(r() * 40) * MIN;
       if (isToday && inAt > now) continue;

@@ -1,4 +1,4 @@
-import { Calendar as CalendarIcon, Columns3, FlaskConical, GraduationCap, IdCard, ListChecks, LogOut, MapPin, MonitorSmartphone, Search, ShieldCheck, Sun, Users } from 'lucide-react';
+import { Calendar as CalendarIcon, Columns3, FlaskConical, GraduationCap, LogOut, Search, Settings, ShieldCheck, Sun, Users } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, ApiError, getDevice, onLockout, openStream, syncClock, useData } from './lib/api';
 import { ROLE } from './lib/fmt';
@@ -6,7 +6,6 @@ import { Avatar, cx, go, Menu, toast, Toasts } from './lib/ui';
 import { AccessLog } from './pages/AccessLog';
 import { Calendar } from './pages/Calendar';
 import { Devices } from './pages/Devices';
-import { FrontDesk } from './pages/FrontDesk';
 import { Gate, Paused, SignIn, type GateInfo } from './pages/Gate';
 import { Palette } from './pages/Palette';
 import { Pipeline } from './pages/Pipeline';
@@ -17,24 +16,27 @@ import { Student } from './pages/Student';
 import { Students } from './pages/Students';
 import { Team } from './pages/Team';
 import { Today } from './pages/Today';
+import { WalkIns } from './pages/WalkIns';
 
-export type Me = { id: string; name: string; email: string; role: 'counsellor' | 'lead' | 'manager' | 'frontdesk' | 'owner'; team: string | null; desk: string | null; presence: string; device: string; demo: boolean; counts?: { today: number; alerts: number } };
+export type Me = { id: string; name: string; email: string; role: 'counsellor' | 'lead' | 'manager'; team: string | null; desk: string | null; presence: string; device: string; demo: boolean; counts?: { today: number; alerts: number } };
 type Phase = { at: 'boot' } | { at: 'gate'; gate: GateInfo } | { at: 'signin'; gate: GateInfo } | { at: 'paused' } | { at: 'app'; me: Me };
 
-// Each role sees only the screens its work needs. Groups keep the longer lists readable: the day's work, the team, the controls.
-const NAV = [
-  { id: 'today', label: 'Today', icon: Sun, group: 'work', roles: ['counsellor', 'lead', 'manager'] },
-  { id: 'students', label: 'Students', icon: GraduationCap, group: 'work', roles: ['counsellor', 'lead', 'manager', 'owner'] },
-  { id: 'pipeline', label: 'Pipeline', icon: Columns3, group: 'work', roles: ['counsellor', 'lead', 'manager', 'owner'] },
-  { id: 'calendar', label: 'Calendar', icon: CalendarIcon, group: 'work', roles: ['counsellor', 'lead', 'manager'] },
-  { id: 'front-desk', label: 'Front desk', icon: MapPin, group: 'work', roles: ['frontdesk'] },
-  { id: 'team', label: 'Team', icon: Users, group: 'team', roles: ['lead', 'manager', 'owner'] },
-  { id: 'staff', label: 'Staff', icon: IdCard, group: 'team', roles: ['manager', 'owner'] },
-  { id: 'access-log', label: 'Access log', icon: ShieldCheck, group: 'admin', roles: ['lead', 'manager', 'owner'] },
-  { id: 'devices', label: 'Devices', icon: MonitorSmartphone, group: 'admin', roles: ['manager', 'owner'] },
-  { id: 'setup', label: 'Setup', icon: ListChecks, group: 'admin', roles: ['manager', 'owner'] },
+// Three roles, each a superset of the one below: a counsellor's four screens, plus Team and the Access log for a team
+// lead, plus Settings for a manager. A screen with more than one page shows them as tabs, so the menu stays short.
+type Role = Me['role'];
+type Page = { id: string; label: string; roles?: Role[]; labels?: Partial<Record<Role, string>> };
+const ALL: Role[] = ['counsellor', 'lead', 'manager'];
+const NAV: { id: string; label: string; icon: typeof Sun; group: string; roles: Role[]; tabs?: Page[] }[] = [
+  { id: 'today', label: 'Today', icon: Sun, group: 'work', roles: ALL, tabs: [{ id: 'today', label: 'My day', labels: { manager: 'Office queue' } }, { id: 'walk-ins', label: 'Walk-ins' }] },
+  { id: 'students', label: 'Students', icon: GraduationCap, group: 'work', roles: ALL },
+  { id: 'pipeline', label: 'Pipeline', icon: Columns3, group: 'work', roles: ALL },
+  { id: 'calendar', label: 'Calendar', icon: CalendarIcon, group: 'work', roles: ALL },
+  { id: 'team', label: 'Team', icon: Users, group: 'team', roles: ['lead', 'manager'], tabs: [{ id: 'team', label: 'Workload' }, { id: 'staff', label: 'Staff', roles: ['manager'] }] },
+  { id: 'access-log', label: 'Access log', icon: ShieldCheck, group: 'team', roles: ['lead', 'manager'] },
+  { id: 'devices', label: 'Settings', icon: Settings, group: 'admin', roles: ['manager'], tabs: [{ id: 'devices', label: 'Devices and limits' }, { id: 'setup', label: 'Setup' }] },
 ];
-const home = (role: string) => (role === 'frontdesk' ? 'front-desk' : role === 'manager' || role === 'owner' ? 'team' : 'today');
+const pagesOf = (n: (typeof NAV)[number], role: Role) => (n.tabs || [{ id: n.id, label: n.label } as Page]).filter((t) => !t.roles || t.roles.includes(role)).map((t) => ({ id: t.id, label: t.labels?.[role] || t.label }));
+const home = (role: string) => (role === 'manager' ? 'team' : 'today');
 /** New leads are handed to counsellors and team leads, so only they set themselves available or away. */
 const takesLeads = (role: string) => role === 'counsellor' || role === 'lead';
 
@@ -106,24 +108,27 @@ function Shell({ me: first, onSignOut }: { me: Me; onSignOut: () => void }) {
   const [palette, setPalette] = useState(false);
   const [simulator, setSimulator] = useState(false);
   const allowed = useMemo(() => NAV.filter((n) => n.roles.includes(me.role)), [me.role]);
-  const view = route.view === 'student' || allowed.some((n) => n.id === route.view) ? route.view : home(me.role);
+  const sectionOf = (v: string) => allowed.find((n) => pagesOf(n, me.role).some((p) => p.id === v));
+  const view = route.view === 'student' || sectionOf(route.view) ? route.view : home(me.role);
+  const section = sectionOf(view); // found from the page actually shown, so an empty or unknown address still gets its tabs
+  const tabs = section ? pagesOf(section, me.role) : [];
 
   useEffect(() => openStream(), []);
   useEffect(() => {
-    const key = (e: KeyboardEvent) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && me.role !== 'frontdesk') { e.preventDefault(); setPalette(true); } };
+    const key = (e: KeyboardEvent) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); setPalette(true); } };
     document.addEventListener('keydown', key);
     return () => document.removeEventListener('keydown', key);
   }, [me.role]);
 
   const signOut = async () => { await api('POST', '/api/auth/logout').catch(() => {}); onSignOut(); };
   const setPresence = async (presence: string) => { await api('POST', '/api/me/presence', { presence }); reload(); };
-  const current = view === 'student' ? 'students' : view;
+  const current = view === 'student' ? 'students' : section?.id || view;
 
   return (
     <div className="shell">
       <aside className="side">
         <a className="brand" onClick={() => go(`/${home(me.role)}`)}><img className="m" src="/mark.png" alt="" /><img className="w" src="/wordmark.png" alt="EduCRM" /></a>
-        {me.role !== 'frontdesk' && <button className="find" onClick={() => setPalette(true)}><Search className="ic" /><span>Search</span><kbd>Ctrl K</kbd></button>}
+        <button className="find" onClick={() => setPalette(true)}><Search className="ic" /><span>Search</span><kbd>Ctrl K</kbd></button>
         <nav className="nav" aria-label="Main">
           {allowed.map((n, i) => (
             <a key={n.id} href={`#/${n.id}`} data-nav={n.id} className={cx(i > 0 && allowed[i - 1].group !== n.group && 'gap')} aria-current={current === n.id ? 'page' : undefined} title={n.label}>
@@ -134,7 +139,7 @@ function Shell({ me: first, onSignOut }: { me: Me; onSignOut: () => void }) {
           ))}
         </nav>
         <div className="side-foot">
-          {me.demo && me.role !== 'frontdesk' && <button className="device" onClick={() => setSimulator(true)} title="Channel simulator"><FlaskConical className="ic" /><span>Channel simulator</span></button>}
+          {me.demo && <button className="device" onClick={() => setSimulator(true)} title="Channel simulator"><FlaskConical className="ic" /><span>Channel simulator</span></button>}
           <div className="device" title="This device is registered and on the office network"><span className="dot mint" /><span>Office device · {me.device}</span></div>
           <Menu up button={(open) => (
             <button className="me" onClick={open} aria-label="Account">
@@ -151,7 +156,8 @@ function Shell({ me: first, onSignOut }: { me: Me; onSignOut: () => void }) {
           </>)}</Menu>
         </div>
       </aside>
-      <main className="main" key={view + route.param}>
+      <main className={cx('main', tabs.length > 1 && 'tabbed')} key={view + route.param}>
+        {tabs.length > 1 && <nav className="tabs" aria-label={section!.label}>{tabs.map((t) => <a key={t.id} href={`#/${t.id}`} aria-current={view === t.id ? 'page' : undefined}>{t.label}</a>)}</nav>}
         {(view === 'students' || view === 'student') && <div className="wm" aria-hidden="true" style={{ backgroundImage: watermark(`${me.name} · ${me.device}`) }} />}
         {view === 'today' && <Today me={me} />}
         {view === 'students' && <Students me={me} query={route.query} />}
@@ -163,7 +169,7 @@ function Shell({ me: first, onSignOut }: { me: Me; onSignOut: () => void }) {
         {view === 'devices' && <Devices />}
         {view === 'staff' && <Staff me={me} />}
         {view === 'setup' && <Setup />}
-        {view === 'front-desk' && <FrontDesk />}
+        {view === 'walk-ins' && <WalkIns me={me} />}
       </main>
       {palette && <Palette onClose={() => setPalette(false)} />}
       {simulator && <Simulator studentId={view === 'student' ? route.param : undefined} onClose={() => setSimulator(false)} />}
