@@ -209,8 +209,8 @@ test('reveals: never a counsellor; a team lead up to the manager\'s daily limit,
   // A team lead: the manager sets how many a day. Here two.
   lead = await deskFor('lead@educrm.test', 'Desk 07');
   assert.equal((await call(desk1, 'POST', '/api/admin/limits', { leadRevealPerDay: 2 })).status, 200);
-  assert.deepEqual((await call(lead, 'GET', `/api/students/${id}`)).json.reveal, { can: true, left: 2 });
-  assert.deepEqual((await call(desk3, 'GET', `/api/students/${id}`)).json.reveal, { can: false, left: 0 });
+  assert.deepEqual((await call(lead, 'GET', `/api/students/${id}`)).json.reveal, { seconds: 20, can: true, left: 2 });
+  assert.deepEqual((await call(desk3, 'GET', `/api/students/${id}`)).json.reveal, { seconds: 20, can: false, left: 0 });
   assert.equal((await call(lead, 'POST', `/api/students/${id}/reveal`, { field: 'phone', reason: 'short' })).status, 400, 'a reason is required');
   const first = await call(lead, 'POST', `/api/students/${id}/reveal`, { field: 'phone', reason: 'Counsellor is away, parent is waiting' });
   assert.deepEqual([first.status, first.json.left], [200, 1]);

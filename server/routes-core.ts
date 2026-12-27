@@ -206,6 +206,11 @@ on('GET', '/api/overview', (req) => {
   };
   if (u.role !== 'counsellor') {
     const team = u.role === 'lead' ? [u.team || ''] : [];
+    // Two standing reports: where the last 30 days' leads came from and how many of them enrolled, and why students were lost.
+    out.sources = all<{ source: string; n: number; enrolled: number }>(
+      `SELECT COALESCE(NULLIF(s.source,''),'Not recorded') source, COUNT(*) n, COALESCE(SUM(s.stage='Enrolled'),0) enrolled FROM students s WHERE ${sc.sql} AND s.created_at>=? GROUP BY 1 ORDER BY n DESC, source LIMIT 6`, ...sc.params, now - 30 * DAY);
+    out.lost = all<{ reason: string; n: number }>(
+      `SELECT COALESCE(NULLIF(s.lost_reason,''),'No reason given') reason, COUNT(*) n FROM students s WHERE ${sc.sql} AND s.lost_at>=? GROUP BY 1 ORDER BY n DESC, reason LIMIT 6`, ...sc.params, now - 30 * DAY);
     out.unassigned = count('s.owner_id IS NULL AND s.lost_at IS NULL');
     if (u.role === 'manager') out.summaryDownload = !!limits().summaryDownload;
     out.fees = get<{ n: number | null }>(`SELECT SUM(p.amount) n FROM payments p JOIN students s ON s.id=p.student_id WHERE ${sc.sql} AND p.voided_at IS NULL AND p.at>=?`, ...sc.params, monthStart)!.n || 0;
@@ -360,7 +365,7 @@ on('GET', '/api/students/:id', (req) => {
     student: record(s), timeline: timeline(s.id), upcoming, viewers, chatLive, assignees: assignable(req.user),
     fees: { quoted: s.fee_quoted, received, payments, kinds: PAYMENT_KINDS, modes: PAYMENT_MODES, canVoid: req.user.role === 'manager' },
     courses: courseList(), colleges: collegeList(), lostReasons: LOST_REASONS, escalation: escalationOf(req.user, s),
-    reveal: req.user.role === 'manager' ? { can: true, left: null } : req.user.role === 'lead' ? { can: true, left: Math.max(0, limits().leadRevealPerDay - revealsToday(req.user.id)) } : { can: false, left: 0 },
+    reveal: { seconds: limits().revealSeconds, ...(req.user.role === 'manager' ? { can: true, left: null } : req.user.role === 'lead' ? { can: true, left: Math.max(0, limits().leadRevealPerDay - revealsToday(req.user.id)) } : { can: false, left: 0 }) },
   };
 });
 

@@ -476,3 +476,7 @@ a.hbar:hover .name{color:var(--text)}
   .head .btn-row .lbl{display:none}
 }
 .li.chn-setup.custom{grid-template-columns:20px minmax(0,1fr) auto 28px}
+.hbar.wide{grid-template-columns:168px minmax(0,1fr) 30px}
+@media(max-width:760px){.hbar.wide{grid-template-columns:120px minmax(0,1fr) 28px}}
+.rail .nav .n.new{display:none}
+@media(max-width:1180px){.nav .n.new{display:none}}

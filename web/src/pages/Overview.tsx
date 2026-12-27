@@ -7,6 +7,8 @@ import { ChannelIcon, cx, Tile, toast } from '../lib/ui';
 
 type Data = {
   summaryDownload?: boolean;
+  sources?: { source: string; n: number; enrolled: number }[];
+  lost?: { reason: string; n: number }[];
   role: Me['role'];
   waiting: number; oldestWaitMs: number | null; dueToday: number; overdue: number; sessionsToday: number; nextSessionAt: number | null;
   open: number; enrolled: number; new7: number; prev7: number; unassigned?: number; fees?: number;
@@ -160,6 +162,38 @@ export function Overview({ me }: { me: Me }) {
           </div>
         )}
       </div>
+
+      {data.sources && data.sources.length > 0 && (
+        <div className={cx('cols2 even', !data.lost?.length && 'one')}>
+          <div className="card">
+            <div className="card-h">Lead sources <span>Last 30 days · {plural(data.sources.reduce((n, x) => n + x.n, 0), 'lead')}</span></div>
+            <div className="card-b">
+              <div className="hbars people">{data.sources.map((x, i) => (
+                <div className="hbar" key={x.source} style={nth(i)} data-tip={`${x.source}: ${plural(x.n, 'lead')}, ${x.enrolled} enrolled`}>
+                  <span className="name">{x.source}</span>
+                  <span className="track"><i style={{ width: `${(x.n / Math.max(1, data.sources![0].n)) * 100}%`, background: 'var(--blue-mid)' }} /></span>
+                  <b>{x.n}</b>
+                  <small>{Math.round((x.enrolled / x.n) * 100)}% enrolled</small>
+                </div>
+              ))}</div>
+            </div>
+          </div>
+          {!!data.lost?.length && (
+            <div className="card">
+              <div className="card-h">Lost, and why <span>Last 30 days · {plural(data.lost.reduce((n, x) => n + x.n, 0), 'student')}</span></div>
+              <div className="card-b">
+                <div className="hbars">{data.lost.map((x, i) => (
+                  <div className="hbar wide" key={x.reason} style={nth(i)} data-tip={`${x.reason}: ${plural(x.n, 'student')}`}>
+                    <span className="name">{x.reason}</span>
+                    <span className="track"><i style={{ width: `${(x.n / Math.max(1, data.lost![0].n)) * 100}%`, background: 'var(--coral-mid)' }} /></span>
+                    <b>{x.n}</b>
+                  </div>
+                ))}</div>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
       {sec && (
         <div className={cx('card figures', sec.devices == null && 'three')}>

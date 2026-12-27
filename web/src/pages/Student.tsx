@@ -16,7 +16,7 @@ type Rec = {
 };
 type Payment = { id: string; amount: number; kind: string; mode: string; note: string | null; at: number; voidedAt: number | null; byName: string | null };
 type Fees = { quoted: number | null; received: number; payments: Payment[]; kinds: string[]; modes: string[]; canVoid: boolean };
-type Data = { reveal?: { can: boolean; left: number | null }; fees: Fees; courses: string[]; colleges: string[]; lostReasons: string[]; student: Rec; timeline: Item[]; upcoming: { id: string; kind: string; startAt: number; minutes: number; status: string }[]; viewers: number; chatLive: boolean; assignees?: Person[]; escalation?: EscalationInfo };
+type Data = { reveal?: { can: boolean; left: number | null; seconds?: number }; fees: Fees; courses: string[]; colleges: string[]; lostReasons: string[]; student: Rec; timeline: Item[]; upcoming: { id: string; kind: string; startAt: number; minutes: number; status: string }[]; viewers: number; chatLive: boolean; assignees?: Person[]; escalation?: EscalationInfo };
 
 const TEMPLATES = [
   ['Fee structure', 'Hello {name}, here is the fee structure for {course}. Tell me if you would like a call to go through it.'],
@@ -141,7 +141,7 @@ export function Student({ me, id }: { me: Me; id: string }) {
   );
 }
 
-type Reveal = { can: boolean; left: number | null };
+type Reveal = { can: boolean; left: number | null; seconds?: number };
 /** A contact detail. Counsellors only ever see the mask. A team lead can reveal a few a day and a manager whenever needed, each for a stated reason, briefly. */
 function Masked({ value, field, id, reveal }: { value: string | null; field: 'phone' | 'email'; id: string; reveal?: Reveal }) {
   const canReveal = !!reveal?.can;
@@ -154,12 +154,12 @@ function Masked({ value, field, id, reveal }: { value: string | null; field: 'ph
   return (
     <span className="masked">
       {canReveal ? <button onClick={() => setAsk(true)} title="Reveal for a stated reason">{inner}</button> : <span className="masked" title="Hidden. Calls and messages go through EduCRM.">{inner}</span>}
-      {ask && <RevealDialog id={id} field={field} left={reveal?.left ?? null} onClose={() => setAsk(false)} onValue={(v) => { setAsk(false); setShown(v); }} />}
+      {ask && <RevealDialog id={id} field={field} left={reveal?.left ?? null} seconds={reveal?.seconds ?? 20} onClose={() => setAsk(false)} onValue={(v) => { setAsk(false); setShown(v); }} />}
     </span>
   );
 }
 
-function RevealDialog({ id, field, left, onClose, onValue }: { id: string; field: string; left: number | null; onClose: () => void; onValue: (v: string) => void }) {
+function RevealDialog({ id, field, left, seconds, onClose, onValue }: { id: string; field: string; left: number | null; seconds: number; onClose: () => void; onValue: (v: string) => void }) {
   const [reason, setReason] = useState('');
   const [error, setError] = useState('');
   const submit = async (e: FormEvent) => {
@@ -172,7 +172,7 @@ function RevealDialog({ id, field, left, onClose, onValue }: { id: string; field
       <form onSubmit={submit}>
         <div className="dialog-b">
           <Field label="Reason"><input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Fee refund call requested by the parent" minLength={8} required autoFocus /></Field>
-          <p className="sub">It shows for 20 seconds. The reveal and your reason go in the access log.{left != null && ` You have ${left} left today.`}</p>
+          <p className="sub">It shows for {seconds} seconds. The reveal and your reason go in the access log.{left != null && ` You have ${left} left today.`}</p>
           {error && <p className="err" role="alert">{error}</p>}
         </div>
         <div className="dialog-f"><button type="button" className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={left === 0}>Reveal</button></div>
