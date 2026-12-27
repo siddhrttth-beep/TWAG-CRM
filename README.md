@@ -70,7 +70,7 @@ Things worth trying:
 | One-page security note | [`docs/security-note.md`](docs/security-note.md) |
 | Cost per counsellor seat | [`docs/cost-per-seat.md`](docs/cost-per-seat.md), with live formulas in [`docs/EduCRM-cost-per-seat.xlsx`](docs/EduCRM-cost-per-seat.xlsx) |
 | Tech stack brief | [`docs/tech-stack.md`](docs/tech-stack.md) |
-| Presentation, 10 slides | [`docs/EduCRM-NOVA26.pptx`](docs/EduCRM-NOVA26.pptx) |
+| Presentation, 9 slides | [`docs/EduCRM-NOVA26.pptx`](docs/EduCRM-NOVA26.pptx) |
 | Video script | [`docs/video-script.md`](docs/video-script.md) |
 | Architecture diagram | [`docs/architecture.svg`](docs/architecture.svg) |
 
