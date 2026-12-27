@@ -127,3 +127,4 @@ button.pill{cursor:pointer}
 
 @media(max-width:1020px){.cols2{grid-template-columns:minmax(0,1fr)}}
 @media print{body{display:none}}
+.gate .sub.state{display:flex}
