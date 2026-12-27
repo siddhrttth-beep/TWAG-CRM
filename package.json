@@ -1,0 +1,14 @@
+{
+  "name": "educrm",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.18" },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning server/index.ts --demo",
+    "dev": "node --disable-warning=ExperimentalWarning --watch server/index.ts --demo",
+    "serve": "node --disable-warning=ExperimentalWarning server/index.ts",
+    "seed": "node --disable-warning=ExperimentalWarning server/seed.ts --demo",
+    "test": "node --disable-warning=ExperimentalWarning --test test/api.test.ts test/net.test.ts"
+  }
+}

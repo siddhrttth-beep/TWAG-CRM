@@ -1,0 +1,307 @@
+/* EduCRM in the TAWG Edu style, day and night. One file, loaded after the app's own stylesheets.
+   Order of work: (1) fonts, (2) the app's design tokens re-valued, (3) the navy menu as a token scope,
+   (4) component rules only where a token cannot say it, (5) the night values of the same tokens.
+
+   The palette has four jobs and no others:
+     navy   structure: the menu, headings, text, dark chips
+     green  ours / selected / the main action / good
+     hues   data: one per pipeline stage, one per channel, one per person
+     amber and red   time problems only (waiting, late) */
+
+/* ── 1. Type: Sora (SIL OFL), bundled. Inter stays in the stack for glyphs Sora lacks, such as the rupee sign. ── */
+@font-face{font-family:"Sora";font-style:normal;font-display:swap;font-weight:100 800;
+  src:url(./fonts/sora-latin-wght-normal.woff2) format("woff2-variations"),url(./fonts/sora-latin-wght-normal.woff2) format("woff2");
+  unicode-range:U+0,U+D,U+20-7E,U+A0-FF,U+131,U+152-153,U+1FA,U+2C6,U+2DA,U+2DC,U+300-301,U+303-304,U+308,U+30A,U+2013-2014,U+2018-201A,U+201C-201E,U+2022,U+2026,U+2032-2033,U+2039-203A,U+2044,U+20AC,U+2122,U+2212,U+2215}
+@font-face{font-family:"Sora";font-style:normal;font-display:swap;font-weight:100 800;
+  src:url(./fonts/sora-latin-ext-wght-normal.woff2) format("woff2-variations"),url(./fonts/sora-latin-ext-wght-normal.woff2) format("woff2");
+  unicode-range:U+100-123,U+126-130,U+134-137,U+139-13E,U+141-148,U+14A-151,U+154-17E,U+218-21B,U+237,U+1E80-1E85,U+1E9E,U+1EF2-1EF3,U+2020}
+
+/* ── 2. Tokens ── */
+:root{
+  /* the partner's own colours, named once */
+  --navy:#0F2A47; --navy-deep:#0B1A2E; --navy-soft:#1B3A5C;
+  --green:#15803D; --green-deep:#126B33; --green-bright:#16A34A; --green-ink:#166534;
+  --leaf-1:#EAF6EE; --leaf-2:#BBF0CB; --leaf-3:#A7E3BA;
+  --on-navy:#C7D3E0;
+
+  /* neutrals: cool grey ground, white cards, navy ink */
+  --bg:#F3F6FA; --surface:#FFFFFF; --hover:#EAEFF5; --fill:#EEF2F7; --line:#E1E7EF; --line-2:#C9D3DF;
+  --text:#0F2A47; --text-2:#3A4D66; --text-3:#56677C;
+
+  /* ours / selected: the brand green (links, focus rings, our side of a conversation) */
+  --sky:#DDF3E4;    --sky-mid:#15803D;    --sky-ink:#166534;
+  /* good */
+  --mint:#D3F2DC;   --mint-mid:#16A34A;   --mint-ink:#166534;
+  /* time: waiting, then late */
+  --peach:#FCE6CC;  --peach-mid:#C8690F;  --peach-ink:#8A4208;
+  --coral:#FBDEDB;  --coral-mid:#D24A40;  --coral-ink:#A3271F;
+  /* data hues, re-tuned a little cooler and deeper so they sit beside navy; every mid is 3:1 or better on white, every ink 4.5:1 on its tint */
+  --slate:#E5EAF1;  --slate-mid:#64748B;  --slate-ink:#334155;
+  --blue:#DBE8FB;   --blue-mid:#2F74D0;   --blue-ink:#1D4A8C;
+  --purple:#E9E4F8; --purple-mid:#7A5CC7; --purple-ink:#49328F;
+  --pink:#F9E1EE;   --pink-mid:#C4488C;   --pink-ink:#8B2560;
+  --teal:#D3F0EC;   --teal-mid:#0E8F86;   --teal-ink:#0B5952;
+  --yellow:#F8ECBF; --yellow-mid:#A67C00; --yellow-ink:#6A4D00;
+  --cyan:#D9F0F8;   --cyan-mid:#0C8DB8;   --cyan-ink:#0B5273;
+
+  /* every section wears the brand: a leaf-green wash at the top of the page that fades to the grey ground */
+  --home:#C6EFD3; --home-mid:var(--green-bright); --home-ink:var(--green-ink);
+  --side:var(--navy); --wash:210px;
+
+  /* jobs that were written as navy or as a fixed grey, named so the night theme can re-value them */
+  --ink:var(--navy); --side-bg:var(--navy); --side-edge:transparent; --tile:var(--navy); --band:var(--navy); --bar:var(--navy-soft); --pop:var(--navy-deep);
+  --press:var(--navy); --press-on:#FFFFFF; --edge:#A9B8C9; --btn-hover:#F6F9FC; --seg:#E3E9F1; --seg-on:#FFFFFF; --row-hover:#F4FAF6;
+  --th:#EEF7F1; --th-line:#D7E6DC; --td-line:#EBEFF4; --track:#E8EDF3; --off:#5B6B80; --off-go:#CFE6D6; --off-go-ink:#3F6B4E;
+  --gate:linear-gradient(135deg,#F4FBF6 0%,#EAF6EE 45%,#D3F2DC 100%);
+
+  /* channels keep one hue each; our own web chat moves to cyan because sky now means "ours" */
+  --ch-whatsapp:var(--mint-mid); --ch-call:var(--blue-mid); --ch-email:var(--purple-mid); --ch-video:var(--pink-mid);
+  --ch-walkin:var(--teal-mid); --ch-chat:var(--cyan-mid); --ch-sms:var(--slate-mid);
+
+  --display:"Sora","Inter",system-ui,sans-serif;
+  --body:"Sora","Inter",system-ui,-apple-system,"Segoe UI",sans-serif;
+
+  /* depth: one hairline and one soft layer for things that sit on the page, a deeper pair for things that float */
+  --lift:0 1px 2px rgba(15,42,71,.05),0 2px 6px -2px rgba(15,42,71,.05);
+  --float:0 0 0 1px rgba(15,42,71,.08),0 12px 32px -6px rgba(11,26,46,.20),0 4px 10px -4px rgba(11,26,46,.10);
+  --r-ctl:10px; --r-card:14px;
+}
+.nav a[data-nav],.main[data-section]{--sec:var(--home);--sec-mid:var(--home-mid);--sec-ink:var(--home-ink)}
+
+body{letter-spacing:-.005em;font-feature-settings:"kern","calt"}
+::selection{background:var(--leaf-2);color:var(--navy-deep)}
+input,textarea{caret-color:var(--green)}
+*{scrollbar-width:thin;scrollbar-color:var(--line-2) transparent}
+:focus-visible{outline-color:var(--green);border-radius:8px}
+
+/* ── 3. The menu: navy, as a token scope. Everything inside reads the same tokens as the page, re-valued for a dark ground. ── */
+.side{
+  --text:#FFFFFF; --text-2:var(--on-navy); --text-3:#A3B4C8;
+  --line:rgba(255,255,255,.10); --line-2:rgba(255,255,255,.18);
+  --hover:rgba(255,255,255,.07); --fill:rgba(255,255,255,.08); --surface:rgba(255,255,255,.07); --bg:var(--navy-deep);
+  background:var(--side-bg);border-right:1px solid var(--side-edge);color:var(--on-navy);scrollbar-color:rgba(255,255,255,.25) transparent;
+}
+/* anything that floats out of the menu is back on a white surface */
+.side .menu,.side .dialog,.side .scrim,.side .palette,.side .pop{
+  --text:#0F2A47; --text-2:#3A4D66; --text-3:#56677C; --line:#E1E7EF; --line-2:#C9D3DF;
+  --hover:#EAEFF5; --fill:#EEF2F7; --surface:#FFFFFF; --bg:#F3F6FA; color:var(--text);
+}
+.side :focus-visible{outline-color:var(--leaf-3)}
+.brand .m,.brand .w{filter:brightness(0) invert(1)}            /* the black artwork, shown white on navy */
+.brand{padding-bottom:18px}
+.find{height:34px;border-radius:var(--r-ctl);border-color:rgba(255,255,255,.14);background:rgba(255,255,255,.07);color:var(--on-navy)}
+.find:hover{background:rgba(255,255,255,.11);border-color:rgba(255,255,255,.22)}
+.bell{border-color:rgba(255,255,255,.14);background:rgba(255,255,255,.07);color:var(--on-navy)}.bell:hover,.bell.on{background:rgba(255,255,255,.14);border-color:rgba(255,255,255,.26);color:#fff}
+.find kbd{color:#A3B4C8;border-color:rgba(255,255,255,.18);background:transparent}
+.nav{gap:3px}
+.nav a{height:34px;border-radius:var(--r-ctl);color:var(--on-navy);font-weight:500}
+.nav a .ic{color:#9DB2C8}
+.nav a:hover{background:rgba(255,255,255,.07);color:#fff}
+.nav a:hover .ic{color:#D5E0EC}
+.nav a[aria-current="page"]{background:rgba(34,197,94,.20);color:#fff;font-weight:600;box-shadow:inset 0 0 0 1px rgba(167,227,186,.16)}
+.nav a[aria-current="page"] .ic{color:var(--leaf-3)}
+.nav .n{min-width:22px;height:20px;padding:0 6px;border-radius:999px;background:rgba(255,255,255,.10);color:#D5E0EC;font-size:11.5px;font-weight:600;line-height:20px;text-align:center}
+.nav a[aria-current="page"] .n{background:rgba(167,227,186,.22);color:#fff}
+.device{color:var(--on-navy)}
+.device .ic{color:#9DB2C8}
+.side .dot.mint{background:#4ADE80}.side .dot.peach{background:#FDBA74}.side .dot.coral{background:#FCA5A5}
+.me{border-top-color:rgba(255,255,255,.10)}
+.me:hover{background:rgba(255,255,255,.05)}
+.me b{color:#fff}.me span{color:#A3B4C8}
+.fold{width:24px;height:24px;right:-12px;top:14px;background:#fff;border:1px solid #B5C2D2;color:#0F2A47;box-shadow:0 1px 2px rgba(11,26,46,.16),0 2px 6px rgba(11,26,46,.14)}
+.fold svg{width:15px;height:15px;stroke-width:2.4}
+.fold:hover{background:#F0FAF3;border-color:#15803D;color:#15803D}
+@media(max-width:1180px){.nav .n{display:none}}
+@media(min-width:1181px){.rail .nav .n{display:none}}
+
+/* ── 4. Components ── */
+/* page header: a navy tile, a firm title, the leaf wash behind */
+h1,.head h1{font-weight:700;letter-spacing:-.022em;color:var(--ink)}
+.head{min-height:36px}
+.head h1{font-size:22px;line-height:30px;text-wrap:balance}
+h1 span{color:var(--text-2)}
+.head h1 .count{font-size:13px;color:var(--text-2);font-weight:500}
+.sec-tile{width:34px;height:34px;border-radius:var(--r-ctl);background:var(--tile);box-shadow:0 1px 2px rgba(11,26,46,.25)}
+.sec-tile svg{width:17px;height:17px;color:var(--leaf-3)}
+.sub{color:var(--text-2)}
+.tabs a{font-weight:600}
+.tabs a[aria-current="page"]{box-shadow:inset 0 -2.5px 0 var(--green)}
+
+/* buttons: 10px corners, semibold; green is the one main action, navy the pressed/dark state */
+.btn{border-radius:var(--r-ctl);font-weight:600;color:var(--ink);border-color:var(--line-2);box-shadow:0 1px 1px rgba(15,42,71,.04)}
+.btn:hover{background:var(--btn-hover);border-color:var(--edge)}
+.btn:active{transform:translateY(.5px)}
+.btn.sm{border-radius:8px}
+.btn.ghost{box-shadow:none;border-color:transparent;color:var(--text-2)}
+.btn.ghost:hover{background:var(--hover);border-color:transparent;color:var(--ink)}
+.btn.primary{background:var(--green);border-color:var(--green-deep);color:#fff;box-shadow:0 1px 2px rgba(18,107,51,.28),inset 0 1px 0 rgba(255,255,255,.14)}
+.btn.primary:hover{background:var(--green-deep);border-color:#0F5A2B}
+.btn:disabled,.btn:disabled:hover{opacity:1;box-shadow:none;color:var(--text-3);background:var(--fill);border-color:var(--line)}
+.btn.ghost:disabled,.btn.ghost:disabled:hover{background:transparent;border-color:transparent}
+.btn.primary:disabled,.btn.primary:disabled:hover{background:var(--off-go);border-color:var(--off-go);color:var(--off-go-ink)}
+.people .n.new{background:var(--green);color:#fff}
+.btn.danger{color:var(--coral-ink)}
+.btn-group>.btn{border-radius:var(--r-ctl) 0 0 var(--r-ctl)}
+.btn-group .menu-wrap>.btn{border-radius:0 var(--r-ctl) var(--r-ctl) 0}
+.seg{border-radius:var(--r-ctl);background:var(--seg);padding:3px}
+.seg button{border-radius:7px;font-weight:600;height:26px}
+.seg button[aria-pressed="true"]{color:var(--ink);background:var(--seg-on);box-shadow:0 1px 2px rgba(15,42,71,.14)}
+.chip{border-radius:var(--r-ctl);font-weight:600}
+.chip:hover{border-color:var(--edge)}
+.chip[aria-pressed="true"]{background:var(--press);border-color:var(--press);color:var(--press-on)}
+.check input{accent-color:var(--green)}
+.link{font-weight:600}
+.back{font-weight:600}
+
+/* fields */
+.input,.field input,.field select,.field textarea,.btn.pick.as-field,.search{border-radius:var(--r-ctl);border-color:var(--line-2)}
+.input:hover,.field input:hover,.field select:hover,.field textarea:hover,.search:hover{border-color:var(--edge)}
+.search:focus-within{outline:2px solid var(--green);outline-offset:-1px;border-color:transparent}
+.field>span{font-weight:600;color:var(--text-2)}
+.search input::placeholder{color:var(--text-3)}
+
+/* cards: white on the grey ground, one hairline, one soft layer */
+.card{border-radius:var(--r-card);border-color:var(--line);box-shadow:var(--lift)}
+.card .card,.event,.deal.card{box-shadow:none}
+.deal{border-radius:12px;box-shadow:0 1px 2px rgba(15,42,71,.05)!important}
+.deal:hover{border-color:var(--edge)}
+.card-h{font-family:var(--display);font-size:14px;line-height:20px;color:var(--ink);letter-spacing:-.01em}
+.card-h span{color:var(--text-3);font-family:var(--body);font-size:12.5px;letter-spacing:0}
+.row:hover,.tbl tbody tr:hover{background:var(--row-hover)}
+.row:last-child{border-radius:0 0 13px 13px}
+.who b,.cell-id b{color:var(--ink)}
+
+/* figures: the number leads, its label and note step down */
+.figures b{font-size:26px;line-height:34px;font-weight:700;letter-spacing:-.03em;color:var(--ink)}
+.figures>a>span,.figures>div>span{font-weight:500;color:var(--text-2)}
+.figures>a>span::before,.figures>div>span::before{border-radius:50%;background:var(--green-bright)}
+.figures>a:hover{background:var(--row-hover)}
+.figures small{color:var(--text-3)}
+
+/* tables */
+.tbl th{font-size:12px;font-weight:600;color:var(--text-2);background:var(--th);border-bottom-color:var(--th-line);padding-top:9px;padding-bottom:9px}
+.tbl thead th:first-child{border-top-left-radius:13px}.tbl thead th:last-child{border-top-right-radius:13px}
+.tbl td{border-bottom-color:var(--td-line)}
+.pages{border-top-color:var(--line)}
+.load{height:5px;border-radius:3px;background:var(--seg)}.load i{border-radius:3px;background:var(--bar)}
+
+/* pills and small marks */
+.pill{border-radius:999px;font-weight:600;padding:0 9px;color:var(--text-2)}
+.pill[data-stage]{color:var(--st-ink)}
+.pill.sky{color:var(--sky-ink)}
+.tag{border-radius:999px}
+.tile{border-radius:9px}
+.reveal{border-radius:6px}
+/* a person keeps one hue; the first of the six is cyan here because sky and mint are both the brand green */
+.avatar{font-weight:700;letter-spacing:0}
+.avatar[data-hue="0"]{background:var(--cyan);color:var(--cyan-ink)}
+
+/* charts on Overview: enquiries in navy with today in green, workload in green; stages and channels keep their own hues */
+.colchart .col i{border-radius:5px 5px 0 0;background:var(--bar)}
+.daychart .col.before i,.daychart .weeks i.before{background:color-mix(in srgb,var(--bar) 36%,var(--surface))}.daychart .weeks i{background:var(--bar)}
+
+.colchart.stages .col i{background:var(--st-mid)}
+.colchart .col b{font-weight:600}
+.hbar .track{background:var(--track)}
+.hbar .track i{border-radius:4px}
+.hbar b{color:var(--ink)}
+[data-tip]:hover::after,[data-tip]:focus-visible::after{background:var(--pop);color:#fff;border-radius:8px;font-weight:500}
+
+/* record */
+.tab{border-radius:8px;font-weight:600}
+.tab[aria-selected="true"]{background:var(--leaf-1);color:var(--green-ink)}
+.ch{border-radius:8px}
+.ch[aria-pressed="true"]{background:var(--leaf-1);color:var(--ink)}
+.bubble{border-radius:14px}
+.steps i{height:4px}
+
+/* calendar: today is green */
+.mini-g .now b,.mini-g button.now b,.week-h .now b{background:var(--green);color:#fff}
+.mini-g .off,.mini-g button.off{color:var(--off)}
+.mini-g .wk,.mini-g button.wk{background:var(--leaf-1)}
+.evt{border-radius:6px}
+
+/* things that float */
+.scrim{background:rgba(11,26,46,.46)}
+.dialog,.palette{border-radius:16px;box-shadow:var(--float)}
+.dialog h2{font-size:17px;line-height:24px;letter-spacing:-.015em;color:var(--ink)}
+.menu,.pop{border-radius:12px;box-shadow:var(--float)}
+.menu button,.menu a{border-radius:8px}
+.menu button:hover,.menu a:hover,.results button:hover,.results button[aria-selected="true"]{background:var(--leaf-1)}
+.toast{background:var(--pop);color:#fff;border-radius:var(--r-ctl);font-weight:500}
+.results{border-radius:var(--r-ctl)}
+
+/* gate and sign-in: the one place the brand's diagonal bands appear, behind a single card */
+.gate{background:var(--gate);overflow:hidden}
+.gate::before,.gate::after{content:"";position:absolute;pointer-events:none;transform:skewX(-17deg);border-radius:2px}
+.gate::before{left:-56px;top:40%;width:104px;height:80%;background:var(--band);box-shadow:104px 96px 0 0 var(--green),208px 210px 0 -24px var(--leaf-3)}
+.gate::after{right:-56px;top:46%;width:104px;height:80%;background:var(--band);box-shadow:-104px 96px 0 0 var(--green),-208px 210px 0 -24px var(--leaf-3)}
+.gate .card{position:relative;z-index:1;border-radius:18px;border-color:transparent;box-shadow:0 0 0 1px rgba(15,42,71,.06),0 24px 60px -12px rgba(11,26,46,.22),0 6px 16px -6px rgba(11,26,46,.10)}
+.gate h1{font-size:20px;line-height:26px;text-wrap:balance}
+.gate .btn{height:40px;border-radius:var(--r-ctl)}
+.checks{border-radius:12px}
+.code{border-radius:12px;background:var(--leaf-1);color:var(--ink)}
+@media(max-width:900px){.gate::before,.gate::after{display:none}}
+
+/* the preview strip above the app, kept in the same family */
+#pv{background:var(--navy-deep);color:var(--on-navy);font-family:var(--body);box-shadow:inset 0 -1px 0 rgba(255,255,255,.08)}
+#pv button{color:#E4ECF4;border-color:rgba(255,255,255,.20);border-radius:8px}
+#pv button:hover{background:rgba(255,255,255,.08)}
+#pv button[aria-pressed="true"]{background:var(--leaf-3);color:var(--navy-deep);border-color:var(--leaf-3);font-weight:600}
+#pv .sep{background:rgba(255,255,255,.18)}
+
+@media(prefers-reduced-motion:no-preference){
+  .btn,.chip,.find,.fold{transition:background-color .14s cubic-bezier(.23,1,.32,1),border-color .14s cubic-bezier(.23,1,.32,1),color .14s cubic-bezier(.23,1,.32,1)}
+}
+
+/* small fits for the wider typeface */
+.gate h1{margin-bottom:6px}
+@media(max-width:640px){.thread-card .tabs{gap:4px;padding:8px 10px;overflow-x:auto}.thread-card .tabs .tab{flex:none}}
+
+
+/* ── 5. Night. The same jobs, re-valued: one navy hue stepped in lightness for the ground, the cards and what floats;
+      pale ink for text; deep tints with pale inks for every data hue; green stays the action. ── */
+:root[data-mode="night"]{
+  color-scheme:dark;
+  --bg:#0A1423; --surface:#101E33; --hover:#1A2E4A; --fill:#16273F; --line:#1F3351; --line-2:#30496B;
+  --text:#EAF0F7; --text-2:#B9C6D6; --text-3:#93A3B8; --text-4:#7B8CA3;
+  --on-text:#0B1A2E; --text-hover:#FFFFFF; --shade-1:rgba(0,0,0,.45); --shade-2:rgba(0,0,0,.6); --scrim:rgba(3,8,16,.62);
+
+  --ink:#F1F5FA; --side-bg:#0C192B; --side-edge:rgba(255,255,255,.06); --tile:#1D3D60; --band:#1B3A5C; --bar:#6C8FB8; --pop:#2A4666;
+  --press:#DCE6F1; --press-on:#0B1A2E; --edge:#4D6688; --btn-hover:#1B304C; --seg:#091220; --seg-on:#243D5C; --row-hover:#15273F;
+  --th:#12262C; --th-line:#1F3A3A; --td-line:#1A2D47; --track:#1C3049; --off:#8E9DB1; --off-go:#1A3A28; --off-go-ink:#8FBF9F;
+  --gate:linear-gradient(135deg,#0A1423 0%,#0C1D21 55%,#0F2A1E 100%);
+
+  --green-ink:#93E2AC; --leaf-1:#14331F;
+  --sky:#14331F;    --sky-mid:#3FBF6C;    --sky-ink:#93E2AC;
+  --mint:#153826;   --mint-mid:#3CC06C;   --mint-ink:#9BE5B3;
+  --peach:#3F2B17;  --peach-mid:#E39A55;  --peach-ink:#F6CBA3;
+  --coral:#43211F;  --coral-mid:#EA857C;  --coral-ink:#F7C1BC;
+  --slate:#1F2D42;  --slate-mid:#93A4BC;  --slate-ink:#CDD7E4;
+  --blue:#182F55;   --blue-mid:#6E9BE8;   --blue-ink:#BFD2F7;
+  --purple:#2C2850; --purple-mid:#A48AE0; --purple-ink:#D6CAF5;
+  --pink:#402240;   --pink-mid:#DB7DB0;   --pink-ink:#F3C4DC;
+  --teal:#11353A;   --teal-mid:#45B5AB;   --teal-ink:#A8E2DB;
+  --yellow:#3A3112; --yellow-mid:#DDB045;  --yellow-ink:#F0DC98;
+  --cyan:#12323F;   --cyan-mid:#45B4D8;   --cyan-ink:#ACE0F1;
+  --home:#12301F; --home-mid:#22C55E; --home-ink:#93E2AC; --side:#0C192B;
+
+  /* shadows do not read on a dark ground, so depth is a hairline ring */
+  --lift:0 0 0 1px rgba(255,255,255,.03);
+  --float:0 0 0 1px rgba(255,255,255,.11),0 18px 44px -10px rgba(0,0,0,.66);
+}
+[data-mode="night"] .side .menu,[data-mode="night"] .side .dialog,[data-mode="night"] .side .scrim,[data-mode="night"] .side .palette,[data-mode="night"] .side .pop{
+  --text:#EAF0F7; --text-2:#B9C6D6; --text-3:#93A3B8; --line:#1F3351; --line-2:#30496B;
+  --hover:#1A2E4A; --fill:#16273F; --surface:#15263E; --bg:#0A1423; color:var(--text);
+}
+[data-mode="night"] .menu,[data-mode="night"] .pop,[data-mode="night"] .dialog,[data-mode="night"] .palette{--surface:#15263E;--line:#263D5E}
+[data-mode="night"] .btn{box-shadow:none}
+[data-mode="night"] .btn.primary{box-shadow:inset 0 1px 0 rgba(255,255,255,.10)}
+[data-mode="night"] .sec-tile{box-shadow:0 0 0 1px rgba(255,255,255,.08)}
+[data-mode="night"] .fold{background:#EAF0F7;border-color:#EAF0F7;color:#0B1A2E;box-shadow:0 0 0 3px rgba(10,20,35,.55)}[data-mode="night"] .fold:hover{background:#fff;border-color:#4ADE80;color:#0B1A2E}
+[data-mode="night"] .gate .card{box-shadow:0 0 0 1px rgba(255,255,255,.09),0 24px 60px -12px rgba(0,0,0,.6)}
+[data-mode="night"] .gate::before{box-shadow:104px 96px 0 0 #126B33,208px 210px 0 -24px #1C4A2E}
+[data-mode="night"] .gate::after{box-shadow:-104px 96px 0 0 #126B33,-208px 210px 0 -24px #1C4A2E}
+[data-mode="night"] ::selection{background:#2E7D4A;color:#fff}
+[data-mode="night"] :focus-visible{outline-color:#4ADE80}
+[data-mode="night"] .brand img,[data-mode="night"] .gate .card>img{filter:brightness(0) invert(1)}
