@@ -119,7 +119,7 @@ function Shell({ me: first, onSignOut }: { me: Me; onSignOut: () => void }) {
         {me.role !== 'frontdesk' && <button className="find" onClick={() => setPalette(true)}><Search className="ic" /><span>Search</span><kbd>Ctrl K</kbd></button>}
         <nav className="nav" aria-label="Main">
           {allowed.map((n) => (
-            <a key={n.id} href={`#/${n.id}`} aria-current={current === n.id ? 'page' : undefined} title={n.label}>
+            <a key={n.id} href={`#/${n.id}`} data-nav={n.id} aria-current={current === n.id ? 'page' : undefined} title={n.label}>
               <n.icon className="ic" /><span>{n.label}</span>
               {n.id === 'today' && !!me.counts?.today && <span className="n">{me.counts.today}</span>}
               {n.id === 'access-log' && !!me.counts?.alerts && <span className="n">{me.counts.alerts}</span>}

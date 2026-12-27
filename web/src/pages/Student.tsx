@@ -262,8 +262,8 @@ function Conversation({ data, id, reload, onVisit }: { data: Data; id: string; r
             <button key={c} className="ch" aria-pressed={channel === c} aria-label={label} disabled={off} title={off ? `No consent for ${label}` : label} onClick={() => { setChannel(c); box.current?.focus(); }}><ChannelIcon channel={c} /><span className="lbl">{label}</span></button>
           ); })}
           <span className="sp" />
-          <button className="btn sm live call" aria-label="Call" disabled={!!call || !allowed('call')} title={allowed('call') ? 'Call through the office line' : 'No consent for calls'} onClick={startCall}><Phone className="ic" /><span className="lbl">Call</span></button>
-          <button className="btn sm live" aria-label="Start a video session" onClick={startVideo}><Video className="ic" /><span className="lbl">Video</span></button>
+          <button className="btn sm live call" aria-label="Call" disabled={!!call || !allowed('call')} title={allowed('call') ? 'Call through the office line' : 'No consent for calls'} onClick={startCall}><Phone data-ch="call" className="ic" /><span className="lbl">Call</span></button>
+          <button className="btn sm live" aria-label="Start a video session" onClick={startVideo}><Video className="ic" data-ch="video" /><span className="lbl">Video</span></button>
           <Menu align="right" up button={(open) => <button className="btn sm icon" aria-label="More" onClick={open}><Ellipsis className="ic" /></button>}>
             {(close) => <button onClick={() => { close(); onVisit(); }}><ChannelIcon channel="walkin" />Log a campus visit</button>}
           </Menu>
@@ -305,7 +305,7 @@ function Entry({ i }: { i: Item }) {
   let title = '';
   if (i.kind === 'call') {
     const missed = i.status === 'missed' || i.status === 'no-answer';
-    icon = missed ? <PhoneMissed className="ic" /> : i.direction === 'in' ? <PhoneIncoming className="ic" /> : <PhoneOutgoing className="ic" />;
+    icon = missed ? <PhoneMissed className="ic" data-ch="call" /> : i.direction === 'in' ? <PhoneIncoming className="ic" data-ch="call" /> : <PhoneOutgoing className="ic" data-ch="call" />;
     title = i.status === 'ringing' ? 'Calling' : missed ? (i.direction === 'in' ? 'Missed call' : 'No answer') : `${i.direction === 'in' ? 'Incoming' : 'Outbound'} call${i.meta.durationSec ? ` · ${mins(i.meta.durationSec)}` : ''}`;
   } else if (i.kind === 'visit') title = `Campus visit${i.meta.minutes ? ` · ${i.meta.minutes} min` : ''}`;
   else if (i.kind === 'session') title = `Video session${i.meta.minutes ? ` · ${i.meta.minutes} min` : ''}`;

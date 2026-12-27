@@ -85,7 +85,7 @@ export function Calendar({ me }: { me: Me }) {
                   const state = sel === e.id ? 'sel' : e.status === 'done' ? 'done' : e.status === 'tentative' ? 'maybe' : '';
                   const range = `${short(e.startAt)} – ${clock(e.startAt + e.minutes * 60_000)}`;
                   return [
-                    <button key={e.id} className={cx('evt', e.minutes >= 30 && 'tall', state)} style={{ top, height }} title={`${KIND[e.kind]}, ${range}`} onClick={() => setSel(sel === e.id ? '' : e.id)}>
+                    <button key={e.id} className={cx('evt', e.minutes >= 30 && 'tall', state)} data-kind={e.kind} style={{ top, height }} title={`${KIND[e.kind]}, ${range}`} onClick={() => setSel(sel === e.id ? '' : e.id)}>
                       {e.minutes >= 30 ? <><div><ChannelIcon channel={e.kind} /><b>{e.name}</b></div><span>{range}</span></> : <><ChannelIcon channel={e.kind} /><b>{e.name}</b></>}
                     </button>,
                     sel === e.id && (
