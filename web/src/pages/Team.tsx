@@ -1,9 +1,9 @@
-import { TriangleAlert } from 'lucide-react';
+import { ChevronDown, TriangleAlert } from 'lucide-react';
 import { useState } from 'react';
 import type { Me } from '../App';
 import { api, explain, useData } from '../lib/api';
 import { ago, clock, span } from '../lib/fmt';
-import { Avatar, ChannelIcon, cx, Dialog, toast } from '../lib/ui';
+import { Avatar, ChannelIcon, cx, Dialog, PeopleMenu, toast } from '../lib/ui';
 
 export type Alert = { id: string; kind: string; userId: string | null; title: string; detail: string; at: number };
 type Person = { id: string; name: string; role: string; status: string; presence: string; open: number; waiting: number; oldestWaitMs: number | null; overdue: number; firstReplyMs: number | null; enrolled: number };
@@ -57,7 +57,7 @@ export function Team({ me }: { me: Me }) {
         <div><span>Unassigned leads</span><b>{f.unassigned}</b><small className={cx(f.unassigned > 0 && ((f.oldestUnassignedMs || 0) > 7_200_000 ? 'late' : (f.oldestUnassignedMs || 0) > 3_600_000 && 'soon'))}>{f.unassigned ? `Oldest ${span(f.oldestUnassignedMs)}` : 'None waiting'}</small></div>
         <div><span>Enrolled this month</span><b>{f.enrolled}</b><small>Across the team</small></div>
       </div>
-      <div className="split">
+      <div className="split wide">
         <div className="card scroll">
           <div className="card-h">Counsellors</div>
           <table className="tbl" style={{ marginTop: 6 }}>
@@ -81,7 +81,11 @@ export function Team({ me }: { me: Me }) {
             {data.unassigned.length === 0 ? <div className="card-b"><p className="sub">Every lead has an owner.</p></div> : (
               <div className="list">{data.unassigned.map((s) => (
                 <div className="li" key={s.id}><Avatar name={s.name} /><div><b>{s.name}</b><small><ChannelIcon channel={s.lastChannel || 'form'} />{s.course || 'Course not set'} · {ago(s.createdAt)}</small></div>
-                  <button className="btn sm" disabled={!s.suggest} onClick={() => assign({ studentId: s.id, userId: s.suggest?.id })}>{s.suggest ? `Assign to ${s.suggest.name.split(' ')[0]}` : 'No one free'}</button></div>
+                  <span className="btn-group">
+                    <button className="btn sm" disabled={!s.suggest} onClick={() => assign({ studentId: s.id, userId: s.suggest?.id })}>{s.suggest ? `Assign to ${s.suggest.name.split(' ')[0]}` : 'No one free'}</button>
+                    <PeopleMenu align="right" people={data.counsellors.filter((c) => c.status === 'active')} current={null} onPick={(p) => assign({ studentId: s.id, userId: p.id })}
+                      button={(open, isOpen) => <button className="btn sm icon" aria-haspopup="menu" aria-expanded={isOpen} aria-label={`Assign ${s.name} to someone else`} title="Assign to someone else" onClick={open}><ChevronDown className="ic" /></button>} />
+                  </span></div>
               ))}</div>
             )}
           </div>

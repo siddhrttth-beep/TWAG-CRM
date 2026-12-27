@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import type { Me } from '../App';
 import { api, useData } from '../lib/api';
 import { ago, ROLE } from '../lib/fmt';
-import { cx, Pages, toast } from '../lib/ui';
+import { cx, Pages, Pick, toast } from '../lib/ui';
 import { AlertCard, type Alert } from './Team';
 
 type Row = { seq: number; at: number; actorId: string | null; actor: string; role: string | null; device: string | null; network: string; action: string; targetId: string | null; target: string | null; detail: string | null; result: string };
@@ -16,9 +16,9 @@ const ACTION: Record<string, string> = {
   'contact.reveal': 'Revealed contact', 'consent.update': 'Updated consent', 'message.send': 'Sent a message', 'call.start': 'Started a call', 'video.start': 'Started a video session',
   'copy.blocked': 'Tried to copy', 'print.blocked': 'Tried to print', 'export.blocked': 'Tried to export',
   'device.enrol': 'Registered a device', 'device.revoke': 'Revoked a device', 'device.code': 'Created an enrolment code', 'network.add': 'Added an office network', 'network.remove': 'Removed an office network',
-  'alert.resolve': 'Reviewed an alert', 'settings.change': 'Changed a setting', 'gateway.simulate': 'Ran a channel test',
+  'alert.resolve': 'Reviewed an alert', 'settings.change': 'Changed a setting', 'gateway.simulate': 'Ran a channel test', 'frontdesk.view': 'Opened the front desk list',
 };
-const GROUPS = [['', 'Action'], ['student.view', 'Viewed student'], ['students', 'Lists and searches'], ['contact.reveal', 'Revealed contact'], ['message', 'Messages'], ['call', 'Calls'], ['auth', 'Sign-ins'], ['access', 'Access attempts'], ['copy', 'Copy attempts'], ['device', 'Devices']];
+const GROUPS: [string, string][] = [['', 'All actions'], ['student.view', 'Viewed student'], ['students', 'Lists and searches'], ['contact.reveal', 'Revealed contact'], ['message', 'Messages'], ['call', 'Calls'], ['auth', 'Sign-ins'], ['access', 'Access attempts'], ['copy', 'Copy attempts'], ['device', 'Devices']];
 const stamp = (t: number) => new Date(t).toLocaleTimeString('en-GB', { hour12: false });
 
 /** Every view, send, reveal and refusal, in an append-only log whose entries are chained by hash. */
@@ -52,9 +52,9 @@ export function AccessLog({ me, query }: { me: Me; query: URLSearchParams }) {
       {data?.alerts.map((a) => <AlertCard key={a.id} alert={a} onDone={reload} />)}
       <div className="filters">
         <label className="search"><Search className="ic" /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search people, students, devices" aria-label="Search the log" /></label>
-        <select className="btn" value={person} onChange={(e) => pick(setPerson)(e.target.value)} aria-label="Person"><option value="">Person</option>{data?.people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
-        <select className="btn" value={action} onChange={(e) => pick(setAction)(e.target.value)} aria-label="Action">{GROUPS.map(([v, label]) => <option key={v} value={v}>{label}</option>)}</select>
-        <select className="btn" value={days} onChange={(e) => pick(setDays)(e.target.value)} aria-label="Period"><option value="1">Today</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option></select>
+        <Pick label="Person" value={person} onChange={pick(setPerson)} options={[['', 'Everyone'], ...(data?.people || []).map((p) => [p.id, p.name] as const)]} />
+        <Pick label="Action" value={action} onChange={pick(setAction)} options={GROUPS} />
+        <Pick label="Period" value={days} onChange={pick(setDays)} options={[['1', 'Today'], ['7', 'Last 7 days'], ['30', 'Last 30 days']]} />
         <span className="sp" />
         <div className="seg"><button aria-pressed={!blocked} onClick={() => pick(setBlocked)(false)}>All</button><button aria-pressed={blocked} onClick={() => pick(setBlocked)(true)}>Blocked</button></div>
       </div>

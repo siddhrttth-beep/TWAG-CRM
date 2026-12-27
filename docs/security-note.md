@@ -16,15 +16,17 @@ A device is enrolled with a one-time code issued by a manager, and can be revoke
 
 ## 2. What a signed-in person can see
 
-- **Roles.** Counsellors open only their own students, team leads their team, managers all. The front desk can add a walk-in and read nothing.
+- **Roles.** Counsellors open only their own students, team leads their team, managers all. The front desk can add a walk-in and see only the walk-ins that person registered today: name, course, time and assigned counsellor, with no contact details and no way to open a record.
 - **Masked contacts.** Phone numbers and emails are encrypted at rest with AES-256-GCM. The API returns only a mask such as `52••• ••545`. Search by full number works through a keyed HMAC index, without decrypting.
 - **Contact by student ID.** Calls and messages are placed by the server. The number never reaches the browser, so it cannot be copied from the page, the network tab or the page source.
 - **Reveal.** A manager can see one full contact for 20 seconds after typing a reason. Five a day. Each is logged.
+- **Reassignment.** A team lead (own team) or manager can move a student to another counsellor. A counsellor who no longer owns the student can no longer open the record, and the change is logged.
 
 ## 3. Stopping bulk removal
 
 - No export, download or print route exists. Lists arrive 25 rows at a time.
 - A counsellor who opens more than 40 records in 10 minutes is paused at once, and the team lead gets an alert to review and resume.
+- A manager can adjust four limits on the Devices screen: records per 10 minutes (10 to 200), rows per page (10 to 100), reveals per day (0 to 20) and idle sign-out (5 to 240 minutes). The ranges are fixed in the server, so a limit can be loosened but not removed, and every change is logged with the old and new value.
 - Copying more than three lines, and printing, are blocked in the app and logged. Screens with student details carry a faint watermark of the account, device and date.
 - A strict Content Security Policy allows scripts, fonts and connections from the app's own origin only, so no third-party script can read a page.
 

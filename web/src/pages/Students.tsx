@@ -3,11 +3,11 @@ import { useEffect, useState, type FormEvent } from 'react';
 import type { Me } from '../App';
 import { api, explain, useData } from '../lib/api';
 import { ago, due, sourceChannel, STAGES, waitTone } from '../lib/fmt';
-import { Avatar, ChannelIcon, cx, Dialog, Field, go, Pages, toast, Stage } from '../lib/ui';
+import { Avatar, ChannelIcon, CourseField, cx, Dialog, Field, go, OwnerPick, Pages, Pick, toast, Stage, type Person } from '../lib/ui';
 import { openFrom } from './Today';
 
 type Row = { id: string; name: string; course: string | null; phone: string | null; stage: string; ownerName: string | null; ownerId: string | null; source: string | null; lastContactAt: number | null; createdAt: number; nextStep: string | null; nextDueAt: number | null; waitingSince: number | null };
-type Data = { total: number; page: number; pages: number; rows: Row[]; courses: string[] };
+type Data = { total: number; page: number; pages: number; rows: Row[]; courses: string[]; assignees?: Person[] };
 
 /** What a student needs next, in three words. */
 export function nextLabel(r: { stage: string; ownerId?: string | null; waitingSince: number | null; nextDueAt: number | null }) {
@@ -35,6 +35,9 @@ export function Students({ me, query }: { me: Me; query: URLSearchParams }) {
   const { data, reload } = useData<Data>(`/api/students?${params}`, ['queue']);
   const pick = (set: (v: string) => void) => (v: string) => { set(v); setPage(1); };
   const filters = me.role === 'counsellor' ? [] : [['all', 'All'], ['mine', 'Mine'], ['unassigned', 'Unassigned']];
+  const assign = async (r: Row, to: Person) => {
+    try { await api('POST', '/api/assign', { studentId: r.id, userId: to.id }); toast(`${r.name} is now with ${to.name}.`); reload(); } catch (e) { toast(explain(e)); }
+  };
 
   return (
     <section className="view">
@@ -45,8 +48,8 @@ export function Students({ me, query }: { me: Me; query: URLSearchParams }) {
       <div className="filters">
         <label className="search"><Search className="ic" /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search by name or full number" aria-label="Search students" /></label>
         {filters.length > 0 && <div className="seg">{filters.map(([id, label]) => <button key={id} aria-pressed={filter === id} onClick={() => pick(setFilter)(id)}>{label}</button>)}</div>}
-        <select className="btn" value={stage} onChange={(e) => pick(setStage)(e.target.value)} aria-label="Stage"><option value="">Stage</option>{STAGES.map((s) => <option key={s}>{s}</option>)}</select>
-        <select className="btn" value={course} onChange={(e) => pick(setCourse)(e.target.value)} aria-label="Course"><option value="">Course</option>{data?.courses.map((c) => <option key={c}>{c}</option>)}</select>
+        <Pick label="Stage" value={stage} onChange={pick(setStage)} options={[['', 'All stages'], ...STAGES.map((s) => [s, s] as const)]} />
+        <Pick label="Course" value={course} onChange={pick(setCourse)} options={[['', 'All courses'], ...(data?.courses || []).map((c) => [c, c] as const)]} />
       </div>
       <div className="card scroll">
         {data && data.rows.length === 0 ? <div className="empty"><b>No students found</b>Try a different name, or clear the filters.</div> : (
@@ -57,7 +60,7 @@ export function Students({ me, query }: { me: Me; query: URLSearchParams }) {
                 <td><span className="cell-id"><Avatar name={r.name} /><span><b>{r.name}</b><small>{r.course || 'Course not set'}</small></span></span></td>
                 <td className="mono t">{r.phone || '–'}</td>
                 <td><Stage stage={r.stage} /></td>
-                {team && <td>{r.ownerName ? <span className="owner"><Avatar name={r.ownerName} size="xs" />{r.ownerName}</span> : <span className="t">Unassigned</span>}</td>}
+                {team && <td><OwnerPick ownerId={r.ownerId} ownerName={r.ownerName} people={data.assignees} onPick={(p) => assign(r, p)} /></td>}
                 <td><span className="owner"><ChannelIcon channel={sourceChannel(r.source)} />{r.source || '–'}</span></td>
                 <td className="t num">{ago(r.lastContactAt || r.createdAt)}</td>
                 <td className={cx(n.tone)}>{n.text}</td>
@@ -98,7 +101,7 @@ export function AddStudent({ courses, onClose, onDone }: { courses: string[]; on
             <Field label="Email (optional)"><input type="email" value={f.email} onChange={set('email')} /></Field>
           </div>
           <div className="two">
-            <Field label="Course"><select value={f.course} onChange={set('course')}><option value="">Not decided</option>{courses.map((c) => <option key={c}>{c}</option>)}</select></Field>
+            <CourseField label="Course" courses={courses} value={f.course} onChange={(course) => setF((x) => ({ ...x, course }))} />
             <Field label="Source"><select value={f.source} onChange={set('source')}>{SOURCES.map((s) => <option key={s}>{s}</option>)}</select></Field>
           </div>
           <label className="check"><input type="checkbox" checked={f.consent} onChange={(e) => setF((x) => ({ ...x, consent: e.target.checked }))} />The student agreed to be contacted about admissions.</label>

@@ -30,7 +30,8 @@ a.btn{cursor:pointer}
 .check{display:flex;align-items:flex-start;gap:10px;font-size:13px;color:var(--text-2);cursor:pointer}
 .check input{width:16px;height:16px;margin-top:2px;accent-color:var(--text);flex:none}
 .err{font-size:13px;color:var(--coral-ink)}
-select.btn{appearance:none;padding-right:30px;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2355555E' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 9px center;cursor:pointer}
+.btn.pick{justify-content:space-between;gap:6px;padding-right:9px}
+.btn.pick .ic{width:14px;height:14px;color:var(--text-2);flex:none}
 .chips{display:flex;flex-wrap:wrap;gap:6px}
 .chip{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 10px;border-radius:8px;border:1px solid var(--line-2);font-size:13px;font-weight:500;color:var(--text-2);background:var(--surface)}
 .chip[aria-pressed="true"]{background:var(--text);border-color:var(--text);color:#fff}
@@ -118,13 +119,35 @@ button.pill{cursor:pointer}
 
 /* settings */
 .cols2{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:16px;align-items:start}
-.rules{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 16px;font-size:13px}
+.rules{display:flex;flex-direction:column;gap:8px;font-size:13px}
+.rules>div{display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:20px}
+.rules.editing>div{min-height:32px}
+.rules .input{width:72px;height:30px;padding:0 8px;text-align:right;font-size:13px}
+.rules dd{white-space:nowrap}
 .rules dt{color:var(--text-2)}.rules dd{font-variant-numeric:tabular-nums;font-weight:500;text-align:right}
 .inline{display:flex;gap:8px;padding:12px 16px;border-top:1px solid var(--line)}
 .inline .input{height:32px;font-size:13px}
-.frontdesk{max-width:560px}
+.desk{display:grid;grid-template-columns:minmax(0,560px) minmax(0,440px);gap:16px;align-items:start}
 .payload{font-family:var(--mono);font-size:11.5px;line-height:17px;background:var(--fill);border-radius:8px;padding:10px 12px;max-height:180px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
 
 @media(max-width:1020px){.cols2{grid-template-columns:minmax(0,1fr)}}
 @media print{body{display:none}}
 .gate .sub.state{display:flex}
+
+/* Menus that list choices or people; an owner that can be changed; a split button; a field with a way back. */
+.menu{max-height:min(336px,70vh);overflow-y:auto}
+.menu button small{margin-left:auto;padding-left:16px;font-size:12px;color:var(--text-3)}
+.menu-host{display:inline-flex}
+button.owner{cursor:pointer}
+.owner.none{color:var(--text-3)}
+.owner.pickable{margin:-3px -7px;padding:3px 5px 3px 7px;border-radius:6px}
+.owner.pickable:hover,.owner.pickable[aria-expanded="true"]{background:var(--hover);color:var(--text)}
+.owner.pickable .ic{width:12px;height:12px;color:var(--text-3)}
+.btn-group{display:inline-flex}
+.btn-group>.btn{border-radius:8px 0 0 8px;padding:0 9px}
+.li small{white-space:nowrap}
+.btn-group .menu-wrap>.btn{border-radius:0 8px 8px 0;margin-left:-1px;width:26px}
+.with-x{position:relative}
+.with-x input{padding-right:36px}
+.with-x .btn{position:absolute;top:4px;right:4px}
+@media(max-width:1020px){.desk{grid-template-columns:minmax(0,1fr)}}

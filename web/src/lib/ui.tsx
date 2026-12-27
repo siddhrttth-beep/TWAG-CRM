@@ -1,5 +1,5 @@
-import { FileText, Globe, Mail, MapPin, MessageSquare, PenLine, Phone, Video, X } from 'lucide-react';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { ChevronDown, FileText, Globe, Mail, MapPin, MessageSquare, PenLine, Phone, Video, X } from 'lucide-react';
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { initials } from './fmt';
 
 export const cx = (...xs: (string | false | null | undefined)[]) => xs.filter(Boolean).join(' ');
@@ -43,10 +43,30 @@ export function Dialog({ title, onClose, children, footer, wide }: { title: stri
   );
 }
 
-/** A small menu that opens under its button and closes on outside click or Escape. */
-export function Menu({ button, children, align = 'left', up }: { button: (open: () => void, isOpen: boolean) => ReactNode; children: (close: () => void) => ReactNode; align?: 'left' | 'right'; up?: boolean }) {
+/** A small menu that opens under its button and closes on outside click or Escape.
+ *  With `float` it is placed against the window, so a table or a scrolling card cannot clip it, and it opens upward when there is no room below. */
+export function Menu({ button, children, align = 'left', up, float }: { button: (open: () => void, isOpen: boolean) => ReactNode; children: (close: () => void) => ReactNode; align?: 'left' | 'right'; up?: boolean; float?: boolean }) {
   const [open, setOpen] = useState(false);
+  const [pos, setPos] = useState<CSSProperties>();
   const ref = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    if (!open || !float || !ref.current) return setPos(undefined);
+    const wrap = ref.current;
+    const r = wrap.getBoundingClientRect();
+    const m = wrap.querySelector<HTMLElement>('.menu');
+    const h = m?.offsetHeight || 0;
+    const w = m?.offsetWidth || 184;
+    const below = window.innerHeight - r.bottom - 8;
+    setPos({
+      position: 'fixed', right: 'auto', bottom: 'auto',
+      top: below >= h || r.top - 8 < h ? r.bottom + 4 : r.top - h - 4,
+      left: Math.max(8, Math.min(align === 'right' ? r.right - w : r.left, window.innerWidth - w - 8)),
+    });
+    const shut = (e: Event) => { if (!(e.target instanceof Node) || !wrap.contains(e.target)) setOpen(false); };
+    window.addEventListener('scroll', shut, true);
+    window.addEventListener('resize', shut);
+    return () => { window.removeEventListener('scroll', shut, true); window.removeEventListener('resize', shut); };
+  }, [open, float, align]);
   useEffect(() => {
     if (!open) return;
     const away = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
@@ -58,7 +78,7 @@ export function Menu({ button, children, align = 'left', up }: { button: (open: 
   return (
     <span className="menu-wrap" ref={ref}>
       {button(() => setOpen((o) => !o), open)}
-      {open && <div className={cx('menu', align, up && 'up')} role="menu">{children(() => setOpen(false))}</div>}
+      {open && <div className={cx('menu', align, up && 'up')} role="menu" style={float ? pos || { visibility: 'hidden' } : undefined}>{children(() => setOpen(false))}</div>}
     </span>
   );
 }
@@ -80,6 +100,73 @@ export function Toasts() {
 
 export function Field({ label, children }: { label: string; children: ReactNode }) {
   return <label className="field"><span>{label}</span>{children}</label>;
+}
+
+/** A button that shows the current choice and opens a short list. It stands in for a native select, whose text some browsers fail to draw. */
+export function Pick({ label, value, options, onChange, small }: { label: string; value: string; options: readonly (readonly [string, string])[]; onChange: (v: string) => void; small?: boolean }) {
+  const current = options.find(([v]) => v === value)?.[1] ?? label;
+  return (
+    <Menu float button={(open, isOpen) => (
+      <button type="button" className={cx('btn pick', small && 'sm')} aria-haspopup="menu" aria-expanded={isOpen} aria-label={current === label ? label : `${label}: ${current}`} onClick={open}>
+        <span>{current}</span><ChevronDown className="ic" />
+      </button>
+    )}>
+      {(close) => options.map(([v, text]) => <button type="button" key={v} role="menuitemradio" aria-checked={v === value} onClick={() => { close(); if (v !== value) onChange(v); }}>{text}</button>)}
+    </Menu>
+  );
+}
+
+export type Person = { id: string; name: string; presence?: string; status?: string; open?: number };
+/** The list of people a student can be handed to, with how many open students each has. */
+export function PeopleMenu({ people, current, onPick, button, align }: { people: Person[]; current?: string | null; onPick: (p: Person) => void; button: (open: () => void, isOpen: boolean) => ReactNode; align?: 'left' | 'right' }) {
+  const stop = (e: ReactMouseEvent) => e.stopPropagation();
+  return (
+    <span className="menu-host" onClick={stop}>
+      <Menu float align={align} button={button}>
+        {(close) => (<>
+          <span className="cap">Assign to</span>
+          {people.map((p) => (
+            <button type="button" key={p.id} role="menuitemradio" aria-checked={p.id === current} onClick={() => { close(); if (p.id !== current) onPick(p); }}>
+              <Avatar name={p.name} size="xs" /><span>{p.name}</span><small>{p.presence === 'away' ? 'Away' : p.open != null ? `${p.open} open` : ''}</small>
+            </button>
+          ))}
+        </>)}
+      </Menu>
+    </span>
+  );
+}
+
+/** Who owns a student. A team lead or manager gets a menu here to hand the student to someone else. */
+export function OwnerPick({ ownerId, ownerName, people, onPick }: { ownerId: string | null; ownerName: string | null; people?: Person[]; onPick: (p: Person) => void }) {
+  const label = ownerName ? <><Avatar name={ownerName} size="xs" />{ownerName}</> : 'Unassigned';
+  if (!people?.length) return <span className={cx('owner', !ownerName && 'none')}>{label}</span>;
+  return (
+    <PeopleMenu people={people} current={ownerId} onPick={onPick} button={(open, isOpen) => (
+      <button type="button" className={cx('owner pickable', !ownerName && 'none')} aria-haspopup="menu" aria-expanded={isOpen} aria-label={`Owner: ${ownerName || 'Unassigned'}. Change`} onClick={open}>{label}<ChevronDown className="ic" /></button>
+    )} />
+  );
+}
+
+/** A course list with a way out: choosing "Other" turns the list into a box for a course that is not on it. */
+export function CourseField({ label, courses, value, onChange }: { label: string; courses: string[]; value: string; onChange: (v: string) => void }) {
+  const [typing, setTyping] = useState(false);
+  if (typing) {
+    return (
+      <div className="field"><span>{label}</span>
+        <div className="with-x">
+          <input value={value} onChange={(e) => onChange(e.target.value)} placeholder="Type the course name" aria-label={`${label}, not on the list`} maxLength={40} required autoFocus />
+          <button type="button" className="btn ghost sm icon" aria-label="Back to the course list" title="Back to the list" onClick={() => { setTyping(false); onChange(''); }}><X className="ic" /></button>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <Field label={label}>
+      <select value={value} onChange={(e) => { if (e.target.value === '__other') { setTyping(true); onChange(''); } else onChange(e.target.value); }}>
+        <option value="">Not decided</option>{courses.map((c) => <option key={c}>{c}</option>)}<option value="__other">Other…</option>
+      </select>
+    </Field>
+  );
 }
 
 export function Pages({ page, pages, total, noun, onPage }: { page: number; pages: number; total: number; noun: string; onPage: (p: number) => void }) {

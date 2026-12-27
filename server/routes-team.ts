@@ -1,11 +1,12 @@
 // Pipeline, calendar, team view, access log, security settings, the channel gateway and the public website chat.
 import { audit, verifyChain } from './audit.ts';
-import { assign, suggest } from './allocate.ts';
+import { assign, assignable, suggest } from './allocate.ts';
 import { config } from './config.ts';
 import { newId, redact, sha256, token, unseal } from './crypto.ts';
 import { all, get, run, setSetting, setting } from './db.ts';
 import { adapters, channelHealth, receive } from './gateway.ts';
 import { on, STREAM, type Req } from './http.ts';
+import { LIMIT_BOUNDS, LIMIT_KEYS, limits, setLimit, type LimitKey } from './limits.ts';
 import { clientIp, forgetCidrs, validCidr } from './net.ts';
 import { forgetDeviceKey } from './perimeter.ts';
 import { rateLimit, resumeUser } from './policy.ts';
@@ -118,11 +119,14 @@ on('GET', '/api/team', { roles: [...LEADS] }, (req) => {
 on('POST', '/api/assign', { roles: [...LEADS] }, (req) => {
   const targets = req.body.all ? all<Student>('SELECT * FROM students WHERE owner_id IS NULL ORDER BY created_at LIMIT 50') : [findStudent(str(req.body.studentId, 40))].filter(Boolean) as Student[];
   if (!targets.length) throw new HttpError(404, 'not_found');
+  // A named person must be someone this lead or manager may assign to; with no name the allocator picks.
+  const named = req.body.userId ? (assignable(req.user) || []).find((p) => p.id === str(req.body.userId, 40)) : null;
+  if (req.body.userId && !named) throw new HttpError(400, 'bad_assignee');
   let done = 0;
   for (const s of targets) {
     if (!canSee(req.user, s)) continue;
-    const to = req.body.userId ? get<User>("SELECT * FROM users WHERE id=? AND role IN('counsellor','lead') AND status='active'", str(req.body.userId, 40)) : suggest(s.course, req.user.role === 'lead' ? req.user.team : null);
-    if (!to) continue;
+    const to = named || suggest(s.course, req.user.role === 'lead' ? req.user.team : null);
+    if (!to || to.id === s.owner_id) continue;
     assign(req.ctx, s, to, s.owner_id ? 'Reassigned' : 'Assigned');
     done++;
   }
@@ -187,12 +191,34 @@ on('POST', '/api/client-event', (req) => {
   audit(req.ctx, action, { detail: str(req.body.detail, 160), blocked: true });
 });
 
+const rules = () => {
+  const l = limits();
+  return { viewLimit: { ...config.viewLimit, counsellor: l.viewLimit }, viewWindowMinutes: config.viewWindowMs / 60_000, pageSize: l.pageSize, revealPerDay: l.revealPerDay, idleMinutes: l.idleMinutes, bounds: LIMIT_BOUNDS };
+};
+
+// A manager may move a limit inside its fixed bounds. Every change is written to the access log with the old and new value.
+on('POST', '/api/admin/limits', { roles: ['manager'] }, (req) => {
+  const now = limits();
+  const next: [LimitKey, number][] = [];
+  for (const k of LIMIT_KEYS) {
+    if (req.body[k] === undefined) continue;
+    const v = Number(req.body[k]);
+    const { min, max } = LIMIT_BOUNDS[k];
+    if (!Number.isInteger(v) || v < min || v > max) throw new HttpError(400, 'bad_limit', { field: k, min, max });
+    if (v !== now[k]) next.push([k, v]);
+  }
+  const changes = next.map(([k, v]) => `${LIMIT_BOUNDS[k].label}: ${now[k]} → ${v}`);
+  for (const [k, v] of next) setLimit(k, v);
+  if (changes.length) audit(req.ctx, 'settings.change', { detail: changes.join(' · ') });
+  return { rules: rules(), changed: changes.length };
+});
+
 // ── Security settings (managers) ─────────────────────────────────────────────────────────────────────────────────
 on('GET', '/api/admin/security', { roles: ['manager'] }, (req) => ({
   devices: all<any>('SELECT id,label,status,enrolled_at enrolledAt,last_seen_at lastSeenAt,user_agent userAgent FROM devices ORDER BY enrolled_at DESC'),
   networks: [...config.officeCidrs.map((cidr) => ({ cidr, label: 'Set in configuration', fixed: true })), ...all<any>('SELECT cidr,label,added_at addedAt FROM networks ORDER BY added_at')],
   codes: all<any>('SELECT label,created_at createdAt,expires_at expiresAt,uses_left usesLeft,adds_network addsNetwork FROM enrol_codes ORDER BY created_at DESC'),
-  rules: { viewLimit: config.viewLimit, viewWindowMinutes: config.viewWindowMs / 60_000, pageSize: config.pageSize, revealPerDay: config.revealPerDay, idleMinutes: config.idleMs / 60_000 },
+  rules: rules(),
   thisDevice: req.ctx.device!.id,
 }));
 

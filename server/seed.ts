@@ -178,6 +178,11 @@ function seedData() {
     else addInteraction({ studentId: s.id, channel: ch, direction: 'in', kind: 'message', body: `Hello, I want to know about ${course} admissions.`, at: now - mins * MIN, quiet: true });
   }
 
+  // Earlier walk-ins today, so the front desk opens on a morning's work and not an empty list.
+  const visits: [number, string][] = [[68, 'Came with a parent to see the hostel.'], [97, 'Asked about the scholarship test.'], [151, 'Collected the fee structure.']];
+  const visitors = all<{ id: string }>("SELECT id FROM students WHERE owner_id IS NOT NULL AND waiting_since IS NULL AND stage IN('Contacted','Counselled') AND source<>'Walk-in' ORDER BY id LIMIT ?", visits.length);
+  visitors.forEach((v, i) => addInteraction({ studentId: v.id, channel: 'walkin', direction: 'in', kind: 'visit', body: visits[i][1], status: 'completed', meta: { minutes: 15 }, actorId: 'u_desk', at: now - visits[i][0] * MIN, quiet: true }));
+
   // Sessions this week: 15, 30 and 45 minutes, Monday to Saturday, 9 AM to 6 PM.
   const monday = startOfDay(now) - ((new Date(now).getDay() + 6) % 7) * DAY;
   for (const owner of ['u_lead', 'u_c1', 'u_c2', 'u_c3', 'u_c4']) {

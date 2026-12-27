@@ -1,11 +1,12 @@
 // Gate, sign-in, the counsellor's day, student records and everything a counsellor does on one.
 import { audit, type AuditOpts } from './audit.ts';
-import { autoAssign } from './allocate.ts';
+import { assignable, autoAssign } from './allocate.ts';
 import { config } from './config.ts';
 import { blind, checkPassword, hashPassword, newId, normEmail, sha256, token, unseal } from './crypto.ts';
 import { all, get, run } from './db.ts';
 import { endCall, placeCall, send, startVideo } from './gateway.ts';
 import { on, type Req } from './http.ts';
+import { limits } from './limits.ts';
 import { forgetCidrs, networkOf } from './net.ts';
 import { deny } from './perimeter.ts';
 import { demoAutoResume, guardStudentView, loginAllowed, loginFailed, loginOk, pauseUser, rateLimit, revealsToday } from './policy.ts';
@@ -170,14 +171,15 @@ on('GET', '/api/students', (req) => {
     pauseUser(u, `${u.name}'s account is paused`, `Paged through the student list ${recent + 1} times in 10 minutes.`);
     throw new HttpError(423, 'paused');
   }
+  const size = limits().pageSize;
   const total = get<{ n: number }>(`SELECT COUNT(*) n FROM students s WHERE ${w}`, ...params)!.n;
   const rows = all<Student>(
     `SELECT s.*, o.name owner_name FROM students s LEFT JOIN users o ON o.id=s.owner_id WHERE ${w}
-      ORDER BY COALESCE(s.last_contact_at, s.created_at) DESC LIMIT ? OFFSET ?`, ...params, config.pageSize, (page - 1) * config.pageSize);
+      ORDER BY COALESCE(s.last_contact_at, s.created_at) DESC LIMIT ? OFFSET ?`, ...params, size, (page - 1) * size);
   const what = [filter !== 'all' && filter, stage, course].filter(Boolean).join(', ');
   if (q) auditOnce(req.ctx, 'students.search', `${q}|${what}|${page}`, { detail: `"${q}" · ${total} results` }, 60_000);
   else auditOnce(req.ctx, 'students.list', `${what}|${page}`, { detail: `Page ${page}${what ? ` · ${what}` : ''} · ${rows.length} rows` }, 60_000);
-  return { total, page, pages: Math.max(1, Math.ceil(total / config.pageSize)), rows: rows.map(row), courses: courseList() };
+  return { total, page, pages: Math.max(1, Math.ceil(total / size)), rows: rows.map(row), courses: courseList(), assignees: assignable(u) };
 });
 
 let courses: { at: number; list: string[] } = { at: 0, list: [] };
@@ -185,6 +187,21 @@ function courseList() {
   if (Date.now() - courses.at > 60_000) courses = { at: Date.now(), list: all<{ course: string }>('SELECT DISTINCT course FROM students WHERE course IS NOT NULL ORDER BY course').map((r) => r.course) };
   return courses.list;
 }
+/** A course typed in by hand keeps the spelling already on file, so "bba" and "BBA" do not become two courses. */
+function knownCourse(typed: string) {
+  const t = typed.replace(/\s+/g, ' ').trim();
+  return courseList().find((c) => c.toLowerCase() === t.toLowerCase()) || t;
+}
+
+// The front desk sees only the walk-ins it registered today: name, course, time and who the visitor was given to. No number, no record id.
+on('GET', '/api/frontdesk/today', { roles: ['frontdesk'] }, (req) => {
+  const rows = all<any>(
+    `SELECT i.id, i.at, s.name, s.course, o.name ownerName
+       FROM interactions i JOIN students s ON s.id=i.student_id LEFT JOIN users o ON o.id=s.owner_id
+      WHERE i.channel='walkin' AND i.kind='visit' AND i.actor_id=? AND i.at>=? ORDER BY i.at DESC LIMIT 50`, req.user.id, dayStart());
+  auditOnce(req.ctx, 'frontdesk.view', 'today', { detail: `${rows.length} walk-ins today` });
+  return { rows, courses: courseList() };
+});
 
 on('GET', '/api/students/:id', (req) => {
   const s = load(req);
@@ -192,7 +209,7 @@ on('GET', '/api/students/:id', (req) => {
   const upcoming = all<any>("SELECT id,kind,start_at startAt,minutes,status,place FROM appointments WHERE student_id=? AND start_at>? AND status<>'cancelled' ORDER BY start_at LIMIT 5", s.id, Date.now() - 3_600_000);
   const viewers = get<{ n: number }>("SELECT COUNT(DISTINCT actor_id) n FROM audit WHERE target_id=? AND action='student.view' AND result='allowed' AND at>?", s.id, Date.now() - 7 * DAY)!.n;
   const chatLive = !!get("SELECT 1 FROM interactions WHERE student_id=? AND channel='chat' AND at>? LIMIT 1", s.id, Date.now() - 30 * 60_000);
-  return { student: record(s), timeline: timeline(s.id), upcoming, viewers, chatLive };
+  return { student: record(s), timeline: timeline(s.id), upcoming, viewers, chatLive, assignees: assignable(req.user) };
 });
 
 on('POST', '/api/students', (req) => {
@@ -206,12 +223,13 @@ on('POST', '/api/students', (req) => {
   if (!s) {
     const consentChannels = (Array.isArray(b.channels) ? b.channels : ['call', 'whatsapp', 'sms', 'email']).filter((c: string) => CHANNELS.includes(c as Channel));
     s = createStudent({
-      name, phone: str(b.phone, 20), email: str(b.email, 120), course: str(b.course, 40) || undefined, intake: str(b.intake, 30) || undefined,
+      name, phone: str(b.phone, 20), email: str(b.email, 120), course: knownCourse(str(b.course, 40)) || undefined, intake: str(b.intake, 30) || undefined,
       city: str(b.city, 40) || undefined, source: str(b.source, 40) || 'Added by staff', consentChannels: walkin ? [...new Set([...consentChannels, 'walkin'])] : consentChannels,
       ownerId: req.user.role === 'counsellor' ? req.user.id : null,
     });
     audit(req.ctx, 'student.create', { type: 'student', id: s.id, name: s.name, detail: s.source });
     if (!s.owner_id) autoAssign(s);
+    courses.at = 0;
   }
   if (walkin) addInteraction({ studentId: s.id, channel: 'walkin', direction: 'in', kind: 'visit', body: str(b.purpose, 500) || 'Visited the campus', status: 'completed', actorId: req.user.id });
   publish('queue', {});
@@ -271,8 +289,9 @@ on('POST', '/api/students/:id/reveal', (req) => {
     throw new HttpError(403, 'forbidden');
   }
   if (reason.length < 8) throw new HttpError(400, 'reason_required');
-  if (revealsToday(req.user.id) >= config.revealPerDay) {
-    audit(req.ctx, 'contact.reveal', { ...target, detail: `Daily limit of ${config.revealPerDay} reached`, blocked: true });
+  const perDay = limits().revealPerDay;
+  if (revealsToday(req.user.id) >= perDay) {
+    audit(req.ctx, 'contact.reveal', { ...target, detail: `Daily limit of ${perDay} reached`, blocked: true });
     throw new HttpError(429, 'reveal_limit');
   }
   const enc = field === 'email' ? s.email_enc : s.phone_enc;

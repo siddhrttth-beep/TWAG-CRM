@@ -1,4 +1,4 @@
-import { Plus } from 'lucide-react';
+import { PenLine, Plus } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { api, explain, useData } from '../lib/api';
 import { ago } from '../lib/fmt';
@@ -7,9 +7,11 @@ import { cx, Dialog, Field, toast } from '../lib/ui';
 type Data = {
   devices: { id: string; label: string; status: string; enrolledAt: number; lastSeenAt: number | null; userAgent: string | null }[];
   networks: { cidr: string; label: string; fixed?: boolean }[];
-  rules: { viewLimit: Record<string, number>; viewWindowMinutes: number; pageSize: number; revealPerDay: number; idleMinutes: number };
+  rules: Rules;
   thisDevice: string;
 };
+type LimitKey = 'viewLimit' | 'pageSize' | 'revealPerDay' | 'idleMinutes';
+type Rules = { viewLimit: Record<string, number>; viewWindowMinutes: number; pageSize: number; revealPerDay: number; idleMinutes: number; bounds?: Record<LimitKey, { min: number; max: number }> };
 const browser = (ua: string | null) => { const u = ua || ''; const b = /Edg\//.test(u) ? 'Edge' : /Chrome\//.test(u) ? 'Chrome' : /Firefox\//.test(u) ? 'Firefox' : /Safari\//.test(u) ? 'Safari' : 'Browser'; const os = /Windows/.test(u) ? 'Windows' : /Mac OS/.test(u) ? 'macOS' : /Android/.test(u) ? 'Android' : /iPhone|iPad/.test(u) ? 'iOS' : /Linux/.test(u) ? 'Linux' : ''; return os ? `${b} on ${os}` : b; };
 
 /** The office perimeter: which devices and networks may open student data, and the limits that apply inside it. */
@@ -49,20 +51,43 @@ export function Devices() {
             ))}</div>
             <form className="inline" onSubmit={addNetwork}><input className="input" value={cidr} onChange={(e) => setCidr(e.target.value)} placeholder="203.0.113.0/24" aria-label="Network to add" required /><button className="btn sm">Add</button></form>
           </div>
-          <div className="card">
-            <div className="card-h">Limits</div>
-            <div className="card-b"><dl className="rules">
-              <dt>Records a counsellor can open in {r.viewWindowMinutes} minutes</dt><dd>{r.viewLimit.counsellor}</dd>
-              <dt>Rows per list page</dt><dd>{r.pageSize}</dd>
-              <dt>Contact reveals per manager per day</dt><dd>{r.revealPerDay}</dd>
-              <dt>Sign-out after no activity</dt><dd>{r.idleMinutes} min</dd>
-              <dt>Export or download of lists</dt><dd>Off</dd>
-            </dl></div>
-          </div>
+          <Limits rules={r} onSaved={reload} />
         </div>
       </div>
       {adding && <NewCode onClose={() => { setAdding(false); reload(); }} />}
     </section>
+  );
+}
+
+/** The working limits. A manager can move each one inside fixed bounds; the change is written to the access log. */
+function Limits({ rules, onSaved }: { rules: Rules; onSaved: () => void }) {
+  const now = { viewLimit: rules.viewLimit.counsellor, pageSize: rules.pageSize, revealPerDay: rules.revealPerDay, idleMinutes: rules.idleMinutes };
+  const [f, setF] = useState<Record<LimitKey, string> | null>(null);
+  const rows: [LimitKey, string, string][] = [
+    ['viewLimit', `Records a counsellor can open in ${rules.viewWindowMinutes} minutes`, ''], ['pageSize', 'Rows per list page', ''],
+    ['revealPerDay', 'Contact reveals per manager per day', ''], ['idleMinutes', 'Sign-out after no activity', 'min'],
+  ];
+  const edit = () => setF({ viewLimit: String(now.viewLimit), pageSize: String(now.pageSize), revealPerDay: String(now.revealPerDay), idleMinutes: String(now.idleMinutes) });
+  const save = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!f) return;
+    const body: Partial<Record<LimitKey, number>> = {};
+    for (const [k] of rows) if (Number(f[k]) !== now[k]) body[k] = Number(f[k]);
+    try { if (Object.keys(body).length) { await api('POST', '/api/admin/limits', body); toast('Limits updated.'); onSaved(); } setF(null); } catch (err) { toast(explain(err)); }
+  };
+  return (
+    <form className="card" onSubmit={save}>
+      <div className="card-h">Limits{!f && <button type="button" className="btn ghost sm icon" aria-label="Edit the limits" title="Edit" onClick={edit}><PenLine className="ic" /></button>}</div>
+      <div className="card-b"><dl className={cx('rules', f && 'editing')}>
+        {rows.map(([k, label, unit]) => (
+          <div key={k}><dt>{f ? <label htmlFor={`limit-${k}`}>{label}</label> : label}</dt>
+            <dd>{f ? <input id={`limit-${k}`} className="input num" type="number" inputMode="numeric" step={1} min={rules.bounds?.[k].min} max={rules.bounds?.[k].max} value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })} required /> : now[k]}{unit && ` ${unit}`}</dd></div>
+        ))}
+        <div><dt>Export or download of lists</dt><dd>Off</dd></div>
+      </dl>
+      {f && <div className="btn-row" style={{ justifyContent: 'flex-end', marginTop: 14 }}><button type="button" className="btn sm" onClick={() => setF(null)}>Cancel</button><button className="btn sm primary">Save</button></div>}
+      </div>
+    </form>
   );
 }
 

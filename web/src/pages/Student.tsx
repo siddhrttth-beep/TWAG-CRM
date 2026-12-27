@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent }
 import type { Me } from '../App';
 import { api, explain, useData } from '../lib/api';
 import { CHANNEL, clock, dayLabel, dayStart, due, KIND, shortDate, STAGES } from '../lib/fmt';
-import { Avatar, ChannelIcon, cx, Dialog, Field, go, Menu, toast, Stage } from '../lib/ui';
+import { Avatar, ChannelIcon, cx, Dialog, Field, go, Menu, OwnerPick, Pick, toast, Stage, type Person } from '../lib/ui';
 import { SessionDialog } from './Session';
 
 type Item = { id: string; channel: string; direction: 'in' | 'out' | 'internal'; kind: string; body: string; meta: Record<string, any>; status: string | null; at: number; actor: string | null };
@@ -13,7 +13,7 @@ type Rec = {
   nextStep: string | null; nextDueAt: number | null; waitingChannel: string | null; lastChannel: string | null;
   consent: { purpose: string | null; at: number | null; channels: string[] };
 };
-type Data = { student: Rec; timeline: Item[]; upcoming: { id: string; kind: string; startAt: number; minutes: number; status: string }[]; viewers: number; chatLive: boolean };
+type Data = { student: Rec; timeline: Item[]; upcoming: { id: string; kind: string; startAt: number; minutes: number; status: string }[]; viewers: number; chatLive: boolean; assignees?: Person[] };
 
 const TEMPLATES = [
   ['Fee structure', 'Hello {name}, here is the fee structure for {course}. Tell me if you would like a call to go through it.'],
@@ -62,7 +62,7 @@ export function Student({ me, id }: { me: Me; id: string }) {
               <Menu button={(open) => <button className="pill" data-stage={s.stage} onClick={open}><i className="sdot" />{s.stage}<ChevronDown className="ic" /></button>}>
                 {(close) => STAGES.map((x) => <button key={x} role="menuitemradio" aria-checked={x === s.stage} onClick={() => { close(); if (x !== s.stage) patch({ stage: x }); }}><Stage stage={x} dot />{x}</button>)}
               </Menu>
-              {s.ownerName ? <span className="owner"><Avatar name={s.ownerName} size="xs" />{s.ownerName}</span> : <span className="owner">Unassigned</span>}
+              <OwnerPick ownerId={s.ownerId} ownerName={s.ownerName} people={data.assignees} onPick={(p) => api('POST', '/api/assign', { studentId: s.id, userId: p.id }).then(() => { toast(`${s.name} is now with ${p.name}.`); reload(); }, (e) => toast(explain(e)))} />
             </div>
           </div>
           <div className="card">
@@ -182,7 +182,7 @@ function NextStep({ s, patch }: { s: Rec; patch: (b: object) => Promise<unknown>
           <form className="next-form" onSubmit={save}>
             <input className="input" value={text} onChange={(e) => setText(e.target.value)} placeholder="What happens next?" maxLength={160} required aria-label="Next step" />
             <div className="btn-row">
-              <select className="btn sm" value={when} onChange={(e) => setWhen(Number(e.target.value))} aria-label="Due">{WHEN.map(([label], i) => <option key={label} value={i}>{label}</option>)}</select>
+              <Pick small label="Due" value={String(when)} onChange={(v) => setWhen(Number(v))} options={WHEN.map(([label], i) => [String(i), label] as const)} />
               <span className="sp" />
               {editing && <button type="button" className="btn sm ghost" onClick={() => setEditing(false)}>Cancel</button>}
               <button className="btn sm primary" disabled={!text.trim()}>Save</button>

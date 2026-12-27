@@ -35,7 +35,7 @@ Things worth trying:
 
 - **Counsellor:** open **Today**, press **Start queue**, reply on WhatsApp, place a call, set the next step. Use **Channel simulator** in the sidebar to fire an inbound message on each channel and watch it land on the timeline.
 - **Web chat:** open `/chat.html` in a private window, start a chat, and answer it from the student's record.
-- **Team lead:** open **Team** to assign new leads and review the paused account. Open **Access log** and choose **Blocked**.
+- **Team lead:** open **Team** to assign new leads (the arrow beside each one lists the whole team) and review the paused account. In **Students**, click an owner's name to hand a student to someone else. Open **Access log** and choose **Blocked**.
 - **Manager:** open a student and reveal the phone number (a reason is required, and it is logged). Open **Devices** to issue a one-time code or revoke a device; the revoked browser is locked out on its next click.
 - **Try to get data out:** select a list and copy it, open the link in another browser, or open more than 40 student records in ten minutes as a counsellor.
 
@@ -46,11 +46,11 @@ Things worth trying:
 | Only registered office devices | Each browser makes a signing key that cannot be exported and signs every request with it. The server checks the signature, a timestamp and a one-time number, so a copied cookie or a replayed request is refused. | `server/perimeter.ts`, `web/src/lib/api.ts` |
 | Only on the office network | Requests must come from a listed office network (IPv4 or IPv6 ranges). | `server/net.ts` |
 | Contacts stay masked | Phone numbers and emails are encrypted in the database (AES-256-GCM). The server sends only `52••• ••545`. Staff call and message by student ID; the number is filled in on the server. A manager can reveal one for 20 seconds with a reason, five times a day. | `server/crypto.ts`, `server/students.ts`, `server/gateway.ts` |
-| Bulk export is blocked | There is no export or download route. Lists come 25 rows at a time. A counsellor who opens more than 40 records in ten minutes is paused and the team lead is alerted. Copying more than a few lines and printing are blocked and logged. Screens with student details carry a faint name-and-device watermark. | `server/policy.ts`, `web/src/App.tsx` |
+| Bulk export is blocked | There is no export or download route. Lists come 25 rows at a time. A counsellor who opens more than 40 records in ten minutes is paused and the team lead is alerted. A manager can change these limits on the **Devices** screen, but only inside fixed ranges, so none can be switched off, and each change is logged. Copying more than a few lines and printing are blocked and logged. Screens with student details carry a faint name-and-device watermark. | `server/policy.ts`, `server/limits.ts`, `web/src/App.tsx` |
 | Every view is logged | Every view, send, reveal, sign-in and refusal is written to an access log. Each entry carries the hash of the previous one, and the database rejects edits and deletes, so tampering is detectable. | `server/audit.ts`, `server/db.ts` |
 | Every channel in one timeline | One `receive()` and one `send()` for all seven channels, with an adapter per provider. An inbound event finds its student by phone or email, or creates and assigns a new lead. | `server/gateway.ts` |
-| Lead capture and allocation | New leads go to the least-loaded counsellor on shift, with preference for one who handles the course. A team lead can assign by hand or all at once. | `server/allocate.ts` |
-| Pipeline and roles | Six stages from New to Enrolled; drag cards between stages. Counsellors see their own students, team leads their team, managers everything, the front desk only the walk-in form. | `server/routes-team.ts`, `server/policy.ts` |
+| Lead capture and allocation | New leads go to the least-loaded counsellor on shift, with preference for one who handles the course. A team lead or manager can assign or reassign by hand, to anyone on the team, or assign all at once. | `server/allocate.ts` |
+| Pipeline and roles | Six stages from New to Enrolled; drag cards between stages. Counsellors see their own students, team leads their team, managers everything, the front desk only the walk-in form and a list of the walk-ins that person registered today (name, course, time, counsellor; no contact details). | `server/routes-team.ts`, `server/policy.ts` |
 | Consent | Messages go only on channels the student agreed to. Consent can be changed, and a student's personal data can be erased on request. | `server/gateway.ts`, `server/routes-core.ts` |
 
 ## Submission documents
@@ -71,7 +71,7 @@ Needs Node.js 22.18 or newer. The server has no third-party packages; only the w
 ```bash
 cd web && npm ci && npm run build && cd ..
 npm start                # http://localhost:8080
-npm test                 # 20 server tests
+npm test                 # 23 server tests
 ```
 
 The first start creates the database in `data/`, generates the encryption keys there, and loads the synthetic data. In demo mode the sample students are rebuilt once a day so the queues and calendar stay current; devices, networks and the access log are kept.

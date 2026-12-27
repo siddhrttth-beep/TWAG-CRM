@@ -177,6 +177,8 @@ const MESSAGES: Record<string, string> = {
   forbidden: 'You do not have access to that.',
   own_device: 'You cannot revoke the device you are using.',
   bad_cidr: 'Enter a network like 203.0.113.0/24.',
+  bad_limit: 'That value is outside the allowed range.',
+  bad_assignee: 'That person cannot be given students.',
   not_found: 'That no longer exists.',
 };
 export const explain = (e: unknown) => (e instanceof ApiError ? MESSAGES[e.code] || 'Something went wrong. Try again.' : 'Could not reach the server. Check the connection.');

@@ -218,6 +218,51 @@ test('the access log cannot be edited, and its hash chain verifies', async () =>
   assert.equal((await call(desk3, 'GET', '/api/audit')).status, 403, 'counsellors cannot read the log');
 });
 
+test('a manager can move a limit inside fixed bounds; the change is enforced and logged', async () => {
+  assert.equal((await call(desk3, 'POST', '/api/admin/limits', { pageSize: 10 })).status, 403, 'a counsellor cannot');
+  const tooHigh = await call(desk1, 'POST', '/api/admin/limits', { viewLimit: 100000 });
+  assert.equal(tooHigh.status, 400, 'no limit can be switched off');
+  assert.equal(tooHigh.json.max, 200);
+  assert.equal((await call(desk1, 'POST', '/api/admin/limits', { pageSize: 10 })).status, 200);
+  assert.match(lastAudit().detail, /Rows per list page: 25 → 10/);
+  assert.equal((await call(desk1, 'GET', '/api/students?page=2')).json.rows.length, 10);
+  assert.equal((await call(desk1, 'POST', '/api/admin/limits', { pageSize: 25 })).status, 200);
+  assert.equal((await call(desk1, 'GET', '/api/admin/security')).json.rules.pageSize, 25);
+});
+
+test('a manager can hand a student to a named counsellor; anyone else is refused', async () => {
+  const s = db.get<any>("SELECT id FROM students WHERE owner_id='u_c1' ORDER BY id DESC LIMIT 1");
+  const other = db.get<any>("SELECT id, name FROM users WHERE role='counsellor' AND id<>'u_c1' AND status='active' ORDER BY id LIMIT 1");
+  assert.equal((await call(desk1, 'POST', '/api/assign', { studentId: s.id, userId: 'u_desk' })).status, 400, 'the front desk cannot own students');
+  assert.equal((await call(desk3, 'POST', '/api/assign', { studentId: s.id, userId: other.id })).status, 403, 'a counsellor cannot assign');
+  const people = (await call(desk1, 'GET', '/api/students')).json.assignees;
+  assert.ok(people.some((p: any) => p.id === other.id) && people.every((p: any) => p.id !== 'u_desk'));
+  assert.equal((await call(desk1, 'POST', '/api/assign', { studentId: s.id, userId: other.id })).json.assigned, 1);
+  assert.equal(db.get<any>('SELECT owner_id FROM students WHERE id=?', s.id).owner_id, other.id);
+  assert.match(lastAudit().detail, new RegExp(`Reassigned to ${other.name}`));
+  assert.equal((await call(desk3, 'GET', `/api/students/${s.id}`)).status, 403, 'the previous owner can no longer open it');
+});
+
+test('the front desk sees only its own walk-ins of today, with no number or record id, and can add an unlisted course', async () => {
+  const desk = await newDevice();
+  const code = (await call(desk1, 'POST', '/api/admin/codes', { label: 'Front desk 1' })).json.code;
+  desk.id = (await call(null, 'POST', '/api/gate/enrol', { code, label: 'Front desk 1', publicKey: desk.jwk })).json.deviceId;
+  assert.equal((await signIn(desk, 'frontdesk@educrm.test')).status, 200);
+  const known = db.get<any>('SELECT course FROM students WHERE course IS NOT NULL LIMIT 1').course;
+  const visitor = (course: string, phone: string) => call(desk, 'POST', '/api/students', { name: 'Walk In Visitor', phone, course, source: 'Walk-in', consent: true, channels: ['call'] });
+  const a = await visitor(known.toLowerCase(), '5550012345');
+  const b = await visitor('Hotel  Management', '5550012346');
+  assert.equal(db.get<any>('SELECT course FROM students WHERE id=?', a.json.id).course, known, 'a typed course keeps the spelling on file');
+  assert.equal(db.get<any>('SELECT course FROM students WHERE id=?', b.json.id).course, 'Hotel Management');
+  const today = await call(desk, 'GET', '/api/frontdesk/today');
+  assert.equal(today.status, 200);
+  assert.deepEqual(today.json.rows.slice(0, 2).map((r: any) => r.course), ['Hotel Management', known]);
+  assert.ok(today.json.courses.includes('Hotel Management'));
+  assert.ok(!/\d{3}/.test(today.json.rows.map((r: any) => JSON.stringify({ ...r, at: 0, id: '' })).join('')) && !today.text.includes(a.json.id), 'no number, masked or not, and no record id leaves the server');
+  assert.equal((await call(desk, 'GET', `/api/students/${a.json.id}`)).status, 403, 'the front desk still cannot open a record');
+  assert.equal((await call(desk3, 'GET', '/api/frontdesk/today')).status, 403);
+});
+
 test('bulk viewing pauses the account and alerts the managers', async () => {
   const ids = db.all<any>("SELECT id FROM students WHERE owner_id='u_c1' ORDER BY id").map((r) => r.id);
   assert.ok(ids.length > 45, 'enough students to trip the rule');

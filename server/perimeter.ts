@@ -7,6 +7,7 @@ import { audit } from './audit.ts';
 import { config } from './config.ts';
 import { sha256 } from './crypto.ts';
 import { get, run } from './db.ts';
+import { limits } from './limits.ts';
 import { clientIp, onOfficeNetwork } from './net.ts';
 import { HttpError, type Ctx, type User } from './types.ts';
 
@@ -83,7 +84,7 @@ export function session(node: IncomingMessage, ins: Inspection): { user: User; s
   const sid = sha256(raw);
   const now = Date.now();
   const s = get<{ user_id: string; device_id: string; expires_at: number; last_at: number }>('SELECT * FROM sessions WHERE id=?', sid);
-  if (!s || s.expires_at < now || now - s.last_at > config.idleMs || s.device_id !== ins.ctx.device?.id) {
+  if (!s || s.expires_at < now || now - s.last_at > limits().idleMinutes * 60_000 || s.device_id !== ins.ctx.device?.id) {
     if (s) run('DELETE FROM sessions WHERE id=?', sid);
     if (s && s.device_id !== ins.ctx.device?.id) {
       // A session presented from a different device is treated as stolen: it is ended everywhere and logged.

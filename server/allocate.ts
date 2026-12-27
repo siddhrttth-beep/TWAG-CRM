@@ -24,6 +24,16 @@ export function suggest(course: string | null, team?: string | null): Candidate 
   return best;
 }
 
+/** Who a team lead or manager may hand a student to: active counsellors and leads, within a lead's own team. */
+export function assignable(u: User): { id: string; name: string; presence: string; open: number }[] | undefined {
+  if (u.role !== 'lead' && u.role !== 'manager') return undefined;
+  return all<{ id: string; name: string; presence: string; open: number }>(
+    `SELECT u.id, u.name, u.presence, (SELECT COUNT(*) FROM students s WHERE s.owner_id=u.id AND s.stage<>'Enrolled') open
+       FROM users u WHERE u.role IN('counsellor','lead') AND u.status='active' ${u.role === 'lead' ? 'AND u.team=?' : ''} ORDER BY u.role, u.name`,
+    ...(u.role === 'lead' ? [u.team || ''] : []),
+  );
+}
+
 export function assign(ctx: Ctx, s: Student, to: { id: string; name: string }, how = 'Assigned') {
   run('UPDATE students SET owner_id=? WHERE id=?', to.id, s.id);
   addInteraction({ studentId: s.id, channel: 'system', direction: 'internal', kind: 'system', body: `${how} to ${to.name}`, quiet: true });
