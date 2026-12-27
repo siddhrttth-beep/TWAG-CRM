@@ -1,9 +1,9 @@
 import type { Me } from '../App';
 import { useData } from '../lib/api';
 import { ago, clock, due, KIND, longDate, sourceChannel, waitTone } from '../lib/fmt';
-import { Avatar, ChannelIcon, cx, go } from '../lib/ui';
+import { Avatar, ChannelIcon, cx, go, Stage } from '../lib/ui';
 
-type Row = { id: string; name: string; course: string | null; source: string | null; lastChannel: string | null; nextStep: string | null; nextDueAt: number | null; waitingSince: number | null; waitingChannel: string | null; waitingText: string | null; createdAt: number };
+type Row = { id: string; name: string; stage?: string; course: string | null; source: string | null; lastChannel: string | null; nextStep: string | null; nextDueAt: number | null; waitingSince: number | null; waitingChannel: string | null; waitingText: string | null; createdAt: number };
 type Data = { waiting: Row[]; due: Row[]; fresh: Row[]; schedule: { id: string; kind: string; startAt: number; minutes: number; status: string; studentId: string; name: string }[] };
 
 /** Remembers the list a record was opened from, so the record can offer "next" without going back. */
@@ -39,7 +39,7 @@ export function Today({ me }: { me: Me }) {
               <div className="rows">{rows.map((r) => { const v = view(r); return (
                 <button className="row" key={r.id} onClick={() => openFrom(ids, r.id, 'today')}>
                   <Avatar name={r.name} />
-                  <span className="who"><b>{r.name}</b><span>{r.course || 'Course not set'}</span></span>
+                  <span className="who"><b>{r.name}</b><span>{r.stage && <Stage stage={r.stage} dot />}{r.course || 'Course not set'}</span></span>
                   <span className="what"><ChannelIcon channel={v.icon} /><span>{v.text}</span></span>
                   <span className={cx('when', v.tone)}>{v.when}</span>
                 </button>

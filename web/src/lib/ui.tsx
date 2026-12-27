@@ -9,6 +9,11 @@ const WA = 'M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.
 const ICONS: Record<string, typeof Phone> = { call: Phone, sms: MessageSquare, email: Mail, chat: Globe, video: Video, walkin: MapPin, visit: MapPin, note: PenLine, form: FileText };
 
 /** Channels are told apart by icon, never by colour. */
+/** A pipeline stage in its own colour: a dot alone, or a tinted pill with the name. */
+export function Stage({ stage, dot }: { stage: string; dot?: boolean }) {
+  return dot ? <i className="sdot" data-stage={stage} title={stage} /> : <span className="pill" data-stage={stage}><i className="sdot" />{stage}</span>;
+}
+
 export function ChannelIcon({ channel }: { channel?: string | null }) {
   if (channel === 'whatsapp') return <svg className="ic" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d={WA} /></svg>;
   const I = ICONS[channel || ''] || FileText;

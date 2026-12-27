@@ -2,7 +2,7 @@ import { useState } from 'react';
 import type { Me } from '../App';
 import { api, explain, useData } from '../lib/api';
 import { ago } from '../lib/fmt';
-import { ChannelIcon, cx, toast } from '../lib/ui';
+import { ChannelIcon, cx, toast, Stage } from '../lib/ui';
 import { nextLabel } from './Students';
 import { openFrom } from './Today';
 
@@ -35,7 +35,7 @@ export function Pipeline({ me }: { me: Me }) {
         {data?.lanes.map((lane) => (
           <div key={lane.stage} className={cx('lane', over === lane.stage && 'over')}
             onDragOver={(e) => { e.preventDefault(); setOver(lane.stage); }} onDragLeave={() => setOver('')} onDrop={(e) => drop(lane.stage, e)}>
-            <div className="lane-h">{lane.stage} <span className="num">{lane.total}</span></div>
+            <div className="lane-h"><Stage stage={lane.stage} /><span className="num">{lane.total}</span></div>
             {lane.rows.map((c) => { const n = nextLabel(c); return (
               <a key={c.id} className="card deal" draggable onDragStart={(e) => e.dataTransfer.setData('text/plain', `${c.id}|${c.stage}`)} onClick={() => openFrom(ids, c.id, 'students')}>
                 <div className="top"><b>{c.name}</b><span title="Last contact"><ChannelIcon channel={c.lastChannel || 'form'} />{ago(c.lastContactAt || c.createdAt)}</span></div>

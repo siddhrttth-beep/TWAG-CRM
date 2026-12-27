@@ -1,7 +1,7 @@
 import { Search } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { api } from '../lib/api';
-import { Avatar, go } from '../lib/ui';
+import { Avatar, go, Stage } from '../lib/ui';
 
 type Hit = { id: string; name: string; course: string | null; stage: string };
 
@@ -28,7 +28,7 @@ export function Palette({ onClose }: { onClose: () => void }) {
         <label className="search"><Search className="ic" /><input value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={key} placeholder="Search students by name or full number" autoFocus /></label>
         {hits === null ? <p className="hint">Type at least two letters.</p> : hits.length === 0 ? <p className="hint">No students found.</p> : (
           <div className="results" role="listbox">{hits.map((h, i) => (
-            <button key={h.id} role="option" aria-selected={i === at} onMouseEnter={() => setAt(i)} onClick={() => open(h)}><Avatar name={h.name} size="xs" />{h.name}<small>{[h.course, h.stage].filter(Boolean).join(' · ')}</small></button>
+            <button key={h.id} role="option" aria-selected={i === at} onMouseEnter={() => setAt(i)} onClick={() => open(h)}><Avatar name={h.name} size="xs" />{h.name}<small>{h.course}</small><Stage stage={h.stage} /></button>
           ))}</div>
         )}
       </div>

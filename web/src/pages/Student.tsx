@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent }
 import type { Me } from '../App';
 import { api, explain, useData } from '../lib/api';
 import { CHANNEL, clock, dayLabel, dayStart, due, KIND, shortDate, STAGES } from '../lib/fmt';
-import { Avatar, ChannelIcon, cx, Dialog, Field, go, Menu, toast } from '../lib/ui';
+import { Avatar, ChannelIcon, cx, Dialog, Field, go, Menu, toast, Stage } from '../lib/ui';
 import { SessionDialog } from './Session';
 
 type Item = { id: string; channel: string; direction: 'in' | 'out' | 'internal'; kind: string; body: string; meta: Record<string, any>; status: string | null; at: number; actor: string | null };
@@ -57,10 +57,10 @@ export function Student({ me, id }: { me: Me; id: string }) {
         <div className="col">
           <div className="card id">
             <div className="id-top"><Avatar name={s.name} size="lg" /><div><h1>{s.name}</h1><p className="sub">{[s.course, s.city].filter(Boolean).join(' · ') || 'Course not set'}</p></div></div>
-            <div className="steps" aria-label={`Stage ${stageIndex + 1} of 6`}>{STAGES.map((x, i) => <i key={x} className={cx(i <= stageIndex && 'f')} />)}</div>
+            <div className="steps" data-stage={s.stage} aria-label={`Stage ${stageIndex + 1} of 6`}>{STAGES.map((x, i) => <i key={x} className={cx(i <= stageIndex && 'f')} />)}</div>
             <div className="id-row">
-              <Menu button={(open) => <button className="pill" onClick={open}>{s.stage}<ChevronDown className="ic" /></button>}>
-                {(close) => STAGES.map((x) => <button key={x} role="menuitemradio" aria-checked={x === s.stage} onClick={() => { close(); if (x !== s.stage) patch({ stage: x }); }}>{x}</button>)}
+              <Menu button={(open) => <button className="pill" data-stage={s.stage} onClick={open}><i className="sdot" />{s.stage}<ChevronDown className="ic" /></button>}>
+                {(close) => STAGES.map((x) => <button key={x} role="menuitemradio" aria-checked={x === s.stage} onClick={() => { close(); if (x !== s.stage) patch({ stage: x }); }}><Stage stage={x} dot />{x}</button>)}
               </Menu>
               {s.ownerName ? <span className="owner"><Avatar name={s.ownerName} size="xs" />{s.ownerName}</span> : <span className="owner">Unassigned</span>}
             </div>

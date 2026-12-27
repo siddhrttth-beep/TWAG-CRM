@@ -3,7 +3,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import type { Me } from '../App';
 import { api, explain, useData } from '../lib/api';
 import { ago, due, sourceChannel, STAGES } from '../lib/fmt';
-import { Avatar, ChannelIcon, cx, Dialog, Field, go, Pages, toast } from '../lib/ui';
+import { Avatar, ChannelIcon, cx, Dialog, Field, go, Pages, toast, Stage } from '../lib/ui';
 import { openFrom } from './Today';
 
 type Row = { id: string; name: string; course: string | null; phone: string | null; stage: string; ownerName: string | null; ownerId: string | null; source: string | null; lastContactAt: number | null; createdAt: number; nextStep: string | null; nextDueAt: number | null; waitingSince: number | null };
@@ -56,7 +56,7 @@ export function Students({ me, query }: { me: Me; query: URLSearchParams }) {
               <tr key={r.id} className="go" onClick={() => openFrom(data.rows.map((x) => x.id), r.id, 'students')}>
                 <td><span className="cell-id"><Avatar name={r.name} /><span><b>{r.name}</b><small>{r.course || 'Course not set'}</small></span></span></td>
                 <td className="mono t">{r.phone || '–'}</td>
-                <td><span className="pill">{r.stage}</span></td>
+                <td><Stage stage={r.stage} /></td>
                 {team && <td>{r.ownerName ? <span className="owner"><Avatar name={r.ownerName} size="xs" />{r.ownerName}</span> : <span className="t">Unassigned</span>}</td>}
                 <td><span className="owner"><ChannelIcon channel={sourceChannel(r.source)} />{r.source || '–'}</span></td>
                 <td className="t num">{ago(r.lastContactAt || r.createdAt)}</td>
