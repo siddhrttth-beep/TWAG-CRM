@@ -1,5 +1,10 @@
 .site{background:var(--surface)}
-.site header{display:flex;align-items:baseline;gap:12px;padding:20px 32px;border-bottom:1px solid var(--line)}
+.site header{display:flex;align-items:center;gap:12px;min-height:64px;padding:12px 32px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.site header nav{display:flex;gap:4px}
+.site header nav a{height:32px;padding:0 10px;display:inline-flex;align-items:center;border-radius:8px;font-size:14px;font-weight:500;color:var(--text-2)}
+.site header nav a:hover{background:var(--hover)}
+.site header nav a[aria-current="page"]{color:var(--text);background:var(--fill)}
+.site header .sp{flex:1}
 .site header b{font:700 18px/24px var(--display)}
 .site header span{font-size:13px;color:var(--text-3)}
 .site main{max-width:560px;padding:72px 32px}
@@ -19,3 +24,37 @@
 .widget .msg{max-width:84%}
 .widget #send{flex-direction:row;gap:8px}
 .widget #send input{flex:1;min-width:0}
+
+.site main p+p{margin-top:20px}
+.widget .check span,.book .check span{flex:1}
+.fine{font-size:12px;line-height:17px;color:var(--text-3)}
+.site main.book{max-width:680px;padding:48px 32px 64px;margin:0 auto}
+.book h1{font-size:28px;line-height:36px;margin-bottom:6px}
+.book .lead{margin-bottom:28px}
+.book form{display:flex;flex-direction:column;gap:20px}
+.book fieldset{border:0;padding:0;margin:0;min-width:0}
+.book legend,.book label{font-size:13px;font-weight:500;color:var(--text-2);padding:0}
+.book legend{margin-bottom:8px}
+.book label{display:flex;flex-direction:column;gap:6px;min-width:0}
+.book input:not([type=checkbox]),.book select{height:40px;padding:0 12px;border:1px solid var(--line-2);border-radius:8px;font:inherit;font-size:15px;font-weight:400;color:var(--text);background:var(--surface);width:100%;min-width:0}
+.book select{-webkit-appearance:none;appearance:none;background-image:linear-gradient(45deg,transparent 50%,var(--text-3) 50%),linear-gradient(135deg,var(--text-3) 50%,transparent 50%);background-position:calc(100% - 17px) 17px,calc(100% - 12px) 17px;background-size:5px 5px;background-repeat:no-repeat;padding-right:32px}
+.book .pair{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.book .chips{gap:8px}
+.book .chip{height:36px;padding:0 14px;font-size:14px}
+.book .slots{display:grid;grid-template-columns:repeat(auto-fill,minmax(92px,1fr))}
+.book .slots .chip{justify-content:center;padding:0}
+.book .check{flex-direction:row;align-items:flex-start;gap:10px;font-size:14px;font-weight:400;line-height:20px;color:var(--text)}
+.book .check input{width:16px;height:16px;margin-top:2px;accent-color:var(--text);flex:none}
+.book .btn{height:40px;padding:0 18px;font-size:15px}
+.book .err{font-size:14px;color:var(--coral-ink)}
+.booked{display:flex;flex-direction:column;align-items:flex-start;gap:12px;padding-top:24px}
+.booked .tick{width:36px;height:36px;border-radius:50%;background:var(--mint-mid);position:relative}
+.booked .tick::after{content:"";position:absolute;left:13px;top:8px;width:8px;height:15px;border:solid #fff;border-width:0 3px 3px 0;transform:rotate(45deg)}
+.booked .when{font:600 18px/26px var(--display);color:var(--text)}
+@media(max-width:560px){.book .pair{grid-template-columns:1fr}.site header{padding:12px 16px}.site main.book{padding:32px 16px 48px}.site header>span:not(.sp){display:none}}
+.book .chips{display:flex;flex-wrap:wrap}
+.book .chip{display:inline-flex;align-items:center;border-radius:8px;border:1px solid var(--line-2);font-weight:500;color:var(--text-2);background:var(--surface);cursor:pointer}
+.book .chip:hover{border-color:var(--text-3)}
+.book .chip[aria-pressed="true"]{background:var(--text);border-color:var(--text);color:#fff}
+.book .num{font-variant-numeric:tabular-nums}
+.site .sp{flex:1}

@@ -52,13 +52,16 @@ export function Menu({ button, children, align = 'left', up, float }: { button: 
   useLayoutEffect(() => {
     if (!open || !float || !ref.current) return setPos(undefined);
     const wrap = ref.current;
-    const r = wrap.getBoundingClientRect();
+    // Measure the button itself: a trigger with negative margins (the owner cell) is wider than the wrapper around it.
+    const r = (wrap.firstElementChild ?? wrap).getBoundingClientRect();
     const m = wrap.querySelector<HTMLElement>('.menu');
+    const on = m?.querySelector<HTMLElement>('[aria-checked="true"]');
+    if (m && on) m.scrollTop = on.offsetTop - m.clientHeight / 2 + on.offsetHeight / 2; // a long list opens at the current choice
     const h = m?.offsetHeight || 0;
     const w = m?.offsetWidth || 184;
     const below = window.innerHeight - r.bottom - 8;
     setPos({
-      position: 'fixed', right: 'auto', bottom: 'auto',
+      position: 'fixed', right: 'auto', bottom: 'auto', minWidth: Math.max(184, Math.round(r.width)),
       top: below >= h || r.top - 8 < h ? r.bottom + 4 : r.top - h - 4,
       left: Math.max(8, Math.min(align === 'right' ? r.right - w : r.left, window.innerWidth - w - 8)),
     });
@@ -102,18 +105,24 @@ export function Field({ label, children }: { label: string; children: ReactNode 
   return <label className="field"><span>{label}</span>{children}</label>;
 }
 
-/** A button that shows the current choice and opens a short list. It stands in for a native select, whose text some browsers fail to draw. */
-export function Pick({ label, value, options, onChange, small }: { label: string; value: string; options: readonly (readonly [string, string])[]; onChange: (v: string) => void; small?: boolean }) {
+/** A button that shows the current choice and opens a short list. It stands in for a native select, which every
+ *  browser draws differently. With `field` it takes the full width and the look of a text box, for use in forms. */
+export function Pick({ label, value, options, onChange, small, field, id }: { label: string; value: string; options: readonly (readonly [string, string])[]; onChange: (v: string) => void; small?: boolean; field?: boolean; id?: string }) {
   const current = options.find(([v]) => v === value)?.[1] ?? label;
   return (
     <Menu float button={(open, isOpen) => (
-      <button type="button" className={cx('btn pick', small && 'sm')} aria-haspopup="menu" aria-expanded={isOpen} aria-label={current === label ? label : `${label}: ${current}`} onClick={open}>
+      <button type="button" id={id} className={cx('btn pick', small && 'sm', field && 'as-field', field && current === label && 'unset')} aria-haspopup="menu" aria-expanded={isOpen} aria-label={current === label ? label : `${label}: ${current}`} onClick={open}>
         <span>{current}</span><ChevronDown className="ic" />
       </button>
     )}>
       {(close) => options.map(([v, text]) => <button type="button" key={v} role="menuitemradio" aria-checked={v === value} onClick={() => { close(); if (v !== value) onChange(v); }}>{text}</button>)}
     </Menu>
   );
+}
+
+/** A labelled choice in a form. The label is a plain caption, not a <label>, so a click inside the open list cannot re-trigger the button. */
+export function SelectField({ label, value, options, onChange, placeholder }: { label: string; value: string; options: readonly (readonly [string, string])[]; onChange: (v: string) => void; placeholder?: string }) {
+  return <div className="field"><span>{label}</span><Pick field label={placeholder || label} value={value} options={options} onChange={onChange} /></div>;
 }
 
 export type Person = { id: string; name: string; presence?: string; status?: string; open?: number };
@@ -147,27 +156,26 @@ export function OwnerPick({ ownerId, ownerName, people, onPick }: { ownerId: str
   );
 }
 
-/** A course list with a way out: choosing "Other" turns the list into a box for a course that is not on it. */
-export function CourseField({ label, courses, value, onChange }: { label: string; courses: string[]; value: string; onChange: (v: string) => void }) {
-  const [typing, setTyping] = useState(false);
+/** A list with a way out: choosing "Other" turns the list into a box for a name that is not on it. Used for courses and colleges. */
+export function ChoiceField({ label, options, value, onChange, none = 'Not decided', other }: { label: string; options: string[]; value: string; onChange: (v: string) => void; none?: string; other: string }) {
+  const [typing, setTyping] = useState(() => !!value && !options.includes(value) && options.length > 0);
   if (typing) {
     return (
       <div className="field"><span>{label}</span>
         <div className="with-x">
-          <input value={value} onChange={(e) => onChange(e.target.value)} placeholder="Type the course name" aria-label={`${label}, not on the list`} maxLength={40} required autoFocus />
-          <button type="button" className="btn ghost sm icon" aria-label="Back to the course list" title="Back to the list" onClick={() => { setTyping(false); onChange(''); }}><X className="ic" /></button>
+          <input value={value} onChange={(e) => onChange(e.target.value)} placeholder={other} aria-label={`${label}, not on the list`} maxLength={60} required autoFocus />
+          <button type="button" className="btn ghost sm icon" aria-label="Back to the list" title="Back to the list" onClick={() => { setTyping(false); onChange(''); }}><X className="ic" /></button>
         </div>
       </div>
     );
   }
   return (
-    <Field label={label}>
-      <select value={value} onChange={(e) => { if (e.target.value === '__other') { setTyping(true); onChange(''); } else onChange(e.target.value); }}>
-        <option value="">Not decided</option>{courses.map((c) => <option key={c}>{c}</option>)}<option value="__other">Other…</option>
-      </select>
-    </Field>
+    <SelectField label={label} value={value} placeholder={none} onChange={(v) => { if (v === '__other') { setTyping(true); onChange(''); } else onChange(v); }}
+      options={[['', none], ...options.map((c) => [c, c] as const), ['__other', 'Other…']]} />
   );
 }
+export const CourseField = (p: { label: string; courses: string[]; value: string; onChange: (v: string) => void }) => <ChoiceField label={p.label} options={p.courses} value={p.value} onChange={p.onChange} other="Type the course name" />;
+export const CollegeField = (p: { label: string; colleges: string[]; value: string; onChange: (v: string) => void }) => <ChoiceField label={p.label} options={p.colleges} value={p.value} onChange={p.onChange} other="Type the college name" />;
 
 export function Pages({ page, pages, total, noun, onPage }: { page: number; pages: number; total: number; noun: string; onPage: (p: number) => void }) {
   return (

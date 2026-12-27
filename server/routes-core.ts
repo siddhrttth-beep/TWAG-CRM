@@ -1,18 +1,20 @@
 // Gate, sign-in, the counsellor's day, student records and everything a counsellor does on one.
+import { createPublicKey } from 'node:crypto';
 import { audit, type AuditOpts } from './audit.ts';
 import { assignable, autoAssign } from './allocate.ts';
+import { collegeList, courseList, forgetCatalog, knownCollege, knownCourse, LOST_REASONS, PAYMENT_KINDS, PAYMENT_MODES } from './catalog.ts';
 import { config } from './config.ts';
-import { blind, checkPassword, hashPassword, newId, normEmail, sha256, token, unseal } from './crypto.ts';
-import { all, get, run } from './db.ts';
+import { blind, checkPassword, hashPassword, maskPhone, newId, normEmail, normPhone, redact, seal, sha256, token, unseal } from './crypto.ts';
+import { all, get, run, tx } from './db.ts';
 import { endCall, placeCall, send, startVideo } from './gateway.ts';
 import { on, type Req } from './http.ts';
 import { limits } from './limits.ts';
 import { forgetCidrs, networkOf } from './net.ts';
-import { deny } from './perimeter.ts';
-import { demoAutoResume, guardStudentView, loginAllowed, loginFailed, loginOk, pauseUser, rateLimit, revealsToday } from './policy.ts';
+import { deny, markPresent } from './perimeter.ts';
+import { demoAutoResume, guardStudentView, loginAllowed, loginFailed, loginOk, openAlerts, pauseUser, rateLimit, revealsToday } from './policy.ts';
 import { publish } from './sse.ts';
 import { addInteraction, canSee, createStudent, findByContact, findStudent, record, row, scope, setStage, timeline } from './students.ts';
-import { CHANNELS, HttpError, STAGES, type Channel, type Ctx, type Student } from './types.ts';
+import { CHANNELS, HttpError, RANK, STAGES, type Channel, type Ctx, type Student } from './types.ts';
 
 const str = (v: unknown, max = 200) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 export const dayStart = (t = Date.now()) => { const d = new Date(t); d.setHours(0, 0, 0, 0); return d.getTime(); };
@@ -52,30 +54,39 @@ on('POST', '/api/gate/enrol', { gate: 'open' }, (req) => {
   const ins = req.inspection!;
   rateLimit(`enrol:${req.ctx.ip}`, 10, 10 * 60_000);
   const label = str(req.body.label, 40) || 'Office device';
+  if (ins.network && ins.device) return { deviceId: ins.ctx.device!.id, label: ins.ctx.device!.label }; // nothing to do
+  // The key is checked before anything else, so a call that cannot register a device changes nothing at all.
   const jwk = req.body.publicKey;
+  let key = '';
+  if (!ins.device) {
+    if (!jwk || jwk.kty !== 'EC' || jwk.crv !== 'P-256' || typeof jwk.x !== 'string' || typeof jwk.y !== 'string' || jwk.d) throw new HttpError(400, 'bad_key');
+    key = JSON.stringify({ kty: 'EC', crv: 'P-256', x: jwk.x, y: jwk.y });
+    try { createPublicKey({ key: JSON.parse(key), format: 'jwk' }); } catch { throw new HttpError(400, 'bad_key'); }
+  }
   const code = get<any>('SELECT * FROM enrol_codes WHERE code_hash=?', sha256(str(req.body.code, 40).toUpperCase()));
   if (!code || (code.expires_at && code.expires_at < Date.now()) || code.uses_left === 0) {
     audit(req.ctx, 'device.enrol', { detail: 'Wrong or expired enrolment code', blocked: true, actor: 'Unregistered device' });
     throw new HttpError(403, 'bad_code');
   }
-  if (!ins.network) {
-    if (!code.adds_network) {
-      audit(req.ctx, 'device.enrol', { detail: 'Outside the office network', blocked: true, actor: 'Unregistered device' });
-      throw new HttpError(403, 'outside_network');
-    }
-    run('INSERT OR IGNORE INTO networks(cidr,label,added_by,added_at) VALUES(?,?,?,?)', networkOf(req.ctx.ip), `Added with code "${code.label}"`, code.created_by, Date.now());
-    forgetCidrs();
-    req.ctx.office = true;
-    audit(req.ctx, 'network.add', { detail: `${req.ctx.ip} · code "${code.label}"`, actor: 'Enrolment code' });
+  if (!ins.network && !code.adds_network) {
+    audit(req.ctx, 'device.enrol', { detail: 'Outside the office network', blocked: true, actor: 'Unregistered device' });
+    throw new HttpError(403, 'outside_network');
   }
-  if (ins.device) return { deviceId: ins.ctx.device!.id, label: ins.ctx.device!.label };
-  if (!jwk || jwk.kty !== 'EC' || jwk.crv !== 'P-256' || !jwk.x || !jwk.y || jwk.d) throw new HttpError(400, 'bad_key');
-  const id = newId('dev');
-  run('INSERT INTO devices(id,label,public_key,enrolled_by,enrolled_at,user_agent) VALUES(?,?,?,?,?,?)',
-    id, label, JSON.stringify({ kty: 'EC', crv: 'P-256', x: jwk.x, y: jwk.y }), code.created_by, Date.now(), str(req.node.headers['user-agent'], 200));
-  if (code.uses_left != null) run('UPDATE enrol_codes SET uses_left=uses_left-1 WHERE code_hash=?', code.code_hash);
-  audit({ ...req.ctx, device: { id, label } }, 'device.enrol', { type: 'device', id, name: label, detail: `Code "${code.label}"`, actor: 'Enrolment code' });
-  return { deviceId: id, label };
+  // One transaction: the use is spent, the network is added and the device is registered together, or none of it happens.
+  return tx(() => {
+    if (code.uses_left != null && !run('UPDATE enrol_codes SET uses_left=uses_left-1 WHERE code_hash=? AND uses_left>0', code.code_hash).changes) throw new HttpError(403, 'bad_code');
+    if (!ins.network) {
+      run('INSERT OR IGNORE INTO networks(cidr,label,added_by,added_at) VALUES(?,?,?,?)', networkOf(req.ctx.ip), `Added with code "${code.label}"`, code.created_by, Date.now());
+      forgetCidrs();
+      req.ctx.office = true;
+      audit(req.ctx, 'network.add', { detail: `${req.ctx.ip} · code "${code.label}"`, actor: 'Enrolment code' });
+    }
+    if (ins.device) return { deviceId: ins.ctx.device!.id, label: ins.ctx.device!.label };
+    const id = newId('dev');
+    run('INSERT INTO devices(id,label,public_key,enrolled_by,enrolled_at,user_agent) VALUES(?,?,?,?,?,?)', id, label, key, code.created_by, Date.now(), str(req.node.headers['user-agent'], 200));
+    audit({ ...req.ctx, device: { id, label } }, 'device.enrol', { type: 'device', id, name: label, detail: `Code "${code.label}"`, actor: 'Enrolment code' });
+    return { deviceId: id, label };
+  });
 });
 
 // ── Sign-in ──────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -98,6 +109,10 @@ on('POST', '/api/auth/login', { gate: 'device' }, (req) => {
     audit({ ...req.ctx, user: u }, 'auth.signin', { detail: 'Account is paused', blocked: true });
     throw new HttpError(423, 'paused');
   }
+  if (u.status !== 'active') {
+    audit({ ...req.ctx, user: u }, 'auth.signin', { detail: 'Account is deactivated', blocked: true });
+    throw new HttpError(403, 'deactivated');
+  }
   loginOk(key);
   const t = token();
   const now = Date.now();
@@ -105,6 +120,7 @@ on('POST', '/api/auth/login', { gate: 'device' }, (req) => {
   const secure = req.node.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '';
   req.res.setHeader('Set-Cookie', `sid=${t}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${config.sessionMs / 1000}${secure}`);
   audit({ ...req.ctx, user: u }, 'auth.signin');
+  markPresent(u.id, now);
   return me(u, req.ctx.device!.label);
 });
 
@@ -116,9 +132,9 @@ on('POST', '/api/auth/logout', (req) => {
 
 on('GET', '/api/me', (req) => {
   const u = req.user;
-  const waiting = get<{ n: number }>('SELECT COUNT(*) n FROM students WHERE owner_id=? AND waiting_since IS NOT NULL', u.id)!.n;
-  const due = get<{ n: number }>("SELECT COUNT(*) n FROM students WHERE owner_id=? AND waiting_since IS NULL AND next_due_at<? AND stage<>'Enrolled'", u.id, dayStart() + DAY)!.n;
-  const alerts = u.role === 'counsellor' || u.role === 'frontdesk' ? 0 : get<{ n: number }>('SELECT COUNT(*) n FROM alerts WHERE resolved_at IS NULL')!.n;
+  const waiting = get<{ n: number }>('SELECT COUNT(*) n FROM students WHERE owner_id=? AND waiting_since IS NOT NULL AND lost_at IS NULL', u.id)!.n;
+  const due = get<{ n: number }>("SELECT COUNT(*) n FROM students WHERE owner_id=? AND waiting_since IS NULL AND next_due_at<? AND stage<>'Enrolled' AND lost_at IS NULL", u.id, dayStart() + DAY)!.n;
+  const alerts = u.role === 'counsellor' || u.role === 'frontdesk' ? 0 : openAlerts(u).length;
   return { ...me(u, req.ctx.device!.label), counts: { today: waiting + due, alerts } };
 });
 
@@ -132,12 +148,12 @@ on('POST', '/api/me/presence', (req) => {
 on('GET', '/api/today', (req) => {
   const id = req.user.id;
   const end = dayStart() + DAY;
-  const waiting = all<Student>('SELECT * FROM students WHERE owner_id=? AND waiting_since IS NOT NULL ORDER BY waiting_since LIMIT 60', id);
-  const due = all<Student>("SELECT * FROM students WHERE owner_id=? AND waiting_since IS NULL AND next_due_at<? AND stage<>'Enrolled' ORDER BY next_due_at LIMIT 60", id, end);
-  const fresh = all<Student>("SELECT * FROM students WHERE owner_id=? AND stage='New' AND waiting_since IS NULL AND first_out_at IS NULL AND (next_due_at IS NULL OR next_due_at>=?) ORDER BY created_at DESC LIMIT 60", id, end);
+  const waiting = all<Student>('SELECT * FROM students WHERE owner_id=? AND waiting_since IS NOT NULL AND lost_at IS NULL ORDER BY waiting_since LIMIT 60', id);
+  const due = all<Student>("SELECT * FROM students WHERE owner_id=? AND waiting_since IS NULL AND next_due_at<? AND stage<>'Enrolled' AND lost_at IS NULL ORDER BY next_due_at LIMIT 60", id, end);
+  const fresh = all<Student>("SELECT * FROM students WHERE owner_id=? AND stage='New' AND waiting_since IS NULL AND first_out_at IS NULL AND lost_at IS NULL AND (next_due_at IS NULL OR next_due_at>=?) ORDER BY created_at DESC LIMIT 60", id, end);
   const schedule = all<any>(
     `SELECT a.id,a.kind,a.start_at startAt,a.minutes,a.status,a.student_id studentId,s.name FROM appointments a JOIN students s ON s.id=a.student_id
-      WHERE a.owner_id=? AND a.start_at>=? AND a.start_at<? AND a.status<>'cancelled' ORDER BY a.start_at`, id, dayStart(), end);
+      WHERE a.owner_id=? AND a.start_at>=? AND a.start_at<? AND a.status<>'cancelled' AND ${scope(req.user).sql} ORDER BY a.start_at`, id, dayStart(), end, ...scope(req.user).params);
   auditOnce(req.ctx, 'queue.view', 'today', { detail: `${waiting.length + due.length + fresh.length} students` });
   return { waiting: waiting.map(row), due: due.map(row), fresh: fresh.map(row), schedule };
 });
@@ -149,6 +165,7 @@ on('GET', '/api/students', (req) => {
   const filter = req.query.get('filter') || 'all';
   const stage = str(req.query.get('stage'), 20);
   const course = str(req.query.get('course'), 40);
+  const college = str(req.query.get('college'), 60);
   const page = Math.max(1, Math.min(400, Number(req.query.get('page')) || 1));
   const sc = scope(u);
   const where = [sc.sql];
@@ -161,8 +178,11 @@ on('GET', '/api/students', (req) => {
   }
   if (filter === 'mine') (where.push('s.owner_id=?'), params.push(u.id));
   if (filter === 'unassigned') where.push('s.owner_id IS NULL');
-  if (STAGES.includes(stage)) (where.push('s.stage=?'), params.push(stage));
+  if (stage === 'Lost') where.push('s.lost_at IS NOT NULL');
+  else if (STAGES.includes(stage)) (where.push('s.stage=? AND s.lost_at IS NULL'), params.push(stage));
   if (course) (where.push('s.course=?'), params.push(course));
+  // "College" finds a student either by the college they asked about or the one their counsellor advised.
+  if (college) (where.push('(s.college=? OR s.college_advised=?)'), params.push(college, college));
   const w = where.join(' AND ');
 
   const recent = get<{ n: number }>("SELECT COUNT(*) n FROM audit WHERE actor_id=? AND action IN('students.list','students.search') AND result='allowed' AND at>?", u.id, Date.now() - config.viewWindowMs)!.n;
@@ -176,31 +196,81 @@ on('GET', '/api/students', (req) => {
   const rows = all<Student>(
     `SELECT s.*, o.name owner_name FROM students s LEFT JOIN users o ON o.id=s.owner_id WHERE ${w}
       ORDER BY COALESCE(s.last_contact_at, s.created_at) DESC LIMIT ? OFFSET ?`, ...params, size, (page - 1) * size);
-  const what = [filter !== 'all' && filter, stage, course].filter(Boolean).join(', ');
-  if (q) auditOnce(req.ctx, 'students.search', `${q}|${what}|${page}`, { detail: `"${q}" · ${total} results` }, 60_000);
+  const what = [filter !== 'all' && filter, stage, course, college].filter(Boolean).join(', ');
+  // The log records that a search was made, never the number or address that was typed into it.
+  if (q) auditOnce(req.ctx, 'students.search', `${q}|${what}|${page}`, { detail: `"${redact(q)}" · ${total} results` }, 60_000);
   else auditOnce(req.ctx, 'students.list', `${what}|${page}`, { detail: `Page ${page}${what ? ` · ${what}` : ''} · ${rows.length} rows` }, 60_000);
-  return { total, page, pages: Math.max(1, Math.ceil(total / size)), rows: rows.map(row), courses: courseList(), assignees: assignable(u) };
+  return { total, page, pages: Math.max(1, Math.ceil(total / size)), rows: rows.map(row), courses: courseList(), colleges: collegeList(), assignees: assignable(u) };
 });
 
-let courses: { at: number; list: string[] } = { at: 0, list: [] };
-function courseList() {
-  if (Date.now() - courses.at > 60_000) courses = { at: Date.now(), list: all<{ course: string }>('SELECT DISTINCT course FROM students WHERE course IS NOT NULL ORDER BY course').map((r) => r.course) };
-  return courses.list;
-}
-/** A course typed in by hand keeps the spelling already on file, so "bba" and "BBA" do not become two courses. */
-function knownCourse(typed: string) {
-  const t = typed.replace(/\s+/g, ' ').trim();
-  return courseList().find((c) => c.toLowerCase() === t.toLowerCase()) || t;
-}
+// ── Front desk ───────────────────────────────────────────────────────────────────────────────────────────────────
+// The reception screen is the most exposed one in the building, so it holds the least: today's walk-ins it registered
+// itself and today's booked campus visits. No number, no record id, nothing from an earlier day except a count.
+const deskVisit = (id: string, userId: string) => get<any>(
+  `SELECT i.id, i.at, i.body, i.student_id FROM interactions i WHERE i.id=? AND i.channel='walkin' AND i.kind='visit' AND i.actor_id=? AND i.at>=?`, id, userId, dayStart());
+/** A walk-in's details can be corrected by the desk only while the record is still the desk's own entry of today. */
+const deskOwns = (s: Student) => s.source === 'Walk-in' && s.created_at >= dayStart();
 
-// The front desk sees only the walk-ins it registered today: name, course, time and who the visitor was given to. No number, no record id.
 on('GET', '/api/frontdesk/today', { roles: ['frontdesk'] }, (req) => {
+  const start = dayStart();
   const rows = all<any>(
-    `SELECT i.id, i.at, s.name, s.course, o.name ownerName
+    `SELECT i.id, i.at, i.body reason, s.name, s.course, s.college, o.name ownerName, (s.source='Walk-in' AND s.created_at>=?) editable
        FROM interactions i JOIN students s ON s.id=i.student_id LEFT JOIN users o ON o.id=s.owner_id
-      WHERE i.channel='walkin' AND i.kind='visit' AND i.actor_id=? AND i.at>=? ORDER BY i.at DESC LIMIT 50`, req.user.id, dayStart());
-  auditOnce(req.ctx, 'frontdesk.view', 'today', { detail: `${rows.length} walk-ins today` });
-  return { rows, courses: courseList() };
+      WHERE i.channel='walkin' AND i.kind='visit' AND i.actor_id=? AND i.at>=? ORDER BY i.at DESC, i.rowid DESC LIMIT 50`, start, req.user.id, start)
+    .map((r) => ({ ...r, editable: !!r.editable }));
+  const expected = all<any>(
+    `SELECT a.id, a.start_at at, a.minutes, s.name, s.course, o.name ownerName,
+            EXISTS(SELECT 1 FROM interactions i WHERE i.student_id=s.id AND i.channel='walkin' AND i.at>=?) arrived
+       FROM appointments a JOIN students s ON s.id=a.student_id LEFT JOIN users o ON o.id=a.owner_id
+      WHERE a.kind='visit' AND a.status IN('booked','tentative','done') AND a.start_at>=? AND a.start_at<? ORDER BY a.start_at LIMIT 40`, start, start, start + DAY)
+    .map((r) => ({ ...r, arrived: !!r.arrived }));
+  const week = get<{ n: number }>("SELECT COUNT(*) n FROM interactions WHERE channel='walkin' AND kind='visit' AND at>=?", start - 6 * DAY)!.n;
+  auditOnce(req.ctx, 'frontdesk.view', 'today', { detail: `${rows.length} walk-ins, ${expected.length} booked visits today` });
+  return { rows, expected, week, courses: courseList(), colleges: collegeList() };
+});
+
+/** Reception marks a booked visitor as arrived in one click: the visit lands on the timeline and the counsellor is told. */
+on('POST', '/api/frontdesk/arrive/:id', { roles: ['frontdesk'] }, (req) => {
+  const a = get<any>("SELECT a.*, s.name FROM appointments a JOIN students s ON s.id=a.student_id WHERE a.id=? AND a.kind='visit' AND a.start_at>=? AND a.start_at<?", req.params.id, dayStart(), dayStart() + DAY);
+  if (!a) throw new HttpError(404, 'not_found');
+  addInteraction({ studentId: a.student_id, channel: 'walkin', direction: 'in', kind: 'visit', body: 'Arrived for the booked campus visit', status: 'completed', actorId: req.user.id });
+  audit(req.ctx, 'frontdesk.arrive', { type: 'student', id: a.student_id, name: a.name, detail: 'Booked campus visit' });
+  publish('queue', {});
+});
+
+/** Correcting a walk-in entered today. A new number can be typed over the old one; the old one is never shown back. */
+on('PATCH', '/api/frontdesk/visits/:id', { roles: ['frontdesk'] }, (req) => {
+  const v = deskVisit(req.params.id, req.user.id);
+  const s = v && findStudent(v.student_id);
+  if (!v || !s) throw new HttpError(404, 'not_found');
+  const b = req.body;
+  const changed: string[] = [];
+  if (typeof b.purpose === 'string' && str(b.purpose, 500) && str(b.purpose, 500) !== v.body) {
+    run('UPDATE interactions SET body=? WHERE id=?', str(b.purpose, 500), v.id);
+    changed.push('reason');
+  }
+  const details = ['name', 'course', 'college', 'phone'].some((k) => typeof b[k] === 'string' && b[k].trim());
+  if (details && !deskOwns(s)) throw new HttpError(409, 'not_yours_to_edit');
+  if (deskOwns(s)) {
+    const name = str(b.name, 80);
+    if (name.length >= 2 && name !== s.name) (run('UPDATE students SET name=? WHERE id=?', name, s.id), changed.push('name'));
+    if (typeof b.course === 'string' && knownCourse(str(b.course, 40)) !== (s.course || '')) (run('UPDATE students SET course=? WHERE id=?', knownCourse(str(b.course, 40)) || null, s.id), changed.push('course'));
+    if (typeof b.college === 'string' && knownCollege(str(b.college, 60)) !== (s.college || '')) (run('UPDATE students SET college=? WHERE id=?', knownCollege(str(b.college, 60)) || null, s.id), changed.push('college'));
+    const phone = normPhone(str(b.phone, 20));
+    if (str(b.phone, 20)) {
+      if (phone.length !== 10) throw new HttpError(400, 'bad_phone');
+      const other = get<{ id: string }>('SELECT id FROM students WHERE phone_idx=?', blind(phone));
+      if (other && other.id !== s.id) throw new HttpError(409, 'phone_on_file');
+      if (!other) (run('UPDATE students SET phone_enc=?, phone_idx=?, phone_mask=? WHERE id=?', seal(phone), blind(phone), maskPhone(phone), s.id), changed.push('mobile number'));
+    }
+  }
+  if (changed.length) {
+    forgetCatalog();
+    audit(req.ctx, 'frontdesk.edit', { type: 'student', id: s.id, name: str(b.name, 80) || s.name, detail: `Corrected the ${changed.join(', ')}` });
+    publish('interaction', { studentId: s.id });
+    publish('queue', {});
+  }
+  return { changed };
 });
 
 on('GET', '/api/students/:id', (req) => {
@@ -209,7 +279,13 @@ on('GET', '/api/students/:id', (req) => {
   const upcoming = all<any>("SELECT id,kind,start_at startAt,minutes,status,place FROM appointments WHERE student_id=? AND start_at>? AND status<>'cancelled' ORDER BY start_at LIMIT 5", s.id, Date.now() - 3_600_000);
   const viewers = get<{ n: number }>("SELECT COUNT(DISTINCT actor_id) n FROM audit WHERE target_id=? AND action='student.view' AND result='allowed' AND at>?", s.id, Date.now() - 7 * DAY)!.n;
   const chatLive = !!get("SELECT 1 FROM interactions WHERE student_id=? AND channel='chat' AND at>? LIMIT 1", s.id, Date.now() - 30 * 60_000);
-  return { student: record(s), timeline: timeline(s.id), upcoming, viewers, chatLive, assignees: assignable(req.user) };
+  const payments = all<any>('SELECT p.id,p.amount,p.kind,p.mode,p.note,p.at,p.voided_at voidedAt,u.name byName FROM payments p LEFT JOIN users u ON u.id=p.by_id WHERE p.student_id=? ORDER BY p.at DESC', s.id);
+  const received = payments.filter((p) => !p.voidedAt).reduce((n, p) => n + p.amount, 0);
+  return {
+    student: record(s), timeline: timeline(s.id), upcoming, viewers, chatLive, assignees: assignable(req.user),
+    fees: { quoted: s.fee_quoted, received, payments, kinds: PAYMENT_KINDS, modes: PAYMENT_MODES, canVoid: RANK[req.user.role] >= RANK.manager },
+    courses: courseList(), colleges: collegeList(), lostReasons: LOST_REASONS,
+  };
 });
 
 on('POST', '/api/students', (req) => {
@@ -217,19 +293,31 @@ on('POST', '/api/students', (req) => {
   const name = str(b.name, 80);
   if (name.length < 2) throw new HttpError(400, 'name_required');
   if (!b.consent) throw new HttpError(400, 'consent_required');
+  rateLimit(`create:${req.user.id}`, 30, 10 * 60_000);
   const walkin = b.source === 'Walk-in';
+  const desk = req.user.role === 'frontdesk';
   let s = findByContact(str(b.phone, 20), str(b.email, 120));
   const existing = !!s;
+  if (s && !canSee(req.user, s)) {
+    // The number or address belongs to a record this person cannot open. They are told it is on file and nothing more:
+    // no id, no name, no owner. Only the front desk, registering a visitor who is standing there, adds the visit to it.
+    audit(req.ctx, 'student.match', { type: 'student', id: s.id, name: s.name, detail: `${walkin && desk ? 'Walk-in added to' : 'New entry matched'} a record they cannot open` });
+    if (walkin && desk) {
+      addInteraction({ studentId: s.id, channel: 'walkin', direction: 'in', kind: 'visit', body: str(b.purpose, 500) || 'Visited the campus', status: 'completed', actorId: req.user.id });
+      publish('queue', {});
+    }
+    return { ok: true, existing: true };
+  }
   if (!s) {
     const consentChannels = (Array.isArray(b.channels) ? b.channels : ['call', 'whatsapp', 'sms', 'email']).filter((c: string) => CHANNELS.includes(c as Channel));
     s = createStudent({
-      name, phone: str(b.phone, 20), email: str(b.email, 120), course: knownCourse(str(b.course, 40)) || undefined, intake: str(b.intake, 30) || undefined,
+      name, phone: str(b.phone, 20), email: str(b.email, 120), course: knownCourse(str(b.course, 40)) || undefined, college: knownCollege(str(b.college, 60)) || undefined, intake: str(b.intake, 30) || undefined,
       city: str(b.city, 40) || undefined, source: str(b.source, 40) || 'Added by staff', consentChannels: walkin ? [...new Set([...consentChannels, 'walkin'])] : consentChannels,
       ownerId: req.user.role === 'counsellor' ? req.user.id : null,
     });
     audit(req.ctx, 'student.create', { type: 'student', id: s.id, name: s.name, detail: s.source });
     if (!s.owner_id) autoAssign(s);
-    courses.at = 0;
+    forgetCatalog();
   }
   if (walkin) addInteraction({ studentId: s.id, channel: 'walkin', direction: 'in', kind: 'visit', body: str(b.purpose, 500) || 'Visited the campus', status: 'completed', actorId: req.user.id });
   publish('queue', {});
@@ -243,18 +331,55 @@ on('PATCH', '/api/students/:id', (req) => {
     setStage(s.id, b.stage);
     audit(req.ctx, 'student.stage', { type: 'student', id: s.id, name: s.name, detail: `${s.stage} → ${b.stage}` });
   }
+  const edited: string[] = []; // what changed, by name; the log does not copy the values
   if (b.done && s.next_step) {
     addInteraction({ studentId: s.id, channel: 'system', direction: 'internal', kind: 'system', body: `Done: ${s.next_step}`, actorId: req.user.id, quiet: true });
     run('UPDATE students SET next_step=NULL, next_due_at=NULL WHERE id=?', s.id);
+    edited.push('next step done');
   }
   if (typeof b.nextStep === 'string') {
     const due = Number(b.nextDueAt) || Date.now() + DAY;
     run('UPDATE students SET next_step=?, next_due_at=? WHERE id=?', str(b.nextStep, 160) || null, str(b.nextStep, 160) ? due : null, s.id);
+    edited.push('next step');
   } else if (b.nextDueAt && s.next_step) {
     run('UPDATE students SET next_due_at=? WHERE id=?', Number(b.nextDueAt), s.id);
+    edited.push('due date');
   }
-  const fields: Record<string, string> = { course: 'course', intake: 'intake', city: 'city', language: 'language', bestTime: 'best_time', marks: 'marks' };
-  for (const [k, col] of Object.entries(fields)) if (typeof b[k] === 'string') run(`UPDATE students SET ${col}=? WHERE id=?`, str(b[k], 60) || null, s.id);
+  const fields: Record<string, string> = { course: 'course', intake: 'intake', city: 'city', language: 'language', bestTime: 'best_time', marks: 'marks', college: 'college', collegeAdvised: 'college_advised' };
+  const tidy: Record<string, (v: string) => string> = { course: knownCourse, college: knownCollege, collegeAdvised: knownCollege };
+  const named: Record<string, string> = { bestTime: 'best time to call', collegeAdvised: 'college advised' };
+  for (const [k, col] of Object.entries(fields)) {
+    if (typeof b[k] !== 'string') continue;
+    const value = (tidy[k] ? tidy[k](str(b[k], 60)) : str(b[k], 60)) || null;
+    if (value === ((s as any)[col] ?? null)) continue;
+    run(`UPDATE students SET ${col}=? WHERE id=?`, value, s.id);
+    edited.push(named[k] || k);
+  }
+  if (typeof b.collegeAdvised === 'string' && knownCollege(str(b.collegeAdvised, 60)) && knownCollege(str(b.collegeAdvised, 60)) !== s.college_advised) {
+    addInteraction({ studentId: s.id, channel: 'system', direction: 'internal', kind: 'system', body: `Advised ${knownCollege(str(b.collegeAdvised, 60))}`, actorId: req.user.id, quiet: true });
+  }
+  if (b.feeQuoted !== undefined) {
+    const fee = Math.round(Number(b.feeQuoted));
+    if (b.feeQuoted !== null && b.feeQuoted !== '' && !(fee >= 0 && fee <= 50_000_000)) throw new HttpError(400, 'bad_amount');
+    const quoted = b.feeQuoted === null || b.feeQuoted === '' ? null : fee;
+    if (quoted !== s.fee_quoted) (run('UPDATE students SET fee_quoted=? WHERE id=?', quoted, s.id), edited.push('fee quoted'));
+  }
+  if (edited.length) audit(req.ctx, 'student.edit', { type: 'student', id: s.id, name: s.name, detail: `Changed: ${edited.join(', ')}` });
+  // Closing a student as lost keeps the stage they reached, so the office can see where and why admissions fall away.
+  if (b.lost && !s.lost_at) {
+    const reason = LOST_REASONS.includes(b.lost.reason) ? b.lost.reason : 'Other';
+    const note = str(b.lost.note, 200);
+    run('UPDATE students SET lost_at=?, lost_reason=?, next_step=NULL, next_due_at=NULL, waiting_since=NULL, waiting_channel=NULL, waiting_text=NULL WHERE id=?', Date.now(), reason, s.id);
+    run("UPDATE appointments SET status='cancelled' WHERE student_id=? AND start_at>? AND status IN('booked','tentative')", s.id, Date.now());
+    addInteraction({ studentId: s.id, channel: 'system', direction: 'internal', kind: 'system', body: `Closed as lost: ${reason}${note ? ` · ${note}` : ''}`, actorId: req.user.id, quiet: true });
+    audit(req.ctx, 'student.lost', { type: 'student', id: s.id, name: s.name, detail: `${reason} · was at ${s.stage}` });
+  }
+  if (b.reopen && s.lost_at) {
+    run('UPDATE students SET lost_at=NULL, lost_reason=NULL WHERE id=?', s.id);
+    addInteraction({ studentId: s.id, channel: 'system', direction: 'internal', kind: 'system', body: 'Reopened', actorId: req.user.id, quiet: true });
+    audit(req.ctx, 'student.reopen', { type: 'student', id: s.id, name: s.name });
+  }
+  forgetCatalog();
   publish('interaction', { studentId: s.id });
   publish('queue', {});
 });
@@ -266,7 +391,9 @@ on('POST', '/api/students/:id/note', (req) => {
   const s = load(req);
   const body = str(req.body.body, 2000);
   if (!body) throw new HttpError(400, 'empty_message');
-  return { id: addInteraction({ studentId: s.id, channel: 'note', direction: 'internal', kind: 'note', body, actorId: req.user.id }) };
+  const id = addInteraction({ studentId: s.id, channel: 'note', direction: 'internal', kind: 'note', body, actorId: req.user.id });
+  audit(req.ctx, 'note.add', { type: 'student', id: s.id, name: s.name });
+  return { id };
 });
 
 on('POST', '/api/students/:id/call', (req) => placeCall(req.ctx, load(req)));
@@ -275,7 +402,9 @@ on('POST', '/api/students/:id/video', (req) => startVideo(req.ctx, load(req)));
 
 on('POST', '/api/students/:id/visit', (req) => {
   const s = load(req);
-  return { id: addInteraction({ studentId: s.id, channel: 'walkin', direction: 'in', kind: 'visit', body: str(req.body.purpose, 500) || 'Visited the campus', status: 'completed', actorId: req.user.id, meta: { minutes: Number(req.body.minutes) || 0 } }) };
+  const id = addInteraction({ studentId: s.id, channel: 'walkin', direction: 'in', kind: 'visit', body: str(req.body.purpose, 500) || 'Visited the campus', status: 'completed', actorId: req.user.id, meta: { minutes: Number(req.body.minutes) || 0 } });
+  audit(req.ctx, 'visit.log', { type: 'student', id: s.id, name: s.name });
+  return { id };
 });
 
 /** Managers can see a full number or address for a stated reason, a few times a day. Each reveal is logged with the reason. */
@@ -309,13 +438,47 @@ on('POST', '/api/students/:id/consent', (req) => {
 });
 
 /** Erasure on request (DPDP Act): contact details and message text are removed; the access log keeps that it happened. */
-on('POST', '/api/students/:id/erase', { roles: ['manager'] }, (req) => {
+on('POST', '/api/students/:id/erase', { roles: ['manager', 'owner'] }, (req) => {
   const s = load(req);
   run(`UPDATE students SET name='Erased on request', phone_enc=NULL, phone_idx=NULL, phone_mask=NULL, email_enc=NULL, email_idx=NULL, email_mask=NULL,
         city=NULL, marks=NULL, consent_channels='[]', next_step=NULL, next_due_at=NULL, waiting_since=NULL, waiting_text=NULL WHERE id=?`, s.id);
+  // The copies of sent messages kept for the provider go too, before the timeline rows they hang from are emptied.
+  run("UPDATE outbox SET payload='{}' WHERE interaction_id IN (SELECT id FROM interactions WHERE student_id=?)", s.id);
   run("UPDATE interactions SET body='', meta='{}' WHERE student_id=?", s.id);
   run('DELETE FROM chats WHERE student_id=?', s.id);
+  run('UPDATE payments SET note=NULL WHERE student_id=?', s.id);
   run("UPDATE appointments SET status='cancelled' WHERE student_id=? AND start_at>?", s.id, Date.now());
   audit(req.ctx, 'student.erase', { type: 'student', id: s.id, name: 'Erased on request', detail: str(req.body.reason, 200) || 'Erasure request' });
+  publish('interaction', { studentId: s.id });
+});
+
+// ── Fees ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+// A payment is recorded against the student by whoever took it. It cannot be edited or deleted; a manager or the
+// owner can void a wrong entry, and both the entry and the void stay in the access log.
+on('POST', '/api/students/:id/payments', (req) => {
+  const s = load(req);
+  const amount = Math.round(Number(req.body.amount));
+  if (!(amount > 0 && amount <= 50_000_000)) throw new HttpError(400, 'bad_amount');
+  const kind = PAYMENT_KINDS.includes(req.body.kind) ? req.body.kind : PAYMENT_KINDS[0];
+  const mode = PAYMENT_MODES.includes(req.body.mode) ? req.body.mode : PAYMENT_MODES[0];
+  const id = newId('pay');
+  run('INSERT INTO payments(id,student_id,amount,kind,mode,note,at,by_id) VALUES(?,?,?,?,?,?,?,?)', id, s.id, amount, kind, mode, str(req.body.note, 80) || null, Date.now(), req.user.id);
+  const rupees = `₹${amount.toLocaleString('en-IN')}`;
+  addInteraction({ studentId: s.id, channel: 'system', direction: 'internal', kind: 'system', body: `${kind} received: ${rupees} by ${mode}`, actorId: req.user.id, quiet: true });
+  audit(req.ctx, 'payment.record', { type: 'student', id: s.id, name: s.name, detail: `${kind} · ${rupees} · ${mode}` });
+  publish('interaction', { studentId: s.id });
+  return { id };
+});
+
+on('POST', '/api/payments/:id/void', { roles: ['manager', 'owner'] }, (req) => {
+  const p = get<any>('SELECT * FROM payments WHERE id=? AND voided_at IS NULL', req.params.id);
+  const s = p && findStudent(p.student_id);
+  if (!p || !s) throw new HttpError(404, 'not_found');
+  const reason = str(req.body.reason, 120);
+  if (reason.length < 4) throw new HttpError(400, 'reason_required');
+  run('UPDATE payments SET voided_at=?, voided_by=? WHERE id=?', Date.now(), req.user.id, p.id);
+  const rupees = `₹${Number(p.amount).toLocaleString('en-IN')}`;
+  addInteraction({ studentId: s.id, channel: 'system', direction: 'internal', kind: 'system', body: `Payment of ${rupees} voided: ${reason}`, actorId: req.user.id, quiet: true });
+  audit(req.ctx, 'payment.void', { type: 'student', id: s.id, name: s.name, detail: `${p.kind} · ${rupees} · ${reason}` });
   publish('interaction', { studentId: s.id });
 });

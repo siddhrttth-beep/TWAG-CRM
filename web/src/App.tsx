@@ -1,4 +1,4 @@
-import { Calendar as CalendarIcon, Columns3, FlaskConical, GraduationCap, LogOut, MapPin, MonitorSmartphone, Search, ShieldCheck, Sun, Users } from 'lucide-react';
+import { Calendar as CalendarIcon, Columns3, FlaskConical, GraduationCap, IdCard, ListChecks, LogOut, MapPin, MonitorSmartphone, Search, ShieldCheck, Sun, Users } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, ApiError, getDevice, onLockout, openStream, syncClock, useData } from './lib/api';
 import { ROLE } from './lib/fmt';
@@ -10,26 +10,33 @@ import { FrontDesk } from './pages/FrontDesk';
 import { Gate, Paused, SignIn, type GateInfo } from './pages/Gate';
 import { Palette } from './pages/Palette';
 import { Pipeline } from './pages/Pipeline';
+import { Setup } from './pages/Setup';
 import { Simulator } from './pages/Simulator';
+import { Staff } from './pages/Staff';
 import { Student } from './pages/Student';
 import { Students } from './pages/Students';
 import { Team } from './pages/Team';
 import { Today } from './pages/Today';
 
-export type Me = { id: string; name: string; email: string; role: 'counsellor' | 'lead' | 'manager' | 'frontdesk'; team: string | null; desk: string | null; presence: string; device: string; demo: boolean; counts?: { today: number; alerts: number } };
+export type Me = { id: string; name: string; email: string; role: 'counsellor' | 'lead' | 'manager' | 'frontdesk' | 'owner'; team: string | null; desk: string | null; presence: string; device: string; demo: boolean; counts?: { today: number; alerts: number } };
 type Phase = { at: 'boot' } | { at: 'gate'; gate: GateInfo } | { at: 'signin'; gate: GateInfo } | { at: 'paused' } | { at: 'app'; me: Me };
 
+// Each role sees only the screens its work needs. Groups keep the longer lists readable: the day's work, the team, the controls.
 const NAV = [
-  { id: 'today', label: 'Today', icon: Sun, roles: ['counsellor', 'lead', 'manager'] },
-  { id: 'students', label: 'Students', icon: GraduationCap, roles: ['counsellor', 'lead', 'manager'] },
-  { id: 'pipeline', label: 'Pipeline', icon: Columns3, roles: ['counsellor', 'lead', 'manager'] },
-  { id: 'calendar', label: 'Calendar', icon: CalendarIcon, roles: ['counsellor', 'lead', 'manager'] },
-  { id: 'team', label: 'Team', icon: Users, roles: ['lead', 'manager'] },
-  { id: 'access-log', label: 'Access log', icon: ShieldCheck, roles: ['lead', 'manager'] },
-  { id: 'devices', label: 'Devices', icon: MonitorSmartphone, roles: ['manager'] },
-  { id: 'front-desk', label: 'Front desk', icon: MapPin, roles: ['frontdesk'] },
+  { id: 'today', label: 'Today', icon: Sun, group: 'work', roles: ['counsellor', 'lead', 'manager'] },
+  { id: 'students', label: 'Students', icon: GraduationCap, group: 'work', roles: ['counsellor', 'lead', 'manager', 'owner'] },
+  { id: 'pipeline', label: 'Pipeline', icon: Columns3, group: 'work', roles: ['counsellor', 'lead', 'manager', 'owner'] },
+  { id: 'calendar', label: 'Calendar', icon: CalendarIcon, group: 'work', roles: ['counsellor', 'lead', 'manager'] },
+  { id: 'front-desk', label: 'Front desk', icon: MapPin, group: 'work', roles: ['frontdesk'] },
+  { id: 'team', label: 'Team', icon: Users, group: 'team', roles: ['lead', 'manager', 'owner'] },
+  { id: 'staff', label: 'Staff', icon: IdCard, group: 'team', roles: ['manager', 'owner'] },
+  { id: 'access-log', label: 'Access log', icon: ShieldCheck, group: 'admin', roles: ['lead', 'manager', 'owner'] },
+  { id: 'devices', label: 'Devices', icon: MonitorSmartphone, group: 'admin', roles: ['manager', 'owner'] },
+  { id: 'setup', label: 'Setup', icon: ListChecks, group: 'admin', roles: ['manager', 'owner'] },
 ];
-const home = (role: string) => (role === 'frontdesk' ? 'front-desk' : role === 'manager' ? 'team' : 'today');
+const home = (role: string) => (role === 'frontdesk' ? 'front-desk' : role === 'manager' || role === 'owner' ? 'team' : 'today');
+/** New leads are handed to counsellors and team leads, so only they set themselves available or away. */
+const takesLeads = (role: string) => role === 'counsellor' || role === 'lead';
 
 function useRoute() {
   const read = () => { const [path, query = ''] = location.hash.replace(/^#\/?/, '').split('?'); const [view = '', param = ''] = path.split('/'); return { view, param, query: new URLSearchParams(query) }; };
@@ -118,8 +125,8 @@ function Shell({ me: first, onSignOut }: { me: Me; onSignOut: () => void }) {
         <a className="brand" onClick={() => go(`/${home(me.role)}`)}><img className="m" src="/mark.png" alt="" /><img className="w" src="/wordmark.png" alt="EduCRM" /></a>
         {me.role !== 'frontdesk' && <button className="find" onClick={() => setPalette(true)}><Search className="ic" /><span>Search</span><kbd>Ctrl K</kbd></button>}
         <nav className="nav" aria-label="Main">
-          {allowed.map((n) => (
-            <a key={n.id} href={`#/${n.id}`} data-nav={n.id} aria-current={current === n.id ? 'page' : undefined} title={n.label}>
+          {allowed.map((n, i) => (
+            <a key={n.id} href={`#/${n.id}`} data-nav={n.id} className={cx(i > 0 && allowed[i - 1].group !== n.group && 'gap')} aria-current={current === n.id ? 'page' : undefined} title={n.label}>
               <n.icon className="ic" /><span>{n.label}</span>
               {n.id === 'today' && !!me.counts?.today && <span className="n">{me.counts.today}</span>}
               {n.id === 'access-log' && !!me.counts?.alerts && <span className="n">{me.counts.alerts}</span>}
@@ -131,10 +138,10 @@ function Shell({ me: first, onSignOut }: { me: Me; onSignOut: () => void }) {
           <div className="device" title="This device is registered and on the office network"><span className="dot mint" /><span>Office device · {me.device}</span></div>
           <Menu up button={(open) => (
             <button className="me" onClick={open} aria-label="Account">
-              <Avatar name={me.name} /><div><b>{me.name}</b><span>{ROLE[me.role]}{me.presence === 'away' ? ' · Away' : ''}</span></div>
+              <Avatar name={me.name} /><div><b>{me.name}</b><span>{ROLE[me.role]}{takesLeads(me.role) && me.presence === 'away' ? ' · Away' : ''}</span></div>
             </button>
           )}>{(close) => (<>
-            {me.role !== 'frontdesk' && <>
+            {takesLeads(me.role) && <>
               <span className="cap">New leads</span>
               <button role="menuitemradio" aria-checked={me.presence !== 'away'} onClick={() => { setPresence('available'); close(); }}><span className="dot mint" />Available</button>
               <button role="menuitemradio" aria-checked={me.presence === 'away'} onClick={() => { setPresence('away'); close(); }}><span className="dot" />Away</button>
@@ -154,6 +161,8 @@ function Shell({ me: first, onSignOut }: { me: Me; onSignOut: () => void }) {
         {view === 'team' && <Team me={me} />}
         {view === 'access-log' && <AccessLog me={me} query={route.query} />}
         {view === 'devices' && <Devices />}
+        {view === 'staff' && <Staff me={me} />}
+        {view === 'setup' && <Setup />}
         {view === 'front-desk' && <FrontDesk />}
       </main>
       {palette && <Palette onClose={() => setPalette(false)} />}

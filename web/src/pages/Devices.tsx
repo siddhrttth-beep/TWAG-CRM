@@ -9,6 +9,7 @@ type Data = {
   networks: { cidr: string; label: string; fixed?: boolean }[];
   rules: Rules;
   thisDevice: string;
+  canSetPolicy: boolean;
 };
 type LimitKey = 'viewLimit' | 'pageSize' | 'revealPerDay' | 'idleMinutes';
 type Rules = { viewLimit: Record<string, number>; viewWindowMinutes: number; pageSize: number; revealPerDay: number; idleMinutes: number; bounds?: Record<LimitKey, { min: number; max: number }> };
@@ -45,13 +46,13 @@ export function Devices() {
         </div>
         <div className="stack">
           <div className="card">
-            <div className="card-h">Office networks</div>
+            <div className="card-h">Office networks{!data.canSetPolicy && <span>Set by the owner</span>}</div>
             <div className="list">{data.networks.map((n) => (
-              <div className="li" key={n.cidr} style={{ gridTemplateColumns: 'minmax(0,1fr) auto' }}><div><b className="mono">{n.cidr}</b><small>{n.label}</small></div>{!n.fixed && <button className="btn sm" onClick={() => removeNetwork(n.cidr)}>Remove</button>}</div>
+              <div className="li" key={n.cidr} style={{ gridTemplateColumns: 'minmax(0,1fr) auto' }}><div><b className="mono">{n.cidr}</b><small>{n.label}</small></div>{!n.fixed && data.canSetPolicy && <button className="btn sm" onClick={() => removeNetwork(n.cidr)}>Remove</button>}</div>
             ))}</div>
-            <form className="inline" onSubmit={addNetwork}><input className="input" value={cidr} onChange={(e) => setCidr(e.target.value)} placeholder="203.0.113.0/24" aria-label="Network to add" required /><button className="btn sm">Add</button></form>
+            {data.canSetPolicy && <form className="inline" onSubmit={addNetwork}><input className="input" value={cidr} onChange={(e) => setCidr(e.target.value)} placeholder="203.0.113.0/24" aria-label="Network to add" required /><button className="btn sm">Add</button></form>}
           </div>
-          <Limits rules={r} onSaved={reload} />
+          <Limits rules={r} canEdit={data.canSetPolicy} onSaved={reload} />
         </div>
       </div>
       {adding && <NewCode onClose={() => { setAdding(false); reload(); }} />}
@@ -59,13 +60,13 @@ export function Devices() {
   );
 }
 
-/** The working limits. A manager can move each one inside fixed bounds; the change is written to the access log. */
-function Limits({ rules, onSaved }: { rules: Rules; onSaved: () => void }) {
+/** The working limits. Only the owner can move them, inside fixed bounds, because the owner is the one role they do not restrain: a manager reads them here but cannot raise the limit on their own reveals. */
+function Limits({ rules, canEdit, onSaved }: { rules: Rules; canEdit: boolean; onSaved: () => void }) {
   const now = { viewLimit: rules.viewLimit.counsellor, pageSize: rules.pageSize, revealPerDay: rules.revealPerDay, idleMinutes: rules.idleMinutes };
   const [f, setF] = useState<Record<LimitKey, string> | null>(null);
   const rows: [LimitKey, string, string][] = [
     ['viewLimit', `Records a counsellor can open in ${rules.viewWindowMinutes} minutes`, ''], ['pageSize', 'Rows per list page', ''],
-    ['revealPerDay', 'Contact reveals per manager per day', ''], ['idleMinutes', 'Sign-out after no activity', 'min'],
+    ['revealPerDay', 'Contact reveals a manager can make per day', ''], ['idleMinutes', 'Minutes of no activity before sign-out', ''],
   ];
   const edit = () => setF({ viewLimit: String(now.viewLimit), pageSize: String(now.pageSize), revealPerDay: String(now.revealPerDay), idleMinutes: String(now.idleMinutes) });
   const save = async (e: FormEvent) => {
@@ -77,11 +78,11 @@ function Limits({ rules, onSaved }: { rules: Rules; onSaved: () => void }) {
   };
   return (
     <form className="card" onSubmit={save}>
-      <div className="card-h">Limits{!f && <button type="button" className="btn ghost sm icon" aria-label="Edit the limits" title="Edit" onClick={edit}><PenLine className="ic" /></button>}</div>
+      <div className="card-h">Limits{!canEdit ? <span>Set by the owner</span> : !f && <button type="button" className="btn ghost sm icon" aria-label="Edit the limits" title="Edit" onClick={edit}><PenLine className="ic" /></button>}</div>
       <div className="card-b"><dl className={cx('rules', f && 'editing')}>
         {rows.map(([k, label, unit]) => (
           <div key={k}><dt>{f ? <label htmlFor={`limit-${k}`}>{label}</label> : label}</dt>
-            <dd>{f ? <input id={`limit-${k}`} className="input num" type="number" inputMode="numeric" step={1} min={rules.bounds?.[k].min} max={rules.bounds?.[k].max} value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })} required /> : now[k]}{unit && ` ${unit}`}</dd></div>
+            <dd>{f ? <input id={`limit-${k}`} className="input num" type="text" inputMode="numeric" pattern="[0-9]{1,4}" title={`${rules.bounds?.[k].min} to ${rules.bounds?.[k].max}`} value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })} required /> : now[k]}{unit && ` ${unit}`}</dd></div>
         ))}
         <div><dt>Export or download of lists</dt><dd>Off</dd></div>
       </dl>

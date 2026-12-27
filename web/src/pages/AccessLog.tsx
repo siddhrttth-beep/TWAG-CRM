@@ -17,6 +17,10 @@ const ACTION: Record<string, string> = {
   'copy.blocked': 'Tried to copy', 'print.blocked': 'Tried to print', 'export.blocked': 'Tried to export',
   'device.enrol': 'Registered a device', 'device.revoke': 'Revoked a device', 'device.code': 'Created an enrolment code', 'network.add': 'Added an office network', 'network.remove': 'Removed an office network',
   'alert.resolve': 'Reviewed an alert', 'settings.change': 'Changed a setting', 'gateway.simulate': 'Ran a channel test', 'frontdesk.view': 'Opened the front desk list',
+  'student.edit': 'Edited student details', 'student.match': 'Matched a number already on file', 'student.lost': 'Closed as lost', 'student.reopen': 'Reopened student',
+  'note.add': 'Added a note', 'visit.log': 'Logged a visit', 'appointment.book': 'Booked a session', 'appointment.change': 'Changed a session', 'appointment.cancel': 'Cancelled a session', 'booking.create': 'Booking from the website',
+  'payment.record': 'Recorded a payment', 'payment.void': 'Voided a payment', 'frontdesk.arrive': 'Marked a visitor as arrived', 'frontdesk.edit': 'Corrected a walk-in entry',
+  'staff.add': 'Added a staff account', 'staff.change': 'Changed a staff account', 'staff.password': 'Issued a temporary password', 'audit.view': 'Opened the access log', 'audit.rekey': 'Access log key started',
 };
 const GROUPS: [string, string][] = [['', 'All actions'], ['student.view', 'Viewed student'], ['students', 'Lists and searches'], ['contact.reveal', 'Revealed contact'], ['message', 'Messages'], ['call', 'Calls'], ['auth', 'Sign-ins'], ['access', 'Access attempts'], ['copy', 'Copy attempts'], ['device', 'Devices']];
 const stamp = (t: number) => new Date(t).toLocaleTimeString('en-GB', { hour12: false });

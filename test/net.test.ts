@@ -5,6 +5,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+process.env.EDUCRM_DEMO = '1';
 process.env.EDUCRM_DATA_DIR = mkdtempSync(join(tmpdir(), 'educrm-net-'));
 process.env.EDUCRM_IP_HEADER = 'cf-connecting-ip,x-forwarded-for';
 process.env.EDUCRM_TRUSTED_HOPS = '2';

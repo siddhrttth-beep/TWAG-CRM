@@ -16,7 +16,7 @@ export type Req = {
   node: IncomingMessage; res: ServerResponse; ctx: Ctx; user: User; sid: string; inspection: Inspection | null;
 };
 type Handler = (req: Req) => unknown | Promise<unknown>;
-type Route = { method: string; re: RegExp; keys: string[]; gate: Gate; roles?: Role[]; handler: Handler };
+type Route = { method: string; pattern: string; re: RegExp; keys: string[]; gate: Gate; roles?: Role[]; handler: Handler };
 
 export const STREAM = Symbol('stream');
 const routes: Route[] = [];
@@ -26,7 +26,7 @@ export function on(method: string, path: string, a: { gate?: Gate; roles?: Role[
   const handler = (typeof a === 'function' ? a : b) as Handler;
   const keys: string[] = [];
   const re = new RegExp('^' + path.replace(/:(\w+)/g, (_, k) => (keys.push(k), '([^/]+)')) + '$');
-  routes.push({ method, re, keys, gate: opts.gate || 'session', roles: opts.roles, handler });
+  routes.push({ method, pattern: path, re, keys, gate: opts.gate || 'session', roles: opts.roles, handler });
 }
 
 const MAX_BODY = 256 * 1024;
@@ -84,15 +84,22 @@ function serveStatic(path: string, res: ServerResponse) {
     'Content-Type': TYPES[extname(file)] || 'application/octet-stream',
     'Cache-Control': hashed ? 'public, max-age=31536000, immutable' : 'no-cache',
   });
-  createReadStream(file).pipe(res);
+  createReadStream(file).on('error', () => res.destroy()).pipe(res);
 }
 
 export async function handle(node: IncomingMessage, res: ServerResponse) {
-  const url = new URL(node.url || '/', 'http://local');
-  const path = url.pathname;
-  securityHeaders(node, res);
-  if (!/^\/(api|gateway|public)\//.test(path)) return serveStatic(path, res);
+  let url: URL;
   try {
+    // A request line the URL parser rejects (for example "//[") is answered, not allowed to end the process.
+    url = new URL(node.url || '/', 'http://local');
+  } catch {
+    res.writeHead(400, { 'Content-Type': 'text/plain' });
+    return res.end('Bad request');
+  }
+  const path = url.pathname;
+  try {
+    securityHeaders(node, res);
+    if (!/^\/(api|gateway|public)\//.test(path)) return serveStatic(path, res);
     const raw = await readBody(node);
     let found: Route | undefined;
     let m: RegExpMatchArray | null = null;
@@ -100,11 +107,19 @@ export async function handle(node: IncomingMessage, res: ServerResponse) {
     if (!found || !m) throw new HttpError(404, 'not_found');
     let body: any = {};
     if (raw.length) {
-      try { body = JSON.parse(raw.toString('utf8')); } catch { throw new HttpError(400, 'bad_json'); }
+      // Telephony and SMS providers post their webhooks as form fields, so the gateway reads those as well as JSON.
+      if (found.gate === 'gateway' && String(node.headers['content-type'] || '').includes('application/x-www-form-urlencoded')) {
+        body = Object.fromEntries(new URLSearchParams(raw.toString('utf8')));
+      } else {
+        try { body = JSON.parse(raw.toString('utf8')); } catch { throw new HttpError(400, 'bad_json'); }
+      }
+      if (body === null || typeof body !== 'object') throw new HttpError(400, 'bad_json');
     }
+    let params: Record<string, string>;
+    try { params = Object.fromEntries(found.keys.map((k, i) => [k, decodeURIComponent(m![i + 1])])); } catch { throw new HttpError(400, 'bad_path'); }
+    const what = `${node.method} ${found.pattern}`; // the route, not the raw path: the access log never stores what a stranger typed
     const req: Req = {
-      method: node.method || 'GET', path, query: url.searchParams, body, node, res, sid: '', inspection: null,
-      params: Object.fromEntries(found.keys.map((k, i) => [k, decodeURIComponent(m![i + 1])])),
+      method: node.method || 'GET', path, query: url.searchParams, body, node, res, sid: '', inspection: null, params,
       ctx: { ip: '', office: false, device: null, user: null }, user: null as unknown as User,
     };
     if (found.gate === 'gateway') {
@@ -114,7 +129,7 @@ export async function handle(node: IncomingMessage, res: ServerResponse) {
       req.ctx = ins.ctx;
       req.inspection = ins;
       if (found.gate === 'device' || found.gate === 'session') {
-        if (!ins.network || !ins.device) deny(ins, `${node.method} ${path}`);
+        if (!ins.network || !ins.device) deny(ins, what);
       }
       if (found.gate === 'session') {
         const s = session(node, ins);
@@ -122,7 +137,7 @@ export async function handle(node: IncomingMessage, res: ServerResponse) {
         req.sid = s.sid;
         ins.ctx.user = s.user;
         if (found.roles && !found.roles.includes(s.user.role)) {
-          audit(req.ctx, 'access.denied', { detail: `Role not allowed (${node.method} ${path})`, blocked: true });
+          audit(req.ctx, 'access.denied', { detail: `Role not allowed (${what})`, blocked: true });
           throw new HttpError(403, 'forbidden');
         }
       }

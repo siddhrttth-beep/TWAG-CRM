@@ -2,7 +2,7 @@
 import { audit } from './audit.ts';
 import { config } from './config.ts';
 import { newId } from './crypto.ts';
-import { get, run, tx } from './db.ts';
+import { all, get, run, tx } from './db.ts';
 import { limits } from './limits.ts';
 import { dropUser, publish } from './sse.ts';
 import { HttpError, type Ctx, type Student, type User } from './types.ts';
@@ -34,6 +34,13 @@ export function pauseUser(u: User, title: string, detail: string) {
   });
   dropUser(u.id);
   publish('alert', {}, (x) => x.role !== 'counsellor' && x.role !== 'frontdesk');
+}
+
+/** Open alerts this person may see. A team lead sees and acts on alerts about their own team only. */
+export function openAlerts(u: User) {
+  return all<{ id: string; kind: string; userId: string | null; title: string; detail: string; at: number }>(
+    `SELECT id,kind,user_id userId,title,detail,at FROM alerts WHERE resolved_at IS NULL ${u.role === 'lead' ? 'AND (user_id IS NULL OR user_id IN (SELECT id FROM users WHERE team=?))' : ''} ORDER BY at DESC`,
+    ...(u.role === 'lead' ? [u.team || ''] : []));
 }
 
 export function resumeUser(userId: string) {
@@ -72,6 +79,9 @@ const buckets = new Map<string, { n: number; reset: number }>();
 export function rateLimit(key: string, max: number, windowMs: number) {
   const now = Date.now();
   const b = buckets.get(key);
-  if (!b || b.reset < now) return void buckets.set(key, { n: 1, reset: now + windowMs });
+  if (!b || b.reset < now) {
+    if (buckets.size >= 20_000) for (const [k, v] of buckets) if (v.reset < now) buckets.delete(k); // keys come from strangers: keep the map bounded
+    return void buckets.set(key, { n: 1, reset: now + windowMs });
+  }
   if (++b.n > max) throw new HttpError(429, 'slow_down');
 }

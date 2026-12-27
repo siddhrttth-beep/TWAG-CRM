@@ -5,7 +5,7 @@
 // mapping. Without credentials a channel runs in "simulated" mode: the request is built and stored, not sent.
 import { audit } from './audit.ts';
 import { autoAssign } from './allocate.ts';
-import { maskEmail, maskPhone, newId, token, unseal } from './crypto.ts';
+import { maskEmail, maskPhone, newId, redact, token, unseal } from './crypto.ts';
 import { all, get, run } from './db.ts';
 import { publish, tellVisitor } from './sse.ts';
 import { addInteraction, createStudent, findByContact } from './students.ts';
@@ -84,7 +84,7 @@ export const adapters: Record<Channel, Adapter> = {
       if (!p?.from) return [];
       const m = String(p.from).match(/^(.*?)<([^>]+)>\s*$/);
       const body = p.subject ? `${p.subject}\n\n${p.text || ''}` : String(p.text || '');
-      return [{ type: 'event', email: (m ? m[2] : p.from).trim(), name: m?.[1].trim().replace(/^"|"$/g, '') || undefined, kind: 'message', body: body.trim(), meta: { subject: p.subject } }];
+      return [{ type: 'event', email: (m ? m[2] : p.from).trim(), name: m?.[1].trim().replace(/^"|"$/g, '') || undefined, kind: 'message', body: body.trim(), meta: { subject: p.subject ? redact(String(p.subject).slice(0, 200)) : undefined }, ref: p['Message-Id'] || p.message_id || undefined }];
     },
     build: (to, msg) => ({ url: 'https://email-provider.example/send', payload: { to: to.email, from: env('MAIL_FROM') || 'admissions@college.example', subject: msg.subject || 'From the admissions office', text: msg.body } }),
     sample: (w, text) => ({ from: `${w.name} <${w.email}>`, to: 'admissions@college.example', subject: 'Admission enquiry', text }),
@@ -125,6 +125,8 @@ export function receive(channel: Channel, payload: unknown): { studentId: string
       }
       continue;
     }
+    // Providers retry a webhook until it is acknowledged. A message id already on the timeline is not written twice.
+    if (item.ref && get('SELECT 1 FROM interactions WHERE provider_ref=? AND channel=? LIMIT 1', String(item.ref), channel)) continue;
     let s: Student | undefined = item.studentId ? get<Student>('SELECT * FROM students WHERE id=?', item.studentId) : findByContact(item.phone, item.email);
     const created = !s;
     if (!s) {
@@ -155,7 +157,11 @@ export function send(ctx: Ctx, s: Student, channel: Channel, body: string, subje
   if (channel === 'email' ? !to.email : channel !== 'chat' && !to.phone) throw new HttpError(409, 'no_address');
   const ref = `out_${token().slice(0, 18)}`;
   const id = addInteraction({ studentId: s.id, channel, direction: 'out', kind: 'message', body: text, status: 'sent', actorId: ctx.user?.id, ref, meta: subject ? { subject } : {} });
-  if (channel === 'chat') tellVisitor(s.id, text, Date.now());
+  if (channel === 'chat') {
+    // Only the browser that started this enquiry holds its chat token, so only that browser receives the reply.
+    const chat = get<{ token_hash: string }>('SELECT token_hash FROM chats WHERE student_id=? ORDER BY created_at LIMIT 1', s.id);
+    if (chat) tellVisitor(chat.token_hash, text, Date.now());
+  }
   else dispatch(channel, id, ref, to, { body: text, subject });
   audit(ctx, 'message.send', { type: 'student', id: s.id, name: s.name, detail: adapters[channel].label });
   return { id };

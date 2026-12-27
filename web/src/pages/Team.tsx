@@ -2,15 +2,15 @@ import { ChevronDown, TriangleAlert } from 'lucide-react';
 import { useState } from 'react';
 import type { Me } from '../App';
 import { api, explain, useData } from '../lib/api';
-import { ago, clock, span } from '../lib/fmt';
+import { ago, clock, rupeesShort, span } from '../lib/fmt';
 import { Avatar, ChannelIcon, cx, Dialog, PeopleMenu, toast } from '../lib/ui';
 
 export type Alert = { id: string; kind: string; userId: string | null; title: string; detail: string; at: number };
-type Person = { id: string; name: string; role: string; status: string; presence: string; open: number; waiting: number; oldestWaitMs: number | null; overdue: number; firstReplyMs: number | null; enrolled: number };
+type Person = { id: string; name: string; role: string; status: string; presence: string; open: number; waiting: number; oldestWaitMs: number | null; overdue: number; firstReplyMs: number | null; enrolled: number; fees: number };
 type Lead = { id: string; name: string; course: string | null; source: string | null; lastChannel: string | null; createdAt: number; suggest: { id: string; name: string } | null };
 type Data = {
-  figures: { waiting: number; waitingOverHour: number; firstReplyMs: number | null; firstReplyTargetMs: number; unassigned: number; oldestUnassignedMs: number | null; enrolled: number };
-  counsellors: Person[]; unassigned: Lead[]; channels: { channel: string; label: string; provider: string; mode: string; today: number }[]; autoAssign: boolean; alerts: Alert[];
+  figures: { waiting: number; waitingOverHour: number; firstReplyMs: number | null; firstReplyTargetMs: number; unassigned: number; oldestUnassignedMs: number | null; enrolled: number; fees: number; feesDue: number; lost: number; lostTop: string | null };
+  counsellors: Person[]; unassigned: Lead[]; channels: { channel: string; label: string; provider: string; mode: string; today: number }[]; autoAssign: boolean; canToggleAuto: boolean; alerts: Alert[];
 };
 
 export function AlertCard({ alert, onDone }: { alert: Alert; onDone: () => void }) {
@@ -48,20 +48,21 @@ export function Team({ me }: { me: Me }) {
     <section className="view">
       <div className="head">
         <h1>Team</h1>
-        {me.role === 'manager' && <label className="check" style={{ alignItems: 'center' }}><input type="checkbox" checked={data.autoAssign} onChange={toggleAuto} style={{ marginTop: 0 }} />Assign new leads automatically</label>}
+        {data.canToggleAuto && <label className="check" style={{ alignItems: 'center' }}><input type="checkbox" checked={data.autoAssign} onChange={toggleAuto} style={{ marginTop: 0 }} />Assign new leads automatically</label>}
       </div>
       {data.alerts.map((a) => <AlertCard key={a.id} alert={a} onDone={reload} />)}
-      <div className="card figures">
+      <div className="card figures five">
         <div><span>Waiting for a reply</span><b>{f.waiting}</b><small className={cx(f.waitingOverHour > 0 && 'soon')}>{f.waitingOverHour} over 1 hour</small></div>
         <div><span>First reply, median</span><b>{span(f.firstReplyMs)}</b><small>Target {span(f.firstReplyTargetMs)}</small></div>
         <div><span>Unassigned leads</span><b>{f.unassigned}</b><small className={cx(f.unassigned > 0 && ((f.oldestUnassignedMs || 0) > 7_200_000 ? 'late' : (f.oldestUnassignedMs || 0) > 3_600_000 && 'soon'))}>{f.unassigned ? `Oldest ${span(f.oldestUnassignedMs)}` : 'None waiting'}</small></div>
-        <div><span>Enrolled this month</span><b>{f.enrolled}</b><small>Across the team</small></div>
+        <div><span>Enrolled this month</span><b>{f.enrolled}</b><small>{f.lost ? `${f.lost} lost · ${f.lostTop}` : 'None lost'}</small></div>
+        <div><span>Fees received this month</span><b>{rupeesShort(f.fees)}</b><small>{rupeesShort(f.feesDue)} due from offers</small></div>
       </div>
       <div className="split wide">
         <div className="card scroll">
           <div className="card-h">Counsellors</div>
           <table className="tbl" style={{ marginTop: 6 }}>
-            <thead><tr><th>Name</th><th>Open students</th><th className="r">Waiting</th><th className="r">Oldest wait</th><th className="r">Overdue</th><th className="r">First reply</th><th className="r">Enrolled</th></tr></thead>
+            <thead><tr><th>Name</th><th>Open students</th><th className="r">Waiting</th><th className="r">Oldest wait</th><th className="r">Overdue</th><th className="r">First reply</th><th className="r">Enrolled</th><th className="r">Fees</th></tr></thead>
             <tbody>{data.counsellors.map((p) => { const [dot, label] = presence(p); return (
               <tr key={p.id}>
                 <td><span className="cell-id"><Avatar name={p.name} /><span><b>{p.name}</b><small className="state"><span className={cx('dot', dot)} />{label}</small></span></span></td>
@@ -71,6 +72,7 @@ export function Team({ me }: { me: Me }) {
                 <td className={cx('r num', p.overdue > 3 && 'late')}>{p.overdue > 3 && <span className="dot coral" />}{p.overdue}</td>
                 <td className="r num">{span(p.firstReplyMs)}</td>
                 <td className="r num">{p.enrolled}</td>
+                <td className="r num">{p.fees ? rupeesShort(p.fees) : '–'}</td>
               </tr>
             ); })}</tbody>
           </table>

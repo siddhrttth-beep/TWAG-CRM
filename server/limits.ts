@@ -1,12 +1,13 @@
-// Working limits a manager can adjust from the Devices screen. Each one has fixed bounds, so a limit can be
-// tightened or loosened to suit the office but never switched off. Values live in the settings table.
+// Working limits the owner can adjust from the Devices screen. The person who sets a limit is never the person it
+// restrains: the owner cannot reveal a contact, and a manager, who can, cannot move the limit. Each limit has fixed
+// bounds in code, so it can be tightened or loosened to suit the office but never switched off. Values live in settings.
 import { config } from './config.ts';
 import { setSetting, setting } from './db.ts';
 
 export const LIMIT_BOUNDS = {
   viewLimit: { min: 10, max: 200, label: 'Records a counsellor can open in 10 minutes' },
   pageSize: { min: 10, max: 100, label: 'Rows per list page' },
-  revealPerDay: { min: 0, max: 20, label: 'Contact reveals per manager per day' },
+  revealPerDay: { min: 0, max: 20, label: 'Contact reveals a manager can make per day' },
   idleMinutes: { min: 5, max: 240, label: 'Sign-out after no activity (minutes)' },
 } as const;
 export type LimitKey = keyof typeof LIMIT_BOUNDS;

@@ -7,12 +7,13 @@ It does the two things the case requires:
 1. **No data leaves the office.** Student data opens only on a registered office device on an office network. Contacts stay masked, there is no export, and every view is logged.
 2. **One CRM for every channel.** Calls, WhatsApp, SMS, email, website chat, video sessions and walk-ins all pass through one gateway and land on one student timeline.
 
-It also covers lead capture and allocation, the counselling pipeline, a session calendar, and separate views for counsellors, team leads, managers and the front desk.
+It also covers lead capture and allocation, the counselling pipeline, a session calendar, colleges and fees on each record, staff accounts with attendance, a public booking page, and separate views for counsellors, team leads, managers, the owner and the front desk.
 
 | | |
 |---|---|
 | ![Blocked device](docs/screens/blocked.png) | ![Student record](docs/screens/record.png) |
 | ![Access log](docs/screens/access-log.png) | ![Team](docs/screens/team.png) |
+| ![Front desk](docs/screens/front-desk.png) | ![Staff](docs/screens/staff.png) |
 
 ![Architecture](docs/architecture.png)
 
@@ -27,6 +28,7 @@ It also covers lead capture and allocation, the counselling pipeline, a session 
 | Counsellor | `counsellor@educrm.test` | `Nova-Demo-2026` |
 | Team lead | `lead@educrm.test` | `Nova-Demo-2026` |
 | Manager | `manager@educrm.test` | `Nova-Demo-2026` |
+| Owner | `owner@educrm.test` | `Nova-Demo-2026` |
 | Front desk | `frontdesk@educrm.test` | `Nova-Demo-2026` |
 
 These are test accounts on synthetic data. The code and password appear on screen only while demo mode is on (`EDUCRM_DEMO=1`).
@@ -34,9 +36,12 @@ These are test accounts on synthetic data. The code and password appear on scree
 Things worth trying:
 
 - **Counsellor:** open **Today**, press **Start queue**, reply on WhatsApp, place a call, set the next step. Use **Channel simulator** in the sidebar to fire an inbound message on each channel and watch it land on the timeline.
-- **Web chat:** open `/chat.html` in a private window, start a chat, and answer it from the student's record.
+- **Web chat and booking:** open `/chat.html` in a private window, start a chat, and answer it from the student's record. Open `/book.html` and book a free half-hour slot; it appears as a new lead with a session on a counsellor's calendar. Both pages switch between English and Hindi.
 - **Team lead:** open **Team** to assign new leads (the arrow beside each one lists the whole team) and review the paused account. In **Students**, click an owner's name to hand a student to someone else. Open **Access log** and choose **Blocked**.
-- **Manager:** open a student and reveal the phone number (a reason is required, and it is logged). Open **Devices** to issue a one-time code or revoke a device; the revoked browser is locked out on its next click.
+- **Manager:** open a student and reveal the phone number (a reason is required, and it is logged). Open **Devices** to issue a one-time code or revoke a device; the revoked browser is locked out on its next click. Open **Staff** to add a counsellor or switch an account off. The limits on the Devices screen are shown but cannot be changed by a manager.
+- **Owner:** open **Devices** and change a limit or an office network; open **Staff** and **Setup**. The owner cannot reveal a contact: the person who sets the limits is not the person the limits apply to.
+- **Front desk:** register a walk-in, correct it with the pencil, and mark a booked visitor as arrived.
+- **On a record:** edit the enquiry (course, college of interest, college advised, fee quoted), record a payment, close the student as lost with a reason, then reopen.
 - **Try to get data out:** select a list and copy it, open the link in another browser, or open more than 40 student records in ten minutes as a counsellor.
 
 ## How each requirement is met
@@ -46,11 +51,13 @@ Things worth trying:
 | Only registered office devices | Each browser makes a signing key that cannot be exported and signs every request with it. The server checks the signature, a timestamp and a one-time number, so a copied cookie or a replayed request is refused. | `server/perimeter.ts`, `web/src/lib/api.ts` |
 | Only on the office network | Requests must come from a listed office network (IPv4 or IPv6 ranges). | `server/net.ts` |
 | Contacts stay masked | Phone numbers and emails are encrypted in the database (AES-256-GCM). The server sends only `52••• ••545`. Staff call and message by student ID; the number is filled in on the server. A manager can reveal one for 20 seconds with a reason, five times a day. | `server/crypto.ts`, `server/students.ts`, `server/gateway.ts` |
-| Bulk export is blocked | There is no export or download route. Lists come 25 rows at a time. A counsellor who opens more than 40 records in ten minutes is paused and the team lead is alerted. A manager can change these limits on the **Devices** screen, but only inside fixed ranges, so none can be switched off, and each change is logged. Copying more than a few lines and printing are blocked and logged. Screens with student details carry a faint name-and-device watermark. | `server/policy.ts`, `server/limits.ts`, `web/src/App.tsx` |
+| Bulk export is blocked | There is no export or download route. Lists come 25 rows at a time. A counsellor who opens more than 40 records in ten minutes is paused and the team lead is alerted. The owner can change these limits on the **Devices** screen, but only inside fixed ranges, so none can be switched off, and each change is logged. A manager, who can reveal contacts, cannot change them. Copying more than a few lines and printing are blocked and logged. Screens with student details carry a faint name-and-device watermark. | `server/policy.ts`, `server/limits.ts`, `web/src/App.tsx` |
 | Every view is logged | Every view, send, reveal, sign-in and refusal is written to an access log. Each entry carries the hash of the previous one, and the database rejects edits and deletes, so tampering is detectable. | `server/audit.ts`, `server/db.ts` |
 | Every channel in one timeline | One `receive()` and one `send()` for all seven channels, with an adapter per provider. An inbound event finds its student by phone or email, or creates and assigns a new lead. | `server/gateway.ts` |
 | Lead capture and allocation | New leads go to the least-loaded counsellor on shift, with preference for one who handles the course. A team lead or manager can assign or reassign by hand, to anyone on the team, or assign all at once. | `server/allocate.ts` |
 | Pipeline and roles | Six stages from New to Enrolled; drag cards between stages. Counsellors see their own students, team leads their team, managers everything, the front desk only the walk-in form and a list of the walk-ins that person registered today (name, course, time, counsellor; no contact details). | `server/routes-team.ts`, `server/policy.ts` |
+| Colleges, fees and lost reasons | Each record holds the college the student asked about and the college the counsellor advised, the fee quoted, and payments received (never edited; a manager voids one with a reason). A student who drops out is closed as lost with a reason and leaves the working lists; Team shows fees received, fees due from offers and the top reason for losses. | `server/catalog.ts`, `server/routes-core.ts` |
+| Staff and attendance | An account is created, changed or switched off only by someone of a higher rank. Switching one off ends its sessions and returns its open students for reassignment. Attendance is the first and last activity from an office device each day. | `server/routes-admin.ts`, `server/perimeter.ts` |
 | Consent | Messages go only on channels the student agreed to. Consent can be changed, and a student's personal data can be erased on request. | `server/gateway.ts`, `server/routes-core.ts` |
 
 ## Submission documents
@@ -70,8 +77,11 @@ Needs Node.js 22.18 or newer. The server has no third-party packages; only the w
 
 ```bash
 cd web && npm ci && npm run build && cd ..
-npm start                # http://localhost:8080
-npm test                 # 23 server tests
+npm start                # demo mode with sample data, http://localhost:8080
+npm test                 # 42 server tests
+
+# a real office: no sample data; the first start prints one owner sign-in and one device code
+EDUCRM_OWNER_EMAIL=you@office.example npm run serve
 ```
 
 The first start creates the database in `data/`, generates the encryption keys there, and loads the synthetic data. In demo mode the sample students are rebuilt once a day so the queues and calendar stay current; devices, networks and the access log are kept.
@@ -79,10 +89,10 @@ The first start creates the database in `data/`, generates the encryption keys t
 With Docker:
 
 ```bash
-docker build -t educrm . && docker run -p 8080:8080 -v educrm-data:/data educrm
+docker build -t educrm . && docker run -p 8080:8080 -v educrm-data:/data -e EDUCRM_DEMO=1 educrm
 ```
 
-`render.yaml` deploys the same image on Render.
+`render.yaml` deploys the same image on Render in demo mode. Render's free plan has no persistent disk, so the database starts fresh on each deploy; a real office needs a plan with a disk mounted at `/data`, or its own server.
 
 ## Settings
 
@@ -93,10 +103,13 @@ docker build -t educrm . && docker run -p 8080:8080 -v educrm-data:/data educrm
 | `EDUCRM_OFFICE_CIDRS` | Office networks, comma separated, for example `203.0.113.0/24` | none |
 | `EDUCRM_IP_HEADER` | Header that carries the visitor's address when the server sits behind a proxy, for example `cf-connecting-ip` or `x-forwarded-for`. Leave unset when there is no proxy. | none |
 | `EDUCRM_TRUSTED_HOPS` | How many proxies add to `x-forwarded-for` | `1` |
-| `EDUCRM_DEMO` | `1` shows the reviewer code, test accounts and channel simulator. Set `0` for a real office. | `1` |
+| `EDUCRM_DEMO` | `1` loads sample data and shows the reviewer code, test accounts and channel simulator. Leave unset for a real office. | off |
+| `EDUCRM_OWNER_EMAIL`, `EDUCRM_OWNER_NAME` | The first owner account, created at the first start when demo mode is off. | none |
+| `EDUCRM_AUDIT_KEY` | Base64 32-byte key for the access log's chain. Generated into the data folder if unset. | generated |
 | `EDUCRM_DATA_KEY`, `EDUCRM_INDEX_KEY` | Base64 32-byte keys for contact encryption and look-up. Generated into the data folder if unset. | generated |
 | `EDUCRM_GATEWAY_KEY` | Shared secret that provider webhooks must send in `x-gateway-key` | generated |
 | `WHATSAPP_TOKEN`, `WHATSAPP_PHONE_ID` | Turns on live sending through the WhatsApp Cloud API | unset |
+| `WHATSAPP_VERIFY_TOKEN` | Answers Meta's webhook verification request | unset |
 | `JITSI_URL` | Address of the office's own Jitsi Meet server for video sessions | `https://meet.jit.si` |
 
 No keys or passwords are stored in the code. The only credentials in the repository are the test accounts above.
@@ -127,9 +140,11 @@ server/      Node.js server (TypeScript, run directly by Node)
   audit.ts       hash-chained access log
   gateway.ts     the seven channel adapters, send and receive
   allocate.ts    lead allocation
+  catalog.ts     courses, colleges, lost reasons, payment kinds
+  boot.ts        first start of a real office (owner account, device code)
   routes-*.ts    API
   seed.ts        synthetic data
-web/         React app (Vite) and the public chat page
+web/         React app (Vite) and the public chat and booking pages
 test/        end-to-end server tests
 docs/        architecture diagram, security note, cost sheet, stack brief, slides, screenshots
 ```
@@ -145,6 +160,12 @@ All data is synthetic. Names are generated from common first and last names, pho
 - One server and one SQLite file suit a single office. Several offices would move the same schema to PostgreSQL.
 - Real call audio needs a telephony provider; in test mode a call is a timed entry with notes.
 - Video uses the public `meet.jit.si` service by default, where the host signs in to open a room and which Jitsi does not intend for production use. An office should run its own Jitsi Meet server (free, Apache-2.0) and set `JITSI_URL`; the cost sheet includes that server.
+
+- Staff screens are in English. The language switch (English and Hindi) is on the two public pages only.
+- The consent box on the public pages asks a visitor to confirm they are 18 or have a parent's agreement. It does not verify a parent's identity, which the DPDP Act will require for under-18s.
+- Fees are a record of what was quoted and received, for counsellors and managers. It is not an accounting system and issues no receipts.
+- Attendance is the first and last activity from an office device each day, not a leave or payroll system.
+- SMS, calls and email run in test mode until a provider account is connected; see the cost sheet for the providers and prices.
 
 ## Credits
 

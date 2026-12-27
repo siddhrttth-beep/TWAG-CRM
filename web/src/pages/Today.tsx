@@ -27,7 +27,7 @@ export function Today({ me }: { me: Me }) {
   return (
     <section className="view">
       <div className="head">
-        <div><h1>Today</h1><p className="sub">{longDate(now)}</p></div>
+        <h1>Today <span className="count">{longDate(now)}</span></h1>
         {ids.length > 0 && <button className="btn primary" onClick={() => openFrom(ids, ids[0], 'today')}>Start queue</button>}
       </div>
       <div className="split">

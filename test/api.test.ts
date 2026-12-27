@@ -1,16 +1,20 @@
 // End-to-end checks of the two things the case scores highest: the security perimeter and the single channel gateway.
 // The server runs in this process against a throwaway database; requests are signed the way the browser signs them.
 import assert from 'node:assert/strict';
-import { createHash, randomUUID } from 'node:crypto';
+import { spawn } from 'node:child_process';
+import { createHash, createHmac, randomUUID } from 'node:crypto';
 import { mkdtempSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 
+process.env.EDUCRM_DEMO = '1';
 process.env.EDUCRM_DATA_DIR = mkdtempSync(join(tmpdir(), 'educrm-test-'));
 process.env.PORT = '0';
 process.env.EDUCRM_IP_HEADER = 'x-test-ip';
 process.env.EDUCRM_GATEWAY_KEY = 'test-gateway-key';
+process.env.WHATSAPP_VERIFY_TOKEN = 'verify-me';
 
 const OFFICE = '10.1.1.5';
 const HOME = '49.36.10.10';
@@ -26,13 +30,13 @@ async function newDevice(): Promise<Device> {
   const keys = await subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign', 'verify']);
   return { keys, jwk: await subtle.exportKey('jwk', keys.publicKey), id: '', cookie: '' };
 }
-type Opts = { ip?: string; nonce?: string; cookie?: string; unsigned?: boolean };
-async function call(d: Device | null, method: string, path: string, body?: unknown, o: Opts = {}) {
-  const raw = body === undefined ? '' : JSON.stringify(body);
+type Opts = { ip?: string; nonce?: string; cookie?: string; unsigned?: boolean; ts?: string };
+/** The headers a registered device sends: its id, a timestamp, a one-time nonce and a signature over the request. */
+async function sign(d: Device | null, method: string, path: string, raw = '', o: Opts = {}) {
   const headers: Record<string, string> = { 'x-test-ip': o.ip || OFFICE };
   if (raw) headers['content-type'] = 'application/json';
   if (d && d.id && !o.unsigned) {
-    const ts = String(Date.now());
+    const ts = o.ts ?? String(Date.now());
     const nonce = o.nonce || randomUUID();
     const msg = `${method}\n${path}\n${ts}\n${nonce}\n${createHash('sha256').update(raw).digest('hex')}`;
     const sig = await subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, d.keys.privateKey, Buffer.from(msg));
@@ -40,6 +44,11 @@ async function call(d: Device | null, method: string, path: string, body?: unkno
   }
   const cookie = o.cookie ?? d?.cookie;
   if (cookie) headers.cookie = cookie;
+  return headers;
+}
+async function call(d: Device | null, method: string, path: string, body?: unknown, o: Opts = {}) {
+  const raw = body === undefined ? '' : JSON.stringify(body);
+  const headers = await sign(d, method, path, raw, o);
   const res = await fetch(base + path, { method, headers, body: raw || undefined });
   const set = res.headers.get('set-cookie');
   if (set && d) d.cookie = set.split(';')[0];
@@ -51,6 +60,48 @@ const lastAudit = () => db.get<any>('SELECT * FROM audit ORDER BY seq DESC LIMIT
 
 const desk3 = await newDevice(); // counsellor's desk
 const desk1 = await newDevice(); // manager's desk
+const desk0 = await newDevice(); // the owner's desk
+let frontDesk: Device; // registered in the front desk test
+let lead: Device; // registered in the oversight test
+
+/** Registers one more office device with a manager's one-time code and signs someone in on it. */
+async function deskFor(email: string, label: string): Promise<Device> {
+  const d = await newDevice();
+  const code = (await call(desk1, 'POST', '/api/admin/codes', { label })).json.code;
+  d.id = (await call(null, 'POST', '/api/gate/enrol', { code, label, publicKey: d.jwk })).json.deviceId;
+  assert.equal((await signIn(d, email)).status, 200, `${email} signs in`);
+  return d;
+}
+/** Opens a live stream and collects what arrives. `ended` settles when the server closes it. */
+async function listen(path: string, headers: Record<string, string> = {}) {
+  const stop = new AbortController();
+  const res = await fetch(base + path, { headers, signal: stop.signal });
+  const got = { status: res.status, text: '', closed: false, stop: () => stop.abort(), ended: Promise.resolve() };
+  if (res.status !== 200) { await res.body?.cancel(); return got; }
+  const reader = res.body!.getReader();
+  got.ended = (async () => {
+    try { for (;;) { const { done, value } = await reader.read(); if (done) break; got.text += Buffer.from(value).toString('utf8'); } got.closed = true; } catch { /* stopped by the test */ }
+  })();
+  return got;
+}
+const soon = (ms = 60) => new Promise((r) => setTimeout(r, ms));
+const within = (p: Promise<unknown>, ms = 2000) => Promise.race([p.then(() => true), new Promise<boolean>((r) => setTimeout(() => r(false), ms))]);
+const phoneOf = async (id: string) => (await import('../server/crypto.ts')).unseal(db.get<any>('SELECT phone_enc FROM students WHERE id=?', id).phone_enc);
+
+/** Starts a second copy of the server on its own data folder and port; resolves once it listens or exits. */
+function boot(dir: string, port: number, env: Record<string, string>) {
+  const vars: Record<string, string | undefined> = { ...process.env, EDUCRM_DATA_DIR: dir, PORT: String(port), ...env };
+  for (const k of ['EDUCRM_DEMO', 'EDUCRM_OWNER_EMAIL']) if (!(k in env)) delete vars[k];
+  const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', 'server/index.ts'], { env: vars, cwd: join(import.meta.dirname, '..') });
+  let out = '';
+  return new Promise<{ code: number | null; out: string; stop: () => Promise<void> }>((resolve) => {
+    const stop = () => new Promise<void>((r) => { if (child.exitCode !== null) return r(); child.once('exit', () => r()); child.kill(); });
+    const see = (b: Buffer) => { out += b; if (/listening on/.test(out)) resolve({ code: null, out, stop }); };
+    child.stdout.on('data', see);
+    child.stderr.on('data', see);
+    child.once('exit', (code) => resolve({ code, out, stop }));
+  });
+}
 
 before(async () => {
   cfg = await import('../server/config.ts');
@@ -81,7 +132,7 @@ test('a wrong enrolment code is refused', async () => {
 test('an admin code enrols the device; a private key in the request is rejected', async () => {
   const bad = await call(null, 'POST', '/api/gate/enrol', { code: cfg.config.demoEnrolCode, label: 'Desk 03', publicKey: { ...desk3.jwk, d: 'x' } });
   assert.equal(bad.status, 400);
-  for (const [d, label] of [[desk3, 'Desk 03'], [desk1, 'Desk 01']] as const) {
+  for (const [d, label] of [[desk3, 'Desk 03'], [desk1, 'Desk 01'], [desk0, "Director's office"]] as const) {
     const r = await call(null, 'POST', '/api/gate/enrol', { code: cfg.config.demoEnrolCode, label, publicKey: d.jwk });
     assert.equal(r.status, 200);
     d.id = r.json.deviceId;
@@ -100,6 +151,7 @@ test('sign-in works only from a registered device on the office network', async 
   assert.equal(wrong.status, 401);
   assert.equal((await signIn(desk3, 'counsellor@educrm.test')).status, 200);
   assert.equal((await signIn(desk1, 'manager@educrm.test')).status, 200);
+  assert.equal((await signIn(desk0, 'owner@educrm.test')).status, 200);
 });
 
 test('a replayed request and a stolen session cookie are both useless', async () => {
@@ -218,16 +270,115 @@ test('the access log cannot be edited, and its hash chain verifies', async () =>
   assert.equal((await call(desk3, 'GET', '/api/audit')).status, 403, 'counsellors cannot read the log');
 });
 
-test('a manager can move a limit inside fixed bounds; the change is enforced and logged', async () => {
+test('the owner sets the limits and cannot reveal a contact; a manager reveals and cannot set the limits', async () => {
   assert.equal((await call(desk3, 'POST', '/api/admin/limits', { pageSize: 10 })).status, 403, 'a counsellor cannot');
-  const tooHigh = await call(desk1, 'POST', '/api/admin/limits', { viewLimit: 100000 });
-  assert.equal(tooHigh.status, 400, 'no limit can be switched off');
+  assert.equal((await call(desk1, 'POST', '/api/admin/limits', { revealPerDay: 20 })).status, 403, 'a manager cannot raise the limit on their own reveals');
+  assert.match(lastAudit().detail, /Role not allowed/);
+  const tooHigh = await call(desk0, 'POST', '/api/admin/limits', { viewLimit: 100000 });
+  assert.equal(tooHigh.status, 400, 'no limit can be switched off, even by the owner');
   assert.equal(tooHigh.json.max, 200);
-  assert.equal((await call(desk1, 'POST', '/api/admin/limits', { pageSize: 10 })).status, 200);
+  assert.equal((await call(desk0, 'POST', '/api/admin/limits', { pageSize: 10 })).status, 200);
   assert.match(lastAudit().detail, /Rows per list page: 25 → 10/);
   assert.equal((await call(desk1, 'GET', '/api/students?page=2')).json.rows.length, 10);
-  assert.equal((await call(desk1, 'POST', '/api/admin/limits', { pageSize: 25 })).status, 200);
-  assert.equal((await call(desk1, 'GET', '/api/admin/security')).json.rules.pageSize, 25);
+  assert.equal((await call(desk0, 'POST', '/api/admin/limits', { pageSize: 25 })).status, 200);
+  const seen = await call(desk1, 'GET', '/api/admin/security');
+  assert.deepEqual([seen.json.rules.pageSize, seen.json.canSetPolicy], [25, false], 'a manager can read the limits');
+  const id = db.get<any>("SELECT id FROM students WHERE phone_enc IS NOT NULL LIMIT 1").id;
+  assert.equal((await call(desk0, 'POST', `/api/students/${id}/reveal`, { field: 'phone', reason: 'Checking a complaint' })).status, 403, 'the owner cannot reveal a contact');
+  assert.match(lastAudit().detail, /Tried to reveal/);
+  assert.equal((await call(desk1, 'POST', '/api/admin/networks', { cidr: '203.0.113.0/24' })).status, 403, 'only the owner changes the office network');
+});
+
+test('staff are managed only by someone of a higher rank; a deactivated account is out at once', async () => {
+  assert.equal((await call(desk3, 'GET', '/api/staff')).status, 403);
+  const add = await call(desk1, 'POST', '/api/staff', { name: 'Nitin Arora', email: 'Nitin@educrm.test', role: 'counsellor', team: 'North', desk: 'Desk 14', courses: 'BBA, B.Com' });
+  assert.equal(add.status, 200);
+  assert.match(add.json.password, /^Edu-\w{10}$/, 'a temporary password is issued once');
+  assert.equal((await call(desk1, 'POST', '/api/staff', { name: 'Nitin Two', email: 'nitin@educrm.test', role: 'counsellor' })).status, 409, 'one account per email');
+  assert.equal((await call(desk1, 'POST', '/api/staff', { name: 'Second Manager', email: 'm2@educrm.test', role: 'manager' })).status, 403, 'a manager cannot create a peer');
+  assert.equal((await call(desk1, 'PATCH', '/api/staff/u_owner', { status: 'off' })).status, 403, 'nor touch the owner');
+  assert.equal((await call(desk0, 'POST', '/api/staff', { name: 'Second Manager', email: 'm2@educrm.test', role: 'manager' })).status, 200, 'the owner can');
+  const list = await call(desk1, 'GET', '/api/staff');
+  const row = list.json.rows.find((r: any) => r.id === add.json.id);
+  assert.deepEqual([row.email, row.courses, row.canManage], ['nitin@educrm.test', ['BBA', 'B.Com'], true]);
+  assert.ok(!list.text.includes('pass_hash') && !list.text.includes(add.json.password));
+  assert.ok(list.json.rows.find((r: any) => r.id === 'u_manager').inAt > 0, 'signing in on an office device is the attendance mark');
+
+  const nitin = await newDevice();
+  nitin.id = (await call(null, 'POST', '/api/gate/enrol', { code: cfg.config.demoEnrolCode, label: 'Desk 14', publicKey: nitin.jwk })).json.deviceId;
+  assert.equal((await call(nitin, 'POST', '/api/auth/login', { email: 'nitin@educrm.test', password: add.json.password })).status, 200);
+  const s = db.get<any>("SELECT id FROM students WHERE owner_id='u_c2' AND stage NOT IN('Enrolled') AND lost_at IS NULL LIMIT 1");
+  assert.equal((await call(desk1, 'POST', '/api/assign', { studentId: s.id, userId: add.json.id })).json.assigned, 1);
+  const off = await call(desk1, 'PATCH', `/api/staff/${add.json.id}`, { status: 'off' });
+  assert.equal(off.json.released, 1, 'their open students go back for reassignment');
+  assert.equal((await call(nitin, 'GET', '/api/me')).status, 401, 'the session ended');
+  assert.equal((await call(nitin, 'POST', '/api/auth/login', { email: 'nitin@educrm.test', password: add.json.password })).status, 403);
+  assert.equal(db.get<any>('SELECT owner_id FROM students WHERE id=?', s.id).owner_id, null);
+  assert.equal((await call(desk1, 'POST', '/api/assign', { studentId: s.id, userId: 'u_c2' })).json.assigned, 1);
+  assert.equal((await call(desk0, 'POST', '/api/staff/u_c2/password', {})).status, 200);
+  assert.equal((await call(desk0, 'POST', '/api/staff/u_manager/password', {})).status, 409, 'sample sign-ins stay as they are in demo mode');
+});
+
+test('a student carries the college asked about and the college advised; either one finds them', async () => {
+  const made = await call(desk3, 'POST', '/api/students', { name: 'College Chooser', phone: '5550077001', course: 'BBA', college: 'thar school of business', consent: true });
+  assert.equal(db.get<any>('SELECT college FROM students WHERE id=?', made.json.id).college, 'Thar School of Business', 'a typed college keeps the spelling on file');
+  assert.equal((await call(desk3, 'PATCH', `/api/students/${made.json.id}`, { collegeAdvised: 'Institute of New Ideas' })).status, 200);
+  const rec = await call(desk3, 'GET', `/api/students/${made.json.id}`);
+  assert.deepEqual([rec.json.student.college, rec.json.student.collegeAdvised], ['Thar School of Business', 'Institute of New Ideas']);
+  assert.ok(rec.json.colleges.includes('Institute of New Ideas'), 'a college typed once joins the list');
+  const found = await call(desk3, 'GET', `/api/students?college=${encodeURIComponent('Institute of New Ideas')}`);
+  assert.deepEqual(found.json.rows.map((r: any) => r.name), ['College Chooser']);
+});
+
+test('fees: a counsellor records a payment, only a manager or the owner can void it, and both are logged', async () => {
+  const id = db.get<any>("SELECT id FROM students WHERE name='College Chooser'").id;
+  assert.equal((await call(desk3, 'PATCH', `/api/students/${id}`, { feeQuoted: 180000 })).status, 200);
+  assert.equal((await call(desk3, 'POST', `/api/students/${id}/payments`, { amount: -5, kind: 'Seat booking', mode: 'UPI' })).status, 400);
+  const paid = await call(desk3, 'POST', `/api/students/${id}/payments`, { amount: 25000, kind: 'Seat booking', mode: 'UPI', note: 'UTR 4471' });
+  assert.equal(paid.status, 200);
+  assert.match(lastAudit().detail, /Seat booking · ₹25,000 · UPI/);
+  const fees = (await call(desk3, 'GET', `/api/students/${id}`)).json.fees;
+  assert.deepEqual([fees.quoted, fees.received, fees.payments.length, fees.canVoid], [180000, 25000, 1, false]);
+  assert.equal((await call(desk3, 'POST', `/api/payments/${paid.json.id}/void`, { reason: 'Typed twice' })).status, 403);
+  const before = (await call(desk1, 'GET', '/api/team')).json.figures.fees;
+  assert.equal((await call(desk1, 'POST', `/api/payments/${paid.json.id}/void`, { reason: 'Typed twice' })).status, 200);
+  assert.equal((await call(desk1, 'GET', '/api/team')).json.figures.fees, before - 25000);
+  assert.equal(db.get<any>('SELECT COUNT(*) n FROM payments WHERE id=?', paid.json.id).n, 1, 'a voided payment stays on file');
+});
+
+test('closing a student as lost keeps the reason and takes them out of the working lists', async () => {
+  const id = db.get<any>("SELECT id FROM students WHERE name='College Chooser'").id;
+  assert.equal((await call(desk3, 'PATCH', `/api/students/${id}`, { nextStep: 'Call back', nextDueAt: Date.now() - 1000 })).status, 200);
+  const inToday = async () => { const t = (await call(desk3, 'GET', '/api/today')).json; return [...t.waiting, ...t.due, ...t.fresh].some((r: any) => r.id === id); };
+  assert.equal(await inToday(), true);
+  assert.equal((await call(desk3, 'PATCH', `/api/students/${id}`, { lost: { reason: 'Fees too high', note: 'Asked about a loan' } })).status, 200);
+  assert.match(lastAudit().detail, /Fees too high · was at New/);
+  assert.equal(await inToday(), false);
+  assert.ok((await call(desk3, 'GET', '/api/pipeline')).json.lanes.every((l: any) => l.rows.every((r: any) => r.id !== id)));
+  assert.deepEqual((await call(desk3, 'GET', '/api/students?stage=Lost&q=College')).json.rows.map((r: any) => r.id), [id]);
+  assert.equal((await call(desk3, 'GET', `/api/students/${id}`)).json.student.lostReason, 'Fees too high');
+  assert.equal((await call(desk3, 'PATCH', `/api/students/${id}`, { reopen: true })).status, 200);
+  assert.equal((await call(desk3, 'GET', `/api/students/${id}`)).json.student.lostAt, null);
+});
+
+test('the booking page offers times only, books a free counsellor, and gives nothing back', async () => {
+  const open = await call(null, 'GET', '/public/book/options', undefined, { ip: HOME });
+  assert.equal(open.status, 200);
+  assert.ok(open.json.days.length >= 1 && open.json.colleges.length >= 6);
+  assert.ok(!/u_c\d|stu_|Vikram|Anita/.test(open.text), 'no counsellor and no student is named');
+  const startAt = open.json.days.at(-1).slots[0];
+  const form = { name: 'Booking Visitor', phone: '5550088001', course: 'MBA', college: 'Thar School of Business', kind: 'visit', startAt };
+  assert.equal((await call(null, 'POST', '/public/book', form, { ip: HOME })).status, 400, 'consent is required');
+  assert.equal((await call(null, 'POST', '/public/book', { ...form, consent: true, startAt: startAt + 7 * 60_000 }, { ip: HOME })).status, 409, 'only an offered time can be booked');
+  const done = await call(null, 'POST', '/public/book', { ...form, consent: true }, { ip: HOME });
+  assert.equal(done.status, 200);
+  assert.deepEqual(Object.keys(done.json).sort(), ['kind', 'ok', 'startAt']);
+  const s = db.get<any>("SELECT * FROM students WHERE name='Booking Visitor'");
+  assert.deepEqual([s.source, s.college, !!s.owner_id], ['Booking page', 'Thar School of Business', true]);
+  const apt = db.get<any>('SELECT * FROM appointments WHERE student_id=?', s.id);
+  assert.deepEqual([apt.kind, apt.start_at, apt.owner_id], ['visit', startAt, s.owner_id]);
+  const clash = db.get<any>("SELECT COUNT(*) n FROM appointments WHERE owner_id=? AND id<>? AND status<>'cancelled' AND start_at<? AND start_at+minutes*60000>?", apt.owner_id, apt.id, startAt + 30 * 60_000, startAt).n;
+  assert.equal(clash, 0, 'the counsellor was free');
 });
 
 test('a manager can hand a student to a named counsellor; anyone else is refused', async () => {
@@ -243,8 +394,8 @@ test('a manager can hand a student to a named counsellor; anyone else is refused
   assert.equal((await call(desk3, 'GET', `/api/students/${s.id}`)).status, 403, 'the previous owner can no longer open it');
 });
 
-test('the front desk sees only its own walk-ins of today, with no number or record id, and can add an unlisted course', async () => {
-  const desk = await newDevice();
+test('the front desk sees only today, with no number or record id; it can correct its own entries and check in a booked visitor', async () => {
+  const desk = (frontDesk = await newDevice());
   const code = (await call(desk1, 'POST', '/api/admin/codes', { label: 'Front desk 1' })).json.code;
   desk.id = (await call(null, 'POST', '/api/gate/enrol', { code, label: 'Front desk 1', publicKey: desk.jwk })).json.deviceId;
   assert.equal((await signIn(desk, 'frontdesk@educrm.test')).status, 200);
@@ -261,6 +412,235 @@ test('the front desk sees only its own walk-ins of today, with no number or reco
   assert.ok(!/\d{3}/.test(today.json.rows.map((r: any) => JSON.stringify({ ...r, at: 0, id: '' })).join('')) && !today.text.includes(a.json.id), 'no number, masked or not, and no record id leaves the server');
   assert.equal((await call(desk, 'GET', `/api/students/${a.json.id}`)).status, 403, 'the front desk still cannot open a record');
   assert.equal((await call(desk3, 'GET', '/api/frontdesk/today')).status, 403);
+
+  // A wrong entry can be corrected the same day; an older record cannot be changed from the desk.
+  const visit = today.json.rows[0];
+  assert.equal(visit.editable, true);
+  const fix = await call(desk, 'PATCH', `/api/frontdesk/visits/${visit.id}`, { name: 'Walk In Visitor Jr', college: 'Thar School of Business', phone: '5550012399', purpose: 'Asked about the hostel' });
+  assert.deepEqual(fix.json.changed, ['reason', 'name', 'college', 'mobile number']);
+  assert.match(lastAudit().detail, /Corrected the reason, name, college, mobile number/);
+  assert.ok(!lastAudit().detail.includes('5550012399'), 'the log names the field, not the number');
+  assert.equal((await call(desk, 'PATCH', `/api/frontdesk/visits/${visit.id}`, { phone: '5550012345' })).status, 409, 'a number that belongs to someone else is refused');
+  const old = db.get<any>("SELECT id FROM students WHERE source<>'Walk-in' AND phone_enc IS NOT NULL AND lost_at IS NULL LIMIT 1");
+  const phone = (await import('../server/crypto.ts')).unseal(db.get<any>('SELECT phone_enc FROM students WHERE id=?', old.id).phone_enc);
+  await call(desk, 'POST', '/api/students', { name: 'Someone Else', phone, source: 'Walk-in', consent: true, purpose: 'Came back' });
+  const again = (await call(desk, 'GET', '/api/frontdesk/today')).json.rows[0];
+  assert.equal(again.editable, false);
+  assert.equal((await call(desk, 'PATCH', `/api/frontdesk/visits/${again.id}`, { name: 'Renamed By Desk' })).status, 409, 'a record that existed before today is not the desk\'s to rename');
+  assert.equal((await call(desk, 'PATCH', `/api/frontdesk/visits/${again.id}`, { purpose: 'Came back for the form' })).status, 200);
+
+  // A visitor with a booked campus visit is checked in with one click.
+  const who = db.get<any>("SELECT id, owner_id FROM students WHERE owner_id IS NOT NULL AND lost_at IS NULL AND stage='Counselled' LIMIT 1");
+  const at = new Date(); at.setHours(23, 0, 0, 0);
+  db.run("INSERT INTO appointments(id,student_id,owner_id,kind,start_at,minutes,status) VALUES('apt_test_visit',?,?,'visit',?,30,'booked')", who.id, who.owner_id, at.getTime());
+  const due = (await call(desk, 'GET', '/api/frontdesk/today')).json.expected.find((e: any) => e.id === 'apt_test_visit');
+  assert.equal(due.arrived, false);
+  assert.equal((await call(desk, 'POST', '/api/frontdesk/arrive/apt_test_visit', {})).status, 200);
+  assert.equal((await call(desk, 'GET', '/api/frontdesk/today')).json.expected.find((e: any) => e.id === 'apt_test_visit').arrived, true);
+  assert.equal(db.get<any>("SELECT body FROM interactions WHERE student_id=? AND channel='walkin' ORDER BY at DESC LIMIT 1", who.id).body, 'Arrived for the booked campus visit');
+});
+
+test('a number or an address typed into a search, a name or a subject line is masked before it is stored', async () => {
+  const { redact } = await import('../server/crypto.ts');
+  for (const t of ['98765 43210', '98765.43210', '(98765) 43210', '+91-98765-43210', '9 8 7 6 5 4 3 2 1 0', '९८७६५४३२१०']) {
+    assert.ok(!/\p{Nd}{4}/u.test(redact(`call ${t} today`).replace(/\s/g, '')), `"${t}" is masked`);
+  }
+  assert.ok(!redact('write to asha.rao@mail.example.co.in').includes('asha.rao'));
+  assert.equal(redact('Fee is 85000 for 2026, visit on 15/01/2027 at 10:30'), 'Fee is 85000 for 2026, visit on 15/01/2027 at 10:30', 'figures, dates and times stay readable');
+  // The access log records that a search was made, not the number that was searched for.
+  assert.equal((await call(desk3, 'GET', `/api/students?q=${encodeURIComponent('98765 43210')}`)).status, 200);
+  const searched = db.get<any>("SELECT detail FROM audit WHERE action='students.search' ORDER BY seq DESC LIMIT 1");
+  assert.ok(/results/.test(searched.detail) && !/\d{4}/.test(searched.detail.replace(/\s/g, '')), searched.detail);
+  // A webhook whose "name" is a phone number and whose subject carries one: neither is kept in clear.
+  const mail = { from: '5557770001 <asker@example.com>', subject: 'Call me on 55577 70002', text: 'Please call.', 'Message-Id': 'mail-redact-1' };
+  const sent = await fetch(`${base}/gateway/in/email`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-gateway-key': 'test-gateway-key' }, body: JSON.stringify(mail) });
+  assert.equal(sent.status, 200);
+  const made = db.get<any>("SELECT s.name, i.meta FROM interactions i JOIN students s ON s.id=i.student_id WHERE i.provider_ref='mail-redact-1'");
+  assert.ok(!made.name.includes('5557770001') && !made.meta.includes('70002'), `${made.name} ${made.meta}`);
+});
+
+test('adding a student whose number belongs to someone else reveals nothing, is logged, and creation is rate-limited', async () => {
+  const other = db.get<any>("SELECT id FROM students WHERE owner_id='u_c2' AND phone_enc IS NOT NULL AND lost_at IS NULL LIMIT 1");
+  const phone = await phoneOf(other.id);
+  const before = db.get<any>('SELECT COUNT(*) n FROM interactions WHERE student_id=?', other.id).n;
+  const r = await call(desk3, 'POST', '/api/students', { name: 'Looks New', phone, source: 'Walk-in', purpose: 'Probe', consent: true });
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.json, { ok: true, existing: true }, 'no id, no name, no owner');
+  assert.ok(!r.text.includes(other.id));
+  const logged = lastAudit();
+  assert.deepEqual([logged.action, logged.target_id, logged.actor_id], ['student.match', other.id, 'u_c1']);
+  assert.equal(db.get<any>('SELECT COUNT(*) n FROM interactions WHERE student_id=?', other.id).n, before, 'a counsellor cannot write on a record they cannot open');
+  assert.equal(db.get<any>("SELECT COUNT(*) n FROM students WHERE name='Looks New'").n, 0);
+  // The front desk may add records, but not without limit: 30 in ten minutes, then it is told to slow down.
+  let allowed = 0;
+  let last = 0;
+  for (let i = 0; i < 31 && last !== 429; i++) {
+    last = (await call(frontDesk, 'POST', '/api/students', { name: 'Looks New', phone, consent: true })).status;
+    if (last === 200) allowed++;
+  }
+  assert.equal(last, 429);
+  assert.ok(allowed >= 20 && allowed <= 30, `${allowed} allowed before the limit`);
+});
+
+test('edits, notes, visits and bookings each leave a row, reading the log is logged, and the calendar names only students still in view', async () => {
+  const s = db.get<any>("SELECT id, name FROM students WHERE owner_id='u_c1' AND lost_at IS NULL AND stage='New' LIMIT 1");
+  const rowsFor = (action: string) => db.get<any>('SELECT COUNT(*) n FROM audit WHERE action=? AND target_id=?', action, s.id).n;
+  assert.equal((await call(desk1, 'PATCH', `/api/students/${s.id}`, { city: 'Jodhpur', nextStep: 'Send the brochure' })).status, 200);
+  const edit = lastAudit();
+  assert.deepEqual([edit.action, edit.target_id, edit.detail], ['student.edit', s.id, 'Changed: next step, city']);
+  assert.equal((await call(desk1, 'PATCH', `/api/students/${s.id}`, { city: 'Jodhpur' })).status, 200);
+  assert.equal(rowsFor('student.edit'), 1, 'saving the same value again is not a change');
+  assert.equal((await call(desk1, 'POST', `/api/students/${s.id}/note`, { body: 'Parent prefers evening calls.' })).status, 200);
+  assert.equal((await call(desk1, 'POST', `/api/students/${s.id}/visit`, { purpose: 'Campus tour' })).status, 200);
+  const at = new Date(); at.setDate(at.getDate() + 3); at.setHours(6, 15, 0, 0);
+  const booked = await call(desk1, 'POST', '/api/appointments', { studentId: s.id, kind: 'call', startAt: at.getTime(), minutes: 15 });
+  assert.equal(booked.status, 200);
+  assert.equal((await call(desk1, 'PATCH', `/api/appointments/${booked.json.id}`, { startAt: at.getTime() + 3_600_000 })).status, 200);
+  assert.equal((await call(desk1, 'PATCH', `/api/appointments/${booked.json.id}`, { status: 'cancelled' })).status, 200);
+  for (const a of ['note.add', 'visit.log', 'appointment.book', 'appointment.change', 'appointment.cancel']) assert.equal(rowsFor(a), 1, a);
+  assert.equal((await call(desk1, 'GET', '/api/audit')).status, 200);
+  assert.equal(db.get<any>("SELECT COUNT(*) n FROM audit WHERE action='audit.view' AND actor_id='u_manager'").n, 1);
+  // A session left on a counsellor's calendar for a student who now belongs to someone else does not name that student.
+  const theirs = db.get<any>("SELECT id, name FROM students WHERE owner_id='u_c2' AND lost_at IS NULL LIMIT 1");
+  db.run("INSERT INTO appointments(id,student_id,owner_id,kind,start_at,minutes,status) VALUES('apt_stale',?,'u_c1','call',?,15,'booked')", theirs.id, at.getTime() + 7_200_000);
+  const cal = await call(desk3, 'GET', `/api/calendar?from=${at.getTime() - 86_400_000}`);
+  assert.equal(cal.status, 200);
+  assert.ok(!cal.text.includes(theirs.id) && !cal.json.rows.some((r: any) => r.id === 'apt_stale'));
+  db.run("DELETE FROM appointments WHERE id='apt_stale'");
+});
+
+test('a website chat that gives a number already on file opens its own enquiry and hears only its own replies', async () => {
+  const start = (name: string) => fetch(`${base}/public/chat/start`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-test-ip': '198.51.100.7' }, body: JSON.stringify({ name, phone: '5551112222', text: 'What did you tell me last time?', consent: true, contactOk: true }) });
+  const victim = db.get<any>("SELECT * FROM students WHERE name='Web Visitor'");
+  const before = db.get<any>('SELECT COUNT(*) n FROM interactions WHERE student_id=?', victim.id).n;
+  const res = await start('Web Impostor');
+  assert.equal(res.status, 200);
+  const { token } = (await res.json()) as { token: string };
+  const mine = db.get<any>("SELECT * FROM students WHERE name='Web Impostor'");
+  assert.notEqual(mine.id, victim.id);
+  assert.equal(mine.phone_idx, null, 'kept out of the look-up index, so the number still finds the original');
+  assert.equal(mine.phone_mask, victim.phone_mask);
+  assert.equal(mine.consent_channels, '["chat"]', 'a stranger cannot grant consent for a number that is not theirs');
+  assert.equal(db.get<any>('SELECT COUNT(*) n FROM interactions WHERE student_id=?', victim.id).n, before, 'nothing is written on the existing record');
+  assert.ok(db.get<any>("SELECT 1 FROM interactions WHERE student_id=? AND channel='system' AND body LIKE '%already on file%'", mine.id));
+  // A counsellor's reply to the original student never reaches the newcomer's stream; a reply to the newcomer does.
+  const stream = await listen(`/public/chat/stream?token=${encodeURIComponent(token)}`);
+  assert.equal(stream.status, 200);
+  db.run("UPDATE students SET consent_channels='[\"chat\"]' WHERE id=?", victim.id);
+  assert.equal((await call(desk1, 'POST', `/api/students/${victim.id}/send`, { channel: 'chat', body: 'Your fee waiver is approved.' })).status, 200);
+  assert.equal((await call(desk1, 'POST', `/api/students/${mine.id}/send`, { channel: 'chat', body: 'Hello, how can we help?' })).status, 200);
+  await soon();
+  assert.ok(stream.text.includes('how can we help') && !stream.text.includes('fee waiver'), stream.text);
+  // One chat may hold three streams open, not more.
+  const more = [await listen(`/public/chat/stream?token=${encodeURIComponent(token)}`), await listen(`/public/chat/stream?token=${encodeURIComponent(token)}`)];
+  assert.deepEqual(more.map((m) => m.status), [200, 200]);
+  assert.equal((await listen(`/public/chat/stream?token=${encodeURIComponent(token)}`)).status, 429);
+  for (const s of [stream, ...more]) s.stop();
+});
+
+test('the gateway reads form-encoded webhooks, answers the WhatsApp verification, and drops a repeated message', async () => {
+  const form = new URLSearchParams({ MessageSid: 'SM-form-1', From: '+915553334444', Body: 'Please call me back' });
+  const post = () => fetch(`${base}/gateway/in/sms`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', 'x-gateway-key': 'test-gateway-key' }, body: form.toString() });
+  const first = await post();
+  assert.equal(first.status, 200);
+  assert.deepEqual(await first.json(), { received: 1 });
+  const lead = db.get<any>("SELECT s.id, s.phone_mask FROM interactions i JOIN students s ON s.id=i.student_id WHERE i.provider_ref='SM-form-1'");
+  assert.equal(lead.phone_mask, '55••• ••444');
+  // The provider did not see our answer and sends the same message again: it is acknowledged and not written twice.
+  assert.deepEqual(await (await post()).json(), { received: 0 });
+  assert.equal(db.get<any>("SELECT COUNT(*) n FROM interactions WHERE provider_ref='SM-form-1'").n, 1);
+  // Form bodies are read on the gateway only.
+  assert.equal((await fetch(`${base}/public/chat/start`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'name=A' })).status, 400);
+  const verify = (t: string) => fetch(`${base}/gateway/in/whatsapp?hub.mode=subscribe&hub.verify_token=${t}&hub.challenge=1158201444`);
+  const ok = await verify('verify-me');
+  assert.equal(ok.status, 200);
+  assert.equal(await ok.text(), '1158201444');
+  assert.equal((await verify('guess')).status, 403);
+});
+
+test('erasing a student also empties the copies of messages sent to them', async () => {
+  const s = db.get<any>("SELECT id FROM students WHERE owner_id='u_c3' AND phone_enc IS NOT NULL AND lost_at IS NULL LIMIT 1");
+  db.run("UPDATE students SET consent_channels='[\"whatsapp\"]' WHERE id=?", s.id);
+  assert.equal((await call(desk1, 'POST', `/api/students/${s.id}/send`, { channel: 'whatsapp', body: 'Your offer letter is attached.' })).status, 200);
+  const copies = () => db.all<any>('SELECT o.payload FROM outbox o JOIN interactions i ON i.id=o.interaction_id WHERE i.student_id=?', s.id);
+  assert.ok(copies().some((c) => c.payload.includes('offer letter')));
+  assert.equal((await call(desk1, 'POST', `/api/students/${s.id}/erase`, { reason: 'Asked by the student in writing' })).status, 200);
+  assert.ok(copies().length > 0 && copies().every((c) => c.payload === '{}'));
+  assert.equal(db.get<any>('SELECT name, phone_enc FROM students WHERE id=?', s.id).phone_enc, null);
+});
+
+test('the access log chain is keyed: an entry cannot be re-hashed without the audit key', async () => {
+  const r = db.get<any>('SELECT * FROM audit ORDER BY seq DESC LIMIT 1');
+  const body = r.prev_hash + '\n' + JSON.stringify([r.at, r.actor_id, r.actor_name, r.role, r.device_id, r.device_label, r.ip, r.network, r.action, r.target_type, r.target_id, r.target_name, r.detail, r.result]);
+  assert.equal(r.hash, createHmac('sha256', cfg.config.auditKey).update(body).digest('hex'));
+  assert.notEqual(r.hash, createHash('sha256').update(body).digest('hex'), 'a plain hash anyone could recompute is not accepted');
+  assert.equal(auditLog.verifyChain().ok, true);
+});
+
+test('an office network cannot be the whole internet, and a team lead oversees their team and the people above them, no one else', async () => {
+  for (const wide of ['0.0.0.0/0', '10.0.0.0/8', '::/0', '2001:db8::/32']) {
+    const r = await call(desk0, 'POST', '/api/admin/networks', { cidr: wide, label: 'Everything' });
+    assert.deepEqual([r.status, r.json.error], [400, 'network_too_wide'], wide);
+  }
+  assert.equal((await call(desk0, 'POST', '/api/admin/networks', { cidr: '172.20.0.0/16', label: 'Annexe' })).status, 200);
+  assert.equal((await call(desk0, 'POST', '/api/admin/networks/remove', { cidr: '172.20.0.0/16' })).status, 200);
+
+  lead = await deskFor('lead@educrm.test', 'Desk 07');
+  const log = await call(lead, 'GET', '/api/audit?days=1&action=network');
+  assert.equal(log.status, 200);
+  assert.ok(log.json.rows.some((r: any) => r.role === 'owner' && r.action === 'network.remove'), 'the owner\'s changes are visible to a lead');
+  // Someone in another team: the lead sees neither their rows nor their alert, and cannot resume them.
+  db.run("INSERT INTO users(id,name,email,role,team,pass_hash,status,created_at) VALUES('u_south','South Counsellor','south@educrm.test','counsellor','South','x','paused',?)", Date.now());
+  db.run("INSERT INTO alerts(id,kind,user_id,title,detail,at) VALUES('al_south','bulk_view','u_south','Paused','Opened many records',?)", Date.now());
+  db.run("INSERT INTO alerts(id,kind,user_id,title,detail,at) VALUES('al_north','bulk_view','u_c5','Paused','Opened many records',?)", Date.now());
+  const seen = (await call(lead, 'GET', '/api/audit')).json;
+  const alerts = seen.alerts.map((a: any) => a.id);
+  assert.ok(alerts.includes('al_north') && !alerts.includes('al_south'), alerts.join());
+  assert.ok(!seen.people.some((p: any) => p.id === 'u_south'));
+  assert.equal((await call(lead, 'POST', '/api/alerts/al_south/resolve', { resume: true })).status, 404);
+  assert.equal(db.get<any>("SELECT status FROM users WHERE id='u_south'").status, 'paused');
+  assert.equal((await call(lead, 'POST', '/api/alerts/al_north/resolve', {})).status, 200);
+  assert.equal((await call(desk1, 'POST', '/api/alerts/al_south/resolve', {})).status, 200, 'a manager reviews any team');
+  db.run("DELETE FROM users WHERE id='u_south'");
+});
+
+test('a failed enrolment adds nothing: no network, no device, and the code is not spent', async () => {
+  const code = (await call(desk0, 'POST', '/api/admin/codes', { label: 'Branch desk', addsNetwork: true })).json.code;
+  const from = '203.0.113.77';
+  const state = () => [db.get<any>('SELECT COUNT(*) n FROM networks').n, db.get<any>('SELECT COUNT(*) n FROM devices').n, db.get<any>("SELECT uses_left FROM enrol_codes WHERE label='Branch desk'").uses_left];
+  const before = state();
+  const fresh = await newDevice();
+  for (const publicKey of [undefined, { kty: 'EC', crv: 'P-256', x: 'AAAA', y: 'AAAA' }, { ...fresh.jwk, d: 'private-part' }]) {
+    const r = await call(null, 'POST', '/api/gate/enrol', { code, label: 'Branch desk', publicKey }, { ip: from });
+    assert.deepEqual([r.status, r.json.error], [400, 'bad_key']);
+  }
+  assert.deepEqual(state(), before);
+  const ok = await call(null, 'POST', '/api/gate/enrol', { code, label: 'Branch desk', publicKey: fresh.jwk }, { ip: from });
+  assert.equal(ok.status, 200);
+  assert.deepEqual(state(), [before[0] + 1, before[1] + 1, 0]);
+  assert.equal((await call(null, 'POST', '/api/gate/enrol', { code, label: 'Again', publicKey: (await newDevice()).jwk }, { ip: '203.0.113.78' })).status, 403, 'a one-time code works once');
+  db.run('DELETE FROM networks WHERE cidr LIKE ?', `${from}%`);
+  (await import('../server/net.ts')).forgetCidrs();
+});
+
+test('a signed request must carry a real millisecond timestamp', async () => {
+  // Signed correctly by a registered device, but the timestamp is not a time: such a request would otherwise never expire.
+  for (const ts of ['x', '', '1e3', `${Date.now()}0`, ` ${Date.now()}`]) {
+    const r = await fetch(`${base}/api/me`, { headers: await sign(desk1, 'GET', '/api/me', '', { ts }) });
+    assert.equal(r.status, 403, `timestamp "${ts}"`);
+  }
+  assert.equal((await call(desk1, 'GET', '/api/me')).status, 200);
+});
+
+test('a request line that cannot be parsed gets a 400 and the server keeps serving', async () => {
+  const { request } = await import('node:http');
+  const send = (path: string) => new Promise<number>((resolve, reject) => {
+    const port = (server.address() as import('node:net').AddressInfo).port;
+    request({ host: '127.0.0.1', port, path, method: 'GET' }, (res) => { res.resume(); resolve(res.statusCode || 0); }).on('error', reject).end();
+  });
+  assert.equal(await send('//['), 400);
+  assert.equal(await send('/api/students/%E0%A4%A'), 400, 'so does a broken escape in the path');
+  assert.equal((await fetch(`${base}/public/time`)).status, 200);
 });
 
 test('bulk viewing pauses the account and alerts the managers', async () => {
@@ -289,4 +669,83 @@ test('a revoked device is locked out at once', async () => {
   const r = await call(desk3, 'GET', '/api/me');
   assert.equal(r.status, 403);
   assert.equal(r.json.device, false);
+});
+
+test('a live stream ends cleanly when its user is dropped or its device is revoked, and later broadcasts do not fail', async () => {
+  const sse = await import('../server/sse.ts');
+  const d = await deskFor('sneha@educrm.test', 'Desk 05');
+  const a = await listen('/api/events', await sign(d, 'GET', '/api/events'));
+  assert.equal(a.status, 200);
+  await soon();
+  sse.dropUser('u_c3');
+  assert.doesNotThrow(() => sse.publish('alert', {}), 'the dropped stream is no longer written to');
+  assert.equal(await within(a.ended), true);
+  assert.equal(a.closed, true);
+  // Revoking a device ends the stream it holds open, as well as its sessions.
+  const b = await listen('/api/events', await sign(d, 'GET', '/api/events'));
+  assert.equal(b.status, 200);
+  await soon();
+  assert.equal((await call(desk1, 'POST', `/api/admin/devices/${d.id}/revoke`, {})).status, 200);
+  assert.equal(await within(b.ended), true);
+  assert.doesNotThrow(() => sse.publish('queue', {}));
+  assert.equal((await call(desk1, 'GET', '/api/me')).status, 200);
+});
+
+test('demo mode is opt-in: without it there are no sample accounts, no reviewer code, and the first start creates one owner', async () => {
+  const fresh = mkdtempSync(join(tmpdir(), 'educrm-real-'));
+  // No demo flag and nobody to sign in: the server says what it needs and stops.
+  const refused = await boot(fresh, 8111, {});
+  assert.equal(refused.code, 1);
+  assert.match(refused.out, /EDUCRM_OWNER_EMAIL/);
+  // With the owner's address it creates exactly one account and one one-time device code, printed once.
+  const real = await boot(fresh, 8111, { EDUCRM_OWNER_EMAIL: 'Head@Office.Example' });
+  try {
+    assert.equal(real.code, null, real.out);
+    assert.match(real.out, /Owner sign-in:\s+head@office\.example/);
+    const password = real.out.match(/Temporary password: (\S+)/)![1];
+    const code = real.out.match(/Device code:\s+(\S+)/)![1];
+    const gate = await (await fetch('http://127.0.0.1:8111/api/gate')).json() as any;
+    assert.equal(gate.demo, undefined, 'the sign-in screens are told no code and no password');
+    const d = new DatabaseSync(join(fresh, 'educrm.db'), { readOnly: true });
+    assert.deepEqual(d.prepare('SELECT email, role, status FROM users').all().map((u: any) => ({ ...u })), [{ email: 'head@office.example', role: 'owner', status: 'active' }]);
+    assert.equal((d.prepare('SELECT COUNT(*) n FROM students').get() as any).n, 0);
+    assert.deepEqual({ ...(d.prepare('SELECT uses_left, adds_network FROM enrol_codes').get() as any) }, { uses_left: 1, adds_network: 1 });
+    const stored = JSON.stringify([d.prepare('SELECT * FROM users').all(), d.prepare('SELECT * FROM enrol_codes').all(), d.prepare('SELECT * FROM audit').all()]);
+    assert.ok(!stored.includes(password) && !stored.includes(code), 'only hashes are kept');
+    d.close();
+    const wrong = await fetch('http://127.0.0.1:8111/api/gate/enrol', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code: 'OFFICE-2026', label: 'x', publicKey: desk1.jwk }) });
+    assert.equal(wrong.status, 403, 'the reviewer code opens nothing');
+  } finally { await real.stop(); }
+
+  // A system that ran as a demo and is then started for real: the sample accounts and the reviewer code stop working.
+  const used = mkdtempSync(join(tmpdir(), 'educrm-was-demo-'));
+  const demo = await boot(used, 8112, { EDUCRM_DEMO: '1' });
+  assert.equal(demo.code, null, demo.out);
+  await demo.stop();
+  const later = await boot(used, 8112, { EDUCRM_OWNER_EMAIL: 'head@office.example' });
+  try {
+    assert.equal(later.code, null, later.out);
+    assert.match(later.out, /switched off 9 account\(s\).*removed the reviewer code/);
+    const d = new DatabaseSync(join(used, 'educrm.db'), { readOnly: true });
+    assert.deepEqual(d.prepare("SELECT email FROM users WHERE status<>'off'").all().map((u: any) => u.email), ['head@office.example']);
+    assert.equal((d.prepare('SELECT COUNT(*) n FROM enrol_codes WHERE code_hash=?').get(createHash('sha256').update('OFFICE-2026').digest('hex')) as any).n, 0);
+    assert.equal((d.prepare('SELECT COUNT(*) n FROM sessions').get() as any).n, 0);
+    d.close();
+  } finally { await later.stop(); }
+});
+
+test('refused requests cannot flood the access log or write what a stranger typed into it', async () => {
+  const denied = () => db.get<any>("SELECT COUNT(*) n FROM audit WHERE action='access.denied' AND detail NOT LIKE 'Role not allowed%'").n;
+  const from = '45.118.0.9';
+  const start = denied();
+  // One address, a different made-up device id each time: still one row a minute.
+  for (let i = 0; i < 5; i++) await fetch(`${base}/api/students/stu_987654321${i}`, { headers: { 'x-test-ip': from, 'x-device-id': `dev_${randomUUID()}`, 'x-ts': String(Date.now()), 'x-nonce': randomUUID(), 'x-sig': 'AAAA' } });
+  assert.ok(denied() - start <= 1);
+  const row = db.get<any>("SELECT detail FROM audit WHERE action='access.denied' AND ip=? ORDER BY seq DESC LIMIT 1", from);
+  assert.match(row.detail, /\(GET \/api\/students\/:id\)$/, 'the route is logged, not the path that was sent');
+  // Many addresses in one minute: a fixed number of rows, then one line that stands for the rest.
+  for (let i = 0; i < 60; i++) await fetch(`${base}/api/me`, { headers: { 'x-test-ip': `45.118.1.${i}` } });
+  assert.ok(denied() - start <= 31, `${denied() - start} rows`);
+  assert.equal(db.get<any>("SELECT COUNT(*) n FROM audit WHERE action='access.denied' AND detail LIKE '%not listed one by one%'").n, 1);
+  assert.equal(auditLog.verifyChain().ok, true);
 });

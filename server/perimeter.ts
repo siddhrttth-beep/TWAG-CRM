@@ -30,7 +30,8 @@ function verifyDevice(node: IncomingMessage, url: string, raw: Buffer): { id: st
   const ts = String(h['x-ts'] || '');
   const nonce = String(h['x-nonce'] || '');
   const sig = String(h['x-sig'] || '');
-  if (!id || !ts || !nonce || !sig || nonce.length > 64) return null;
+  if (!id || !nonce || !sig || nonce.length > 64) return null;
+  if (!/^\d{13}$/.test(ts)) return null; // a millisecond timestamp and nothing else: "x" must not slip past the freshness check
   if (Math.abs(Date.now() - Number(ts)) > MAX_SKEW_MS) return null;
   const row = get<{ id: string; label: string; public_key: string; last_seen_at: number | null }>(
     "SELECT id,label,public_key,last_seen_at FROM devices WHERE id=? AND status='active'", id);
@@ -44,7 +45,7 @@ function verifyDevice(node: IncomingMessage, url: string, raw: Buffer): { id: st
   } catch {
     return null;
   }
-  nonces.set(`${id}:${nonce}`, Date.now() + 2 * MAX_SKEW_MS);
+  nonces.set(`${id}:${nonce}`, Date.now() + 2 * MAX_SKEW_MS + 30_000); // kept for longer than any timestamp stays acceptable
   if (!row.last_seen_at || Date.now() - row.last_seen_at > 60_000) run('UPDATE devices SET last_seen_at=? WHERE id=?', Date.now(), id);
   return { id: row.id, label: row.label };
 }
@@ -57,14 +58,30 @@ export function inspect(node: IncomingMessage, url: string, raw: Buffer): Inspec
 }
 
 const lastDenied = new Map<string, { at: number; ref: number }>();
-/** Refuses the request and writes it to the access log (at most once a minute per address and device). */
+const DENIED_ROWS_PER_MINUTE = 30;
+let minute = { start: 0, rows: 0, summary: 0 };
+/**
+ * Refuses the request and writes it to the access log: at most one row a minute per address, and a fixed number of
+ * rows a minute in all, after which one summary row stands for the rest. The log cannot be deleted from, so nothing a
+ * stranger sends (a made-up device id, a long path) may decide how many rows are written or what they say.
+ */
 export function deny(ins: Inspection, what: string): never {
-  const key = `${ins.ctx.ip}|${ins.deviceId}`;
+  const now = Date.now();
+  const key = ins.ctx.ip;
   let seen = lastDenied.get(key);
-  if (!seen || Date.now() - seen.at > 60_000) {
-    const why = [!ins.network && 'Outside the office network', !ins.device && 'Device not registered'].filter(Boolean).join(' · ');
-    const ref = audit(ins.ctx, 'access.denied', { detail: `${why} (${what})`, blocked: true, actor: ins.deviceId ? 'Unregistered device' : 'Unknown' });
-    lastDenied.set(key, (seen = { at: Date.now(), ref }));
+  if (!seen || now - seen.at > 60_000) {
+    if (now - minute.start > 60_000) minute = { start: now, rows: 0, summary: 0 };
+    let ref: number;
+    if (minute.rows < DENIED_ROWS_PER_MINUTE) {
+      const why = [!ins.network && 'Outside the office network', !ins.device && 'Device not registered'].filter(Boolean).join(' · ');
+      ref = audit(ins.ctx, 'access.denied', { detail: `${why} (${what.slice(0, 80).replace(/\d/g, '#')})`, blocked: true, actor: ins.deviceId ? 'Unregistered device' : 'Unknown' });
+      minute.rows++;
+    } else {
+      minute.summary ||= audit({ ip: 'many', office: false, device: null, user: null }, 'access.denied', { detail: `More than ${DENIED_ROWS_PER_MINUTE} addresses were refused this minute; the rest are not listed one by one`, blocked: true, actor: 'Many addresses' });
+      ref = minute.summary;
+    }
+    if (lastDenied.size >= 5000) for (const [k, v] of lastDenied) if (now - v.at > 60_000 || lastDenied.size >= 5000) lastDenied.delete(k);
+    lastDenied.set(key, (seen = { at: now, ref }));
   }
   throw new HttpError(403, 'perimeter', { network: ins.network, device: ins.device, ref: seen.ref });
 }
@@ -96,6 +113,17 @@ export function session(node: IncomingMessage, ins: Inspection): { user: User; s
   const user = get<User>('SELECT id,name,email,role,team,desk,courses,status,presence,paused_at FROM users WHERE id=?', s.user_id);
   if (!user) throw new HttpError(401, 'signed_out');
   if (user.status === 'paused') throw new HttpError(423, 'paused');
-  if (now - s.last_at > 60_000) run('UPDATE sessions SET last_at=? WHERE id=?', now, sid);
+  if (user.status !== 'active') { run('DELETE FROM sessions WHERE id=?', sid); throw new HttpError(401, 'signed_out'); }
+  if (now - s.last_at > 60_000) {
+    run('UPDATE sessions SET last_at=? WHERE id=?', now, sid);
+    markPresent(user.id, now);
+  }
   return { user, sid };
+}
+
+/** Attendance is a by-product of working: the first and last signed request of the day from a registered office device. */
+export function markPresent(userId: string, now = Date.now()) {
+  const d = new Date(now);
+  d.setHours(0, 0, 0, 0);
+  run('INSERT INTO attendance(user_id,day,first_at,last_at) VALUES(?,?,?,?) ON CONFLICT(user_id,day) DO UPDATE SET last_at=excluded.last_at', userId, d.getTime(), now, now);
 }

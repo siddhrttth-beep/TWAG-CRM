@@ -4,13 +4,13 @@ import { audit } from './audit.ts';
 import { all, run, setting } from './db.ts';
 import { publish } from './sse.ts';
 import { addInteraction } from './students.ts';
-import type { Ctx, Student, User } from './types.ts';
+import { RANK, type Ctx, type Student, type User } from './types.ts';
 
 type Candidate = User & { load: number };
 
 export function suggest(course: string | null, team?: string | null): Candidate | null {
   const people = all<Candidate>(
-    `SELECT u.*, (SELECT COUNT(*) FROM students s WHERE s.owner_id=u.id AND s.stage<>'Enrolled') load
+    `SELECT u.*, (SELECT COUNT(*) FROM students s WHERE s.owner_id=u.id AND s.stage<>'Enrolled' AND s.lost_at IS NULL) load
        FROM users u WHERE u.role IN('counsellor','lead') AND u.status='active' AND u.presence<>'away' ${team ? 'AND u.team=?' : ''}`,
     ...(team ? [team] : []),
   );
@@ -26,9 +26,9 @@ export function suggest(course: string | null, team?: string | null): Candidate 
 
 /** Who a team lead or manager may hand a student to: active counsellors and leads, within a lead's own team. */
 export function assignable(u: User): { id: string; name: string; presence: string; open: number }[] | undefined {
-  if (u.role !== 'lead' && u.role !== 'manager') return undefined;
+  if (RANK[u.role] < RANK.lead) return undefined;
   return all<{ id: string; name: string; presence: string; open: number }>(
-    `SELECT u.id, u.name, u.presence, (SELECT COUNT(*) FROM students s WHERE s.owner_id=u.id AND s.stage<>'Enrolled') open
+    `SELECT u.id, u.name, u.presence, (SELECT COUNT(*) FROM students s WHERE s.owner_id=u.id AND s.stage<>'Enrolled' AND s.lost_at IS NULL) open
        FROM users u WHERE u.role IN('counsellor','lead') AND u.status='active' ${u.role === 'lead' ? 'AND u.team=?' : ''} ORDER BY u.role, u.name`,
     ...(u.role === 'lead' ? [u.team || ''] : []),
   );
@@ -36,6 +36,8 @@ export function assignable(u: User): { id: string; name: string; presence: strin
 
 export function assign(ctx: Ctx, s: Student, to: { id: string; name: string }, how = 'Assigned') {
   run('UPDATE students SET owner_id=? WHERE id=?', to.id, s.id);
+  // Sessions still to come move with the student, so the previous owner's calendar no longer names them.
+  run("UPDATE appointments SET owner_id=? WHERE student_id=? AND start_at>? AND status IN('booked','tentative')", to.id, s.id, Date.now());
   addInteraction({ studentId: s.id, channel: 'system', direction: 'internal', kind: 'system', body: `${how} to ${to.name}`, quiet: true });
   audit(ctx, 'student.assign', { type: 'student', id: s.id, name: s.name, detail: `${how} to ${to.name}`, actor: 'Gateway' });
   publish('queue', {});

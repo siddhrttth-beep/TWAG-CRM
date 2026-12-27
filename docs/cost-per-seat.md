@@ -42,6 +42,37 @@ These fees go to Meta, the telephony company and the SMS company, and are the sa
 | Provider fees | ₹884 |
 | **Total** | **₹1,066** |
 
+## The whole office, one month
+
+For 25 counsellors, at the volumes above:
+
+| | ₹ a month |
+|---|---:|
+| Platform (section A) | ₹4,538 |
+| Provider fees, 25 seats × ₹884 | ₹22,102 |
+| **Total before GST** | **₹26,640** |
+| With 18% GST | ₹31,435 |
+
+That is about ₹3.2 lakh a year before GST. Four of every five rupees are phone minutes; an office that calls less pays less.
+
+## Who carries each channel
+
+| Channel | Connected to | How | What the office pays |
+|---|---|---|---|
+| WhatsApp | Meta WhatsApp Cloud API, direct | The office's own Meta Business account and number; no reseller in between | ₹0.115 a message; marketing templates ₹0.8631 |
+| SMS | MSG91 | DLT-registered sender and templates | ₹0.16 to ₹0.25 an SMS; DLT registration ₹5,900 |
+| Phone calls | Plivo (or Exotel, which sells plans) | Click-to-call bridge: the office line rings, then the student; neither side sees the other's number | ₹0.38 a minute per leg; number ₹200 a month |
+| Email | Amazon SES, Mumbai region | Sending domain verified with SPF and DKIM | ₹9.30 per 1,000 emails |
+| Web chat | Built into EduCRM | A page on the EduCRM server, linked from the college website | ₹0 |
+| Video | Jitsi Meet on the office's own server | Open source, self-hosted, India region | Server only (section A) |
+| Walk-ins | Built into EduCRM | Front desk screen | ₹0 |
+
+Zoho ZeptoMail is the India-hosted alternative for email, at ₹150 per 10,000. The public meet.jit.si service is not used: its terms limit free use and it is not meant for production.
+
+## What the DPDP Act adds to the bill
+
+Nothing in licence fees. The Act's safeguards are built in: masking and encryption, access control, an access log kept for at least a year, and erasure on request. What it does require from the office is paperwork and attention: a signed data processing contract with each of the four providers above (they act on the office's instructions and the office stays responsible), a plain-language notice at the point of consent, a named person for requests and complaints, and a breach procedure with a 72-hour report. No rule requires an ordinary office to keep data inside India, but the two servers in section A are in India regions in any case.
+
 ## Against commercial CRMs
 
 Licence list price per user per month, before tax. Each of these also pays the provider fees in section B.
@@ -96,4 +127,4 @@ The same two servers are assumed throughout. This has not been load-tested at 10
 - Pipedrive plan prices as listed by a pricing tracker. https://www.withorb.com/pricing-atlas/pipedrive (secondary)
 - Exchange rate: 1 USD = ₹92.95. https://open.er-api.com/v6/latest/USD (secondary; the ECB reference rate implies Rs 92.89)
 
-Notes on the sources: WhatsApp service messages stopped being free on 1 October 2026; a business number now gets 1,000 free a month, which this sheet ignores. Exotel and Knowlarity do not publish per-minute rates, so Plivo's published rate is used. The Pipedrive figure is from a third-party tracker because the official page could not be read, and another tracker lists different mid-tier prices.
+Notes on the sources: WhatsApp service messages stopped being free on 1 October 2026; a business number now gets 1,000 free a month, which this sheet ignores. Amazon SES accounts opened since July 2026 start on a bundle priced at $0.16 per 1,000; the pay-as-you-go rate used here is still offered. Whether the ₹5,900 DLT fee is one-time or yearly could not be confirmed, so it is counted as yearly. Exotel and Knowlarity do not publish per-minute rates, so Plivo's published rate is used. The Pipedrive figure is from a third-party tracker because the official page could not be read, and another tracker lists different mid-tier prices.

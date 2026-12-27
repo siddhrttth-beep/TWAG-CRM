@@ -1,0 +1,236 @@
+// People, setup and the public booking page.
+import { audit } from './audit.ts';
+import { autoAssign } from './allocate.ts';
+import { collegeList, courseList, forgetCatalog, knownCollege, knownCourse } from './catalog.ts';
+import { config } from './config.ts';
+import { hashPassword, newId, normEmail, normPhone, token } from './crypto.ts';
+import { all, get, run, setSetting, setting, tx } from './db.ts';
+import { channelHealth } from './gateway.ts';
+import { on } from './http.ts';
+import { clientIp, officeCidrs } from './net.ts';
+import { rateLimit } from './policy.ts';
+import { DAY, dayStart } from './routes-core.ts';
+import { STAFF } from './seed.ts';
+import { dropUser, publish } from './sse.ts';
+import { addInteraction, createStudent, findByContact } from './students.ts';
+import { HttpError, RANK, ROLES, type Role, type User } from './types.ts';
+
+const str = (v: unknown, max = 200) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
+const ADMINS: Role[] = ['manager', 'owner'];
+
+// ── Staff ────────────────────────────────────────────────────────────────────────────────────────────────────────
+// One rule decides everything here: an account can be created, changed or switched off only by someone of a higher
+// rank. The owner manages managers; a manager manages team leads, counsellors and the front desk; nobody manages
+// themselves or a peer.
+const below = (actor: User, role: string) => RANK[role as Role] !== undefined && RANK[role as Role] < RANK[actor.role];
+const tempPassword = () => `Edu-${token().replace(/[^A-Za-z0-9]/g, '').slice(0, 10)}`;
+const courses = (v: unknown) => JSON.stringify((Array.isArray(v) ? v : String(v || '').split(',')).map((c) => str(c, 30)).filter(Boolean).slice(0, 12));
+
+on('GET', '/api/staff', { roles: ADMINS }, (req) => {
+  const today = dayStart();
+  const monthStart = new Date(new Date().getFullYear(), new Date().getMonth(), 1).getTime();
+  const rows = all<any>(
+    `SELECT u.id,u.name,u.email,u.role,u.team,u.desk,u.courses,u.status,u.presence,u.created_at createdAt,
+            (SELECT COUNT(*) FROM students s WHERE s.owner_id=u.id AND s.stage<>'Enrolled' AND s.lost_at IS NULL) open,
+            (SELECT first_at FROM attendance a WHERE a.user_id=u.id AND a.day=?) inAt,
+            (SELECT last_at FROM attendance a WHERE a.user_id=u.id AND a.day=?) lastAt,
+            (SELECT COUNT(*) FROM attendance a WHERE a.user_id=u.id AND a.day>=?) days
+       FROM users u ORDER BY CASE u.role WHEN 'owner' THEN 0 WHEN 'manager' THEN 1 WHEN 'lead' THEN 2 WHEN 'counsellor' THEN 3 ELSE 4 END, u.name`, today, today, monthStart)
+    .map((r) => ({ ...r, courses: JSON.parse(r.courses || '[]'), canManage: below(req.user, r.role) && !locked(r), sample: locked(r) }));
+  // Working days so far this month, Monday to Saturday. A Sunday counts only when it is today and someone is in.
+  const inToday = rows.some((r) => r.inAt);
+  let workdays = 0;
+  for (let d = monthStart; d <= today; d += DAY) if (new Date(d + 12 * 3_600_000).getDay() !== 0 || (d === today && inToday)) workdays++;
+  return {
+    rows, workdays, roles: ROLES.filter((r) => below(req.user, r)).reverse(),
+    teams: [...new Set(rows.map((r) => r.team).filter(Boolean))].sort(), courses: courseList(),
+  };
+});
+
+on('POST', '/api/staff', { roles: ADMINS }, (req) => {
+  const b = req.body;
+  const name = str(b.name, 60);
+  const email = normEmail(str(b.email, 120));
+  const role = str(b.role, 12);
+  if (name.length < 2) throw new HttpError(400, 'name_required');
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new HttpError(400, 'bad_email');
+  if (!below(req.user, role)) throw new HttpError(403, 'rank');
+  if (get('SELECT 1 FROM users WHERE email=?', email)) throw new HttpError(409, 'email_in_use');
+  const id = newId('u');
+  const password = tempPassword();
+  run('INSERT INTO users(id,name,email,role,team,desk,courses,pass_hash,created_at) VALUES(?,?,?,?,?,?,?,?,?)',
+    id, name, email, role, str(b.team, 30) || null, str(b.desk, 30) || null, courses(b.courses), hashPassword(password), Date.now());
+  audit(req.ctx, 'staff.add', { type: 'user', id, name, detail: `${role}${str(b.team, 30) ? ` · ${str(b.team, 30)} team` : ''}` });
+  publish('queue', {});
+  return { id, password }; // shown once; only its hash is stored
+});
+
+// In the public demo the five sign-in accounts stay as they are, so one reviewer cannot lock the next one out.
+const SAMPLE_LOGINS = new Set(['owner', 'manager', 'lead', 'counsellor', 'frontdesk'].map((r) => `${r}@educrm.test`));
+const locked = (u: { id: string; email: string }) => config.demo && SAMPLE_LOGINS.has(u.email) && STAFF.some((s) => s[0] === u.id);
+const target = (req: { params: Record<string, string>; user: User }) => {
+  const u = get<User>('SELECT * FROM users WHERE id=?', req.params.id);
+  if (!u) throw new HttpError(404, 'not_found');
+  if (!below(req.user, u.role)) throw new HttpError(403, 'rank');
+  if (locked(u)) throw new HttpError(409, 'demo_account');
+  return u;
+};
+
+on('PATCH', '/api/staff/:id', { roles: ADMINS }, (req) => {
+  const u = target(req);
+  const b = req.body;
+  const changed: string[] = [];
+  const set = (col: string, value: string | null, label: string) => { if (value !== ((u as any)[col] ?? null)) { run(`UPDATE users SET ${col}=? WHERE id=?`, value, u.id); changed.push(label); } };
+  if (typeof b.name === 'string' && str(b.name, 60).length >= 2) set('name', str(b.name, 60), 'name');
+  if (typeof b.team === 'string') set('team', str(b.team, 30) || null, 'team');
+  if (typeof b.desk === 'string') set('desk', str(b.desk, 30) || null, 'desk');
+  if (b.courses !== undefined) set('courses', courses(b.courses), 'courses');
+  if (typeof b.role === 'string' && b.role !== u.role) {
+    if (!below(req.user, b.role)) throw new HttpError(403, 'rank');
+    set('role', b.role, `role ${u.role} → ${b.role}`);
+    run('DELETE FROM sessions WHERE user_id=?', u.id); // the new role starts from a fresh sign-in
+    dropUser(u.id);
+  }
+  let released = 0;
+  if (b.status === 'off' && u.status !== 'off') {
+    // Switching an account off ends its sessions at once and hands its open students back for reassignment.
+    tx(() => {
+      run("UPDATE users SET status='off', presence='away' WHERE id=?", u.id);
+      run('DELETE FROM sessions WHERE user_id=?', u.id);
+      released = Number(run("UPDATE students SET owner_id=NULL WHERE owner_id=? AND stage<>'Enrolled' AND lost_at IS NULL", u.id).changes);
+      run('UPDATE alerts SET resolved_at=?, resolved_by=? WHERE user_id=? AND resolved_at IS NULL', Date.now(), req.user.id, u.id);
+    });
+    dropUser(u.id);
+    changed.push(`deactivated${released ? ` · ${released} open students returned for reassignment` : ''}`);
+  }
+  if (b.status === 'active' && u.status !== 'active') {
+    run("UPDATE users SET status='active', paused_at=NULL, presence='available' WHERE id=?", u.id);
+    changed.push('reactivated');
+  }
+  if (changed.length) {
+    audit(req.ctx, 'staff.change', { type: 'user', id: u.id, name: str(b.name, 60) || u.name, detail: changed.join(' · ') });
+    publish('queue', {});
+    publish('alert', {});
+  }
+  return { changed, released };
+});
+
+on('POST', '/api/staff/:id/password', { roles: ADMINS }, (req) => {
+  const u = target(req);
+  const password = tempPassword();
+  run('UPDATE users SET pass_hash=? WHERE id=?', hashPassword(password), u.id);
+  run('DELETE FROM sessions WHERE user_id=?', u.id);
+  dropUser(u.id);
+  audit(req.ctx, 'staff.password', { type: 'user', id: u.id, name: u.name, detail: 'Temporary password issued; sessions ended' });
+  return { password };
+});
+
+// ── Setup: what is in place and what is still to do, read from the system's real state ───────────────────────────
+// What each channel still needs before it carries live traffic. Web chat and walk-ins are built in and need nothing.
+const NEEDS: Record<string, string> = {
+  whatsapp: 'A Meta Business account. Set WHATSAPP_TOKEN and WHATSAPP_PHONE_ID on the server.',
+  sms: 'A DLT-registered SMS gateway account, and its key in the SMS adapter.',
+  email: 'An email service account (Amazon SES, Mumbai region), and its key in the email adapter.',
+  call: 'A cloud telephony account that bridges calls without showing numbers (Plivo or Exotel), and its key in the calls adapter.',
+  video: "Set JITSI_URL to the office's own Jitsi server. Until then links open on the public Jitsi service.",
+  chat: '', walkin: '',
+};
+on('GET', '/api/admin/setup', { roles: ADMINS }, (req) => {
+  const n = (sql: string) => get<{ n: number }>(sql)!.n;
+  const networks = officeCidrs().length;
+  const devices = n("SELECT COUNT(*) n FROM devices WHERE status='active'");
+  const staff = n("SELECT COUNT(*) n FROM users WHERE status<>'off'");
+  const origin = `${req.node.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http'}://${req.node.headers.host || 'localhost'}`;
+  const channels = channelHealth().map((c) => ({
+    ...c, ready: c.channel === 'video' ? !!process.env.JITSI_URL : c.mode === 'live' || c.channel === 'chat' || c.channel === 'walkin',
+    needs: c.channel === 'video' && !process.env.JITSI_URL ? NEEDS.video : c.mode === 'live' ? '' : NEEDS[c.channel],
+  }));
+  return {
+    steps: [
+      { id: 'network', label: 'Office network set', done: networks > 0, detail: networks ? `${networks} network${networks === 1 ? '' : 's'} allowed` : 'No network yet', go: 'devices' },
+      { id: 'devices', label: 'Office devices registered', done: devices > 1, detail: `${devices} device${devices === 1 ? '' : 's'}`, go: 'devices' },
+      { id: 'staff', label: 'Staff accounts created', done: staff > 1, detail: `${staff} people`, go: 'staff' },
+      { id: 'passwords', label: 'Sample passwords replaced', done: !config.demo, detail: config.demo ? 'Demo mode: every sample account shares one password' : 'Demo mode is off', go: 'staff' },
+      { id: 'channels', label: 'Channels connected', done: channels.every((c) => c.ready), detail: `${channels.filter((c) => c.ready).length} of ${channels.length} ready`, go: '' },
+      { id: 'site', label: 'Website links shared', done: setting('site_linked', '') === '1', detail: 'Web chat and booking page', go: '' },
+    ],
+    channels, colleges: collegeList().length, courses: courseList().length,
+    links: { chat: `${origin}/chat.html`, book: `${origin}/book.html` },
+    siteLinked: setting('site_linked', '') === '1', canConfirm: true,
+  };
+});
+on('POST', '/api/admin/setup/site', { roles: ADMINS }, (req) => {
+  setSetting('site_linked', req.body.done ? '1' : '0');
+  audit(req.ctx, 'settings.change', { detail: `Website links ${req.body.done ? 'marked as shared' : 'marked as not shared'}` });
+});
+
+// ── Public booking page. Like the web chat, it faces the internet and can only add: it never reads a record. ─────
+const SLOT = 30 * 60_000;
+const KINDS = ['call', 'video', 'visit'];
+const LABEL: Record<string, string> = { call: 'Call', video: 'Video session', visit: 'Campus visit' };
+const counsellors = () => all<{ id: string; name: string; courses: string }>("SELECT id,name,courses FROM users WHERE role IN('counsellor','lead') AND status='active' ORDER BY role, name");
+const busy = (from: number, to: number) => all<{ owner_id: string; start_at: number; minutes: number }>(
+  "SELECT owner_id,start_at,minutes FROM appointments WHERE status<>'cancelled' AND start_at<? AND start_at+minutes*60000>?", to, from);
+const freeAt = (userId: string, t: number, taken: ReturnType<typeof busy>) => !taken.some((a) => a.owner_id === userId && a.start_at < t + SLOT && a.start_at + a.minutes * 60_000 > t);
+
+/** Open half-hour slots for the next six working days. Times only: no counsellor, no other visitor. */
+function openSlots() {
+  const people = counsellors();
+  const start = dayStart();
+  const taken = busy(start, start + 9 * DAY);
+  const days: { day: number; slots: number[] }[] = [];
+  for (let d = start; days.length < 6 && d < start + 9 * DAY; d += DAY) {
+    if (new Date(d + 12 * 3_600_000).getDay() === 0) continue; // Sunday
+    const slots: number[] = [];
+    for (let t = d + 10 * 3_600_000; t < d + 17 * 3_600_000; t += SLOT) {
+      if (t < Date.now() + 2 * 3_600_000) continue; // at least two hours' notice
+      if (people.some((p) => freeAt(p.id, t, taken))) slots.push(t);
+    }
+    if (slots.length) days.push({ day: d, slots });
+  }
+  return days;
+}
+
+on('GET', '/public/book/options', { gate: 'public' }, (req) => {
+  rateLimit(`bookopt:${clientIp(req.node)}`, 60, 10 * 60_000);
+  return { courses: courseList(), colleges: collegeList(), days: openSlots() };
+});
+
+on('POST', '/public/book', { gate: 'public' }, (req) => {
+  rateLimit(`book:${clientIp(req.node)}`, 6, 10 * 60_000);
+  const b = req.body;
+  const name = str(b.name, 60);
+  const phone = normPhone(str(b.phone, 20));
+  const kind = KINDS.includes(b.kind) ? b.kind : 'call';
+  const startAt = Number(b.startAt);
+  if (name.length < 2 || phone.length !== 10) throw new HttpError(400, 'bad_form');
+  if (!b.consent) throw new HttpError(400, 'consent_required');
+  if (!openSlots().some((d) => d.slots.includes(startAt))) throw new HttpError(409, 'slot_taken');
+  const course = knownCourse(str(b.course, 40)) || undefined;
+  const when = new Date(startAt).toLocaleString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+  return tx(() => {
+    let s = findByContact(phone);
+    const created = !s;
+    if (!s) {
+      s = createStudent({ name, phone, email: str(b.email, 120) || undefined, course, college: knownCollege(str(b.college, 60)) || undefined, source: 'Booking page', consentChannels: ['call', 'whatsapp', 'sms', ...(kind === 'video' ? ['video'] : [])] });
+      forgetCatalog();
+    }
+    // The student's own counsellor if they have one and are free; otherwise the first free counsellor who handles the course.
+    const taken = busy(startAt, startAt + SLOT);
+    const people = counsellors();
+    const free = people.filter((p) => freeAt(p.id, startAt, taken));
+    const to = free.find((p) => p.id === s!.owner_id) || free.find((p) => !!course && (JSON.parse(p.courses || '[]') as string[]).some((c) => course.startsWith(c))) || free[0];
+    if (!to) throw new HttpError(409, 'slot_taken');
+    if (!s.owner_id) {
+      run('UPDATE students SET owner_id=? WHERE id=?', to.id, s.id);
+      addInteraction({ studentId: s.id, channel: 'system', direction: 'internal', kind: 'system', body: `Auto-assigned to ${to.name}`, quiet: true });
+    }
+    run('INSERT INTO appointments(id,student_id,owner_id,kind,start_at,minutes,status,place) VALUES(?,?,?,?,?,?,?,?)',
+      newId('apt'), s.id, to.id, kind, startAt, 30, 'booked', kind === 'visit' ? 'Admissions block, front desk' : null);
+    addInteraction({ studentId: s.id, channel: 'system', direction: 'internal', kind: 'system', body: `${LABEL[kind]} booked for ${when} on the booking page` });
+    if (created) run('UPDATE students SET next_step=?, next_due_at=? WHERE id=?', `${LABEL[kind]} booked on the website`, startAt, s.id);
+    audit({ ip: clientIp(req.node), office: false, device: null, user: null }, 'booking.create', { type: 'student', id: s.id, name: s.name, detail: `${LABEL[kind]} · ${when}`, actor: 'Booking page' });
+    publish('queue', {});
+    return { ok: true, kind, startAt };
+  });
+});

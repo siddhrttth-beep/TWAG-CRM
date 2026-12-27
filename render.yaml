@@ -9,6 +9,7 @@ services:
       # Render's edge (Cloudflare) sets this header itself, so a visitor cannot forge it.
       - key: EDUCRM_IP_HEADER
         value: cf-connecting-ip
-      # Demo mode shows the reviewer code and test accounts on the sign-in screens. Set to 0 for a real office.
+      # Demo mode: sample accounts, the reviewer code on the sign-in screens and synthetic data. It is off unless this is "1".
+      # For a real office remove it and set EDUCRM_OWNER_EMAIL; the first start prints one owner sign-in and one device code.
       - key: EDUCRM_DEMO
         value: "1"

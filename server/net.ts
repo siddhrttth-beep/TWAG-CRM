@@ -46,6 +46,13 @@ export function validCidr(cidr: string): boolean {
   return bits === undefined || (/^\d{1,3}$/.test(bits) && Number(bits) <= (p[0] === 4 ? 32 : 128));
 }
 
+/** An office network may be at most a /16 (IPv4) or a /48 (IPv6). Anything wider is closer to "the internet" than to an office. */
+export function tooWide(cidr: string): boolean {
+  const [base, bits] = cidr.split('/');
+  const p = parse(base || '');
+  return !!p && bits !== undefined && Number(bits) < (p[0] === 4 ? 16 : 48);
+}
+
 /** The caller's address. A forwarding header is read only when the deployment says a trusted proxy sets it. */
 export function clientIp(req: IncomingMessage): string {
   const direct = (req.socket.remoteAddress || '').replace(/^::ffff:/, '');

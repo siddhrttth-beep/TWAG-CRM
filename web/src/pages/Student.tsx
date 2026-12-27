@@ -1,19 +1,21 @@
-import { ArrowUpRight, ChevronDown, ChevronLeft, ChevronUp, Clock, Ellipsis, FileText, Lock, PenLine, Phone, PhoneIncoming, PhoneMissed, PhoneOutgoing, Plus, Video } from 'lucide-react';
+import { ArrowUpRight, ChevronDown, ChevronLeft, ChevronUp, CircleSlash, Clock, Ellipsis, FileText, Lock, PenLine, Phone, PhoneIncoming, PhoneMissed, PhoneOutgoing, Plus, Video } from 'lucide-react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import type { Me } from '../App';
 import { api, explain, useData } from '../lib/api';
-import { CHANNEL, clock, dayLabel, dayStart, due, KIND, shortDate, STAGES } from '../lib/fmt';
-import { Avatar, ChannelIcon, cx, Dialog, Field, go, Menu, OwnerPick, Pick, toast, Stage, type Person } from '../lib/ui';
+import { CHANNEL, clock, dateShort, dayLabel, dayStart, due, KIND, rupees, shortDate, STAGES } from '../lib/fmt';
+import { Avatar, ChannelIcon, CollegeField, CourseField, cx, Dialog, Field, go, Menu, OwnerPick, Pick, SelectField, toast, Stage, type Person } from '../lib/ui';
 import { SessionDialog } from './Session';
 
 type Item = { id: string; channel: string; direction: 'in' | 'out' | 'internal'; kind: string; body: string; meta: Record<string, any>; status: string | null; at: number; actor: string | null };
 type Rec = {
-  id: string; name: string; course: string | null; stage: string; ownerId: string | null; ownerName: string | null; source: string | null; phone: string | null; email: string | null;
+  id: string; name: string; course: string | null; college: string | null; collegeAdvised: string | null; lostAt: number | null; lostReason: string | null; stage: string; ownerId: string | null; ownerName: string | null; source: string | null; phone: string | null; email: string | null;
   intake: string | null; city: string | null; language: string | null; bestTime: string | null; marks: string | null; campaign: string | null;
   nextStep: string | null; nextDueAt: number | null; waitingChannel: string | null; lastChannel: string | null;
   consent: { purpose: string | null; at: number | null; channels: string[] };
 };
-type Data = { student: Rec; timeline: Item[]; upcoming: { id: string; kind: string; startAt: number; minutes: number; status: string }[]; viewers: number; chatLive: boolean; assignees?: Person[] };
+type Payment = { id: string; amount: number; kind: string; mode: string; note: string | null; at: number; voidedAt: number | null; byName: string | null };
+type Fees = { quoted: number | null; received: number; payments: Payment[]; kinds: string[]; modes: string[]; canVoid: boolean };
+type Data = { fees: Fees; courses: string[]; colleges: string[]; lostReasons: string[]; student: Rec; timeline: Item[]; upcoming: { id: string; kind: string; startAt: number; minutes: number; status: string }[]; viewers: number; chatLive: boolean; assignees?: Person[] };
 
 const TEMPLATES = [
   ['Fee structure', 'Hello {name}, here is the fee structure for {course}. Tell me if you would like a call to go through it.'],
@@ -30,7 +32,7 @@ export function Student({ me, id }: { me: Me; id: string }) {
   const { data, error, reload } = useData<Data>(`/api/students/${id}`, ['interaction'], (d) => d.studentId === id);
   const queue = useMemo(() => { try { return JSON.parse(sessionStorage.getItem('queue') || '') as { ids: string[]; from: string }; } catch { return { ids: [], from: 'students' }; } }, []);
   const pos = queue.ids.indexOf(id);
-  const [dialog, setDialog] = useState<'' | 'session' | 'visit' | 'reveal' | 'consent' | 'erase'>('');
+  const [dialog, setDialog] = useState<'' | 'session' | 'visit' | 'reveal' | 'consent' | 'erase' | 'enquiry' | 'lost' | 'pay'>('');
   const back = queue.from === 'today' ? ['Today', '/today'] : ['Students', '/students'];
 
   const head = (
@@ -57,13 +59,17 @@ export function Student({ me, id }: { me: Me; id: string }) {
         <div className="col">
           <div className="card id">
             <div className="id-top"><Avatar name={s.name} size="lg" /><div><h1>{s.name}</h1><p className="sub">{[s.course, s.city].filter(Boolean).join(' · ') || 'Course not set'}</p></div></div>
-            <div className="steps" data-stage={s.stage} aria-label={`Stage ${stageIndex + 1} of 6`}>{STAGES.map((x, i) => <i key={x} className={cx(i <= stageIndex && 'f')} />)}</div>
+            <div className={cx('steps', !!s.lostAt && 'closed')} data-stage={s.stage} aria-label={`Stage ${stageIndex + 1} of 6`}>{STAGES.map((x, i) => <i key={x} className={cx(i <= stageIndex && 'f')} />)}</div>
             <div className="id-row">
               <Menu button={(open) => <button className="pill" data-stage={s.stage} onClick={open}><i className="sdot" />{s.stage}<ChevronDown className="ic" /></button>}>
-                {(close) => STAGES.map((x) => <button key={x} role="menuitemradio" aria-checked={x === s.stage} onClick={() => { close(); if (x !== s.stage) patch({ stage: x }); }}><Stage stage={x} dot />{x}</button>)}
+                {(close) => (<>
+                  {STAGES.map((x) => <button key={x} role="menuitemradio" aria-checked={x === s.stage} onClick={() => { close(); if (x !== s.stage) patch({ stage: x }); }}><Stage stage={x} dot />{x}</button>)}
+                  {!s.lostAt && s.stage !== 'Enrolled' && <><hr /><button onClick={() => { close(); setDialog('lost'); }}><CircleSlash className="ic" />Close as lost…</button></>}
+                </>)}
               </Menu>
               <OwnerPick ownerId={s.ownerId} ownerName={s.ownerName} people={data.assignees} onPick={(p) => api('POST', '/api/assign', { studentId: s.id, userId: p.id }).then(() => { toast(`${s.name} is now with ${p.name}.`); reload(); }, (e) => toast(explain(e)))} />
             </div>
+            {s.lostAt && <div className="closed-note"><span><b>Closed as lost</b>{s.lostReason} · {dateShort(s.lostAt)}</span><button className="btn sm" onClick={() => patch({ reopen: true })}>Reopen</button></div>}
           </div>
           <div className="card">
             <div className="card-h">Contact</div>
@@ -75,9 +81,11 @@ export function Student({ me, id }: { me: Me; id: string }) {
             </dl></div>
           </div>
           <div className="card">
-            <div className="card-h">Enquiry</div>
-            <div className="card-b"><dl className="props">
+            <div className="card-h">Enquiry<button className="btn ghost sm icon" aria-label="Edit the enquiry" title="Edit" onClick={() => setDialog('enquiry')}><PenLine className="ic" /></button></div>
+            <div className="card-b"><dl className="props wrap">
               <dt>Course</dt><dd>{s.course || '–'}</dd>
+              <dt>College</dt><dd title={s.college || undefined}>{s.college || '–'}</dd>
+              <dt>Advised</dt><dd title={s.collegeAdvised || undefined}>{s.collegeAdvised || '–'}</dd>
               <dt>Intake</dt><dd>{s.intake || '–'}</dd>
               <dt>Source</dt><dd>{s.source || '–'}</dd>
               {s.campaign && <><dt>Campaign</dt><dd title={s.campaign}>{s.campaign}</dd></>}
@@ -99,6 +107,7 @@ export function Student({ me, id }: { me: Me; id: string }) {
               ))}
             </div>
           </div>
+          <FeesCard fees={data.fees} onPay={() => setDialog('pay')} onQuote={() => setDialog('enquiry')} onVoid={(p, reason) => api('POST', `/api/payments/${p.id}/void`, { reason }).then(() => { toast('Payment voided.'); reload(); }, (e) => toast(explain(e)))} />
           <div className="card">
             <div className="card-h">Privacy <button className="btn ghost sm" onClick={() => setDialog('consent')}>Edit</button></div>
             <div className="card-b">
@@ -108,7 +117,7 @@ export function Student({ me, id }: { me: Me; id: string }) {
                 <dt>Viewed by</dt><dd>{data.viewers} {data.viewers === 1 ? 'person' : 'people'} this week</dd>
               </dl>
               {me.role !== 'counsellor' && <a className="link" href={`#/access-log?q=${encodeURIComponent(s.name)}`}>Access log<ArrowUpRight className="ic" /></a>}
-              {me.role === 'manager' && <button className="link danger-link" style={{ marginLeft: 16 }} onClick={() => setDialog('erase')}>Erase on request</button>}
+              {(me.role === 'manager' || me.role === 'owner') && <button className="link danger-link" style={{ marginLeft: 16 }} onClick={() => setDialog('erase')}>Erase on request</button>}
             </div>
           </div>
         </div>
@@ -117,6 +126,9 @@ export function Student({ me, id }: { me: Me; id: string }) {
       {dialog === 'visit' && <VisitDialog id={id} onClose={() => setDialog('')} />}
       {dialog === 'consent' && <ConsentDialog id={id} channels={s.consent.channels} onClose={() => setDialog('')} />}
       {dialog === 'erase' && <EraseDialog id={id} name={s.name} onClose={() => setDialog('')} />}
+      {dialog === 'enquiry' && <EnquiryDialog s={s} fee={data.fees.quoted} courses={data.courses} colleges={data.colleges} onClose={() => setDialog('')} onSave={(body) => patch(body).then(() => setDialog(''))} />}
+      {dialog === 'lost' && <LostDialog name={s.name} reasons={data.lostReasons} onClose={() => setDialog('')} onSave={(lost) => patch({ lost }).then(() => { setDialog(''); toast(`${s.name} is closed as lost.`); })} />}
+      {dialog === 'pay' && <PaymentDialog id={id} fees={data.fees} onClose={() => setDialog('')} onDone={() => { setDialog(''); reload(); }} />}
     </section>
   );
 }
@@ -273,7 +285,7 @@ function Conversation({ data, id, reload, onVisit }: { data: Data; id: string; r
           onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); send(); } }} />
         <div className="bar">
           {channel !== 'note' && (
-            <Menu up button={(open) => <button className="btn ghost sm" style={{ marginLeft: 0 }} onClick={open}><FileText className="ic" />Templates</button>}>
+            <Menu up button={(open) => <button className="btn ghost sm" style={{ marginLeft: -3 }} onClick={open}><FileText className="ic" />Templates</button>}>
               {(close) => TEMPLATES.map(([label, body]) => <button key={label} onClick={() => { close(); setText(body.replace('{name}', s.name.split(' ')[0]).replace('{course}', s.course || 'your course')); box.current?.focus(); }}>{label}</button>)}
             </Menu>
           )}
@@ -327,7 +339,7 @@ function VisitDialog({ id, onClose }: { id: string; onClose: () => void }) {
       <form onSubmit={submit}>
         <div className="dialog-b">
           <Field label="What happened"><textarea value={purpose} onChange={(e) => setPurpose(e.target.value)} rows={3} placeholder="Toured the hostel and the library with a parent." autoFocus /></Field>
-          <Field label="Length"><select value={minutes} onChange={(e) => setMinutes(Number(e.target.value))}>{[15, 30, 45, 60, 90].map((m) => <option key={m} value={m}>{m} min</option>)}</select></Field>
+          <SelectField label="Length" value={String(minutes)} onChange={(v) => setMinutes(Number(v))} options={[15, 30, 45, 60, 90].map((m) => [String(m), `${m} min`] as const)} />
         </div>
         <div className="dialog-f"><button type="button" className="btn" onClick={onClose}>Cancel</button><button className="btn primary">Save visit</button></div>
       </form>
@@ -360,6 +372,112 @@ function EraseDialog({ id, name, onClose }: { id: string; name: string; onClose:
           <Field label="Request reference"><input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Erasure request by email, 27 Dec" required autoFocus /></Field>
         </div>
         <div className="dialog-f"><button type="button" className="btn" onClick={onClose}>Cancel</button><button className="btn primary">Erase</button></div>
+      </form>
+    </Dialog>
+  );
+}
+
+/** What the student has been quoted, what has come in, and what is still due. Payments are added, never edited. */
+function FeesCard({ fees, onPay, onQuote, onVoid }: { fees: Fees; onPay: () => void; onQuote: () => void; onVoid: (p: Payment, reason: string) => void }) {
+  const [voiding, setVoiding] = useState<Payment | null>(null);
+  const [reason, setReason] = useState('');
+  const balance = fees.quoted == null ? null : Math.max(0, fees.quoted - fees.received);
+  return (
+    <div className="card">
+      <div className="card-h">Fees <button className="btn ghost sm icon" aria-label="Record a payment" title="Record a payment" onClick={onPay}><Plus className="ic" /></button></div>
+      <div className="card-b">
+        <dl className="props money">
+          <dt>Quoted</dt><dd>{fees.quoted == null ? <button className="link" onClick={onQuote}>Set the fee</button> : rupees(fees.quoted)}</dd>
+          <dt>Received</dt><dd>{rupees(fees.received)}</dd>
+          {balance != null && <><dt>Balance</dt><dd className={cx(balance === 0 && 'ok')}>{balance === 0 ? 'Paid in full' : rupees(balance)}</dd></>}
+        </dl>
+        {fees.payments.length > 0 && <ul className="pays">{fees.payments.map((p) => (
+          <li key={p.id} className={cx(!!p.voidedAt && 'void')} title={[p.mode, p.note, p.byName && `Recorded by ${p.byName}`, p.voidedAt && 'Voided'].filter(Boolean).join(' · ')}>
+            <span>{p.kind}<small>{dateShort(p.at)} · {p.voidedAt ? 'Voided' : p.mode}</small></span><b className="num">{rupees(p.amount)}</b>
+            {fees.canVoid && !p.voidedAt && <button className="btn ghost sm icon" aria-label={`Void the payment of ${rupees(p.amount)}`} title="Void" onClick={() => { setReason(''); setVoiding(p); }}><CircleSlash className="ic" /></button>}
+          </li>
+        ))}</ul>}
+      </div>
+      {voiding && (
+        <Dialog title={`Void the payment of ${rupees(voiding.amount)}`} onClose={() => setVoiding(null)}>
+          <form onSubmit={(e) => { e.preventDefault(); onVoid(voiding, reason); setVoiding(null); }}>
+            <div className="dialog-b"><Field label="Reason"><input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Entered twice" minLength={4} required autoFocus /></Field><p className="sub">The entry stays on file, marked as voided. The access log records who voided it.</p></div>
+            <div className="dialog-f"><button type="button" className="btn" onClick={() => setVoiding(null)}>Cancel</button><button className="btn primary">Void payment</button></div>
+          </form>
+        </Dialog>
+      )}
+    </div>
+  );
+}
+
+function PaymentDialog({ id, fees, onClose, onDone }: { id: string; fees: Fees; onClose: () => void; onDone: () => void }) {
+  const [f, setF] = useState({ amount: '', kind: fees.kinds[0], mode: fees.modes[0], note: '' });
+  const [error, setError] = useState('');
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    try { await api('POST', `/api/students/${id}/payments`, { ...f, amount: Number(f.amount) }); toast(`${rupees(Number(f.amount))} recorded.`); onDone(); }
+    catch (err) { setError(explain(err)); }
+  };
+  return (
+    <Dialog title="Record a payment" onClose={onClose}>
+      <form onSubmit={submit}>
+        <div className="dialog-b">
+          <div className="two">
+            <Field label="Amount (₹)"><input className="num" type="text" inputMode="numeric" pattern="[0-9]{1,8}" value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value })} placeholder="25000" required autoFocus /></Field>
+            <SelectField label="For" value={f.kind} onChange={(kind) => setF({ ...f, kind })} options={fees.kinds.map((k) => [k, k] as const)} />
+          </div>
+          <div className="two">
+            <SelectField label="Paid by" value={f.mode} onChange={(mode) => setF({ ...f, mode })} options={fees.modes.map((k) => [k, k] as const)} />
+            <Field label="Reference (optional)"><input value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} placeholder="UTR or receipt number" maxLength={80} /></Field>
+          </div>
+          {error && <p className="err" role="alert">{error}</p>}
+        </div>
+        <div className="dialog-f"><button type="button" className="btn" onClick={onClose}>Cancel</button><button className="btn primary">Record payment</button></div>
+      </form>
+    </Dialog>
+  );
+}
+
+/** The enquiry in one form: what the student asked for, and what the counsellor advised. */
+function EnquiryDialog({ s, fee, courses, colleges, onClose, onSave }: { s: Rec; fee: number | null; courses: string[]; colleges: string[]; onClose: () => void; onSave: (body: object) => void }) {
+  const [f, setF] = useState({ course: s.course || '', college: s.college || '', collegeAdvised: s.collegeAdvised || '', intake: s.intake || '', city: s.city || '', marks: s.marks || '', feeQuoted: fee == null ? '' : String(fee) });
+  const set = (k: string) => (e: { target: { value: string } }) => setF((x) => ({ ...x, [k]: e.target.value }));
+  return (
+    <Dialog title="Enquiry" onClose={onClose} wide>
+      <form onSubmit={(e) => { e.preventDefault(); onSave({ ...f, feeQuoted: f.feeQuoted === '' ? null : Number(f.feeQuoted) }); }}>
+        <div className="dialog-b">
+          <div className="two">
+            <CourseField label="Course" courses={courses} value={f.course} onChange={(course) => setF((x) => ({ ...x, course }))} />
+            <Field label="Intake"><input value={f.intake} onChange={set('intake')} placeholder="July 2027" maxLength={30} /></Field>
+          </div>
+          <div className="two">
+            <CollegeField label="College of interest" colleges={colleges} value={f.college} onChange={(college) => setF((x) => ({ ...x, college }))} />
+            <CollegeField label="College advised" colleges={colleges} value={f.collegeAdvised} onChange={(collegeAdvised) => setF((x) => ({ ...x, collegeAdvised }))} />
+          </div>
+          <div className="three even">
+            <Field label="City"><input value={f.city} onChange={set('city')} maxLength={40} /></Field>
+            <Field label="Class 12 marks"><input value={f.marks} onChange={set('marks')} placeholder="86%, CBSE" maxLength={40} /></Field>
+            <Field label="Fee quoted (₹)"><input className="num" type="text" inputMode="numeric" pattern="[0-9]{0,8}" value={f.feeQuoted} onChange={set('feeQuoted')} placeholder="180000" /></Field>
+          </div>
+        </div>
+        <div className="dialog-f"><button type="button" className="btn" onClick={onClose}>Cancel</button><button className="btn primary">Save</button></div>
+      </form>
+    </Dialog>
+  );
+}
+
+function LostDialog({ name, reasons, onClose, onSave }: { name: string; reasons: string[]; onClose: () => void; onSave: (lost: { reason: string; note: string }) => void }) {
+  const [reason, setReason] = useState(reasons[0]);
+  const [note, setNote] = useState('');
+  return (
+    <Dialog title={`Close ${name} as lost`} onClose={onClose}>
+      <form onSubmit={(e) => { e.preventDefault(); onSave({ reason, note }); }}>
+        <div className="dialog-b">
+          <div className="chips" role="radiogroup" aria-label="Reason">{reasons.map((r) => <button type="button" key={r} role="radio" aria-checked={reason === r} aria-pressed={reason === r} className="chip" onClick={() => setReason(r)}>{r}</button>)}</div>
+          <Field label="Note (optional)"><input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Chose a college closer to home" maxLength={200} /></Field>
+          <p className="sub">They leave your Today list and the pipeline. The record and its history stay, and you can reopen it.</p>
+        </div>
+        <div className="dialog-f"><button type="button" className="btn" onClick={onClose}>Cancel</button><button className="btn primary">Close as lost</button></div>
       </form>
     </Dialog>
   );

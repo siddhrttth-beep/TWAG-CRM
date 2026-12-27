@@ -4,6 +4,7 @@ import { audit } from './audit.ts';
 import { config } from './config.ts';
 import { hashPassword, newId, sha256 } from './crypto.ts';
 import { all, get, run, tx } from './db.ts';
+import { COLLEGES } from './catalog.ts';
 import { addInteraction, createStudent, setStage } from './students.ts';
 import type { Channel, Ctx } from './types.ts';
 
@@ -12,6 +13,9 @@ const FIRST = ['Riya', 'Arjun', 'Sana', 'Kabir', 'Pooja', 'Dev', 'Meera', 'Ishaa
 const LAST = ['Sharma', 'Mehta', 'Khan', 'Thakur', 'Iyer', 'Patel', 'Joshi', 'Verma', 'Rao', 'Das', 'Gill', 'Paul', 'Shah', 'Nair', 'Ali', 'Menon', 'Jain', 'Kaur', 'Reddy', 'Qureshi',
   'Sandhu', 'Bose', 'Chawla', 'Desai', 'Fernandes', 'Ghosh', 'Hooda', 'Jha', 'Kapadia', 'Lal'];
 const COURSES = ['BBA', 'MBA', 'B.Tech CSE', 'B.Tech ECE', 'BCA', 'B.Com', 'B.Des', 'B.Sc Nursing'];
+// Which of the invented colleges offers which course, and a first-year fee in rupees for each course.
+const OFFERS: Record<string, number[]> = { BBA: [2, 0, 5], MBA: [2, 0, 5], 'B.Tech CSE': [1, 0, 5], 'B.Tech ECE': [1, 0], BCA: [1, 0, 5], 'B.Com': [2, 5], 'B.Des': [3, 0], 'B.Sc Nursing': [4, 5] };
+const FEES: Record<string, number> = { BBA: 180_000, MBA: 350_000, 'B.Tech CSE': 240_000, 'B.Tech ECE': 220_000, BCA: 120_000, 'B.Com': 90_000, 'B.Des': 280_000, 'B.Sc Nursing': 160_000 };
 const CITIES = ['Jaipur', 'Gurugram', 'Delhi', 'Lucknow', 'Indore', 'Chandigarh', 'Pune', 'Bhopal'];
 const CAMPAIGNS = ['Jaipur BBA drive', 'Instagram, December', 'Google search', 'School visit, Gurugram', 'Alumni referral', null];
 const STAGE_MIX: [string, number][] = [['New', 0.08], ['Contacted', 0.28], ['Counselled', 0.26], ['Applied', 0.17], ['Offer', 0.11], ['Enrolled', 0.1]];
@@ -33,7 +37,11 @@ const MIN = 60_000, HOUR = 3_600_000, DAY = 86_400_000;
 const today = () => String(startOfDay(Date.now()));
 
 export function seedIfEmpty() {
-  if (get('SELECT 1 FROM users LIMIT 1')) return false;
+  if (!config.demo) return false; // sample accounts and synthetic students exist only in demo mode
+  if (get('SELECT 1 FROM users LIMIT 1')) {
+    if (config.demo && !get("SELECT 1 FROM users WHERE role='owner'")) seedStaff(); // a database from before the owner role existed
+    return false;
+  }
   tx(() => { seedStaff(); seedData(); });
   return true;
 }
@@ -45,15 +53,15 @@ export function seedIfEmpty() {
 export function refreshDemoData() {
   if (!config.demo || get<{ value: string }>("SELECT value FROM settings WHERE key='seeded_day'")?.value === today()) return false;
   tx(() => {
-    for (const t of ['chats', 'outbox', 'appointments', 'interactions', 'alerts', 'students']) run(`DELETE FROM ${t}`);
-    run("UPDATE users SET status='active', paused_at=NULL WHERE id<>'u_c5'");
-    run("UPDATE users SET status='paused', paused_at=? WHERE id='u_c5'", Date.now() - 20 * MIN);
+    for (const t of ['chats', 'outbox', 'appointments', 'interactions', 'alerts', 'payments', 'students']) run(`DELETE FROM ${t}`);
+    seedStaff(); // the sample accounts go back to how they started; accounts a reviewer added are left alone
     seedData();
   });
   return true;
 }
 
-const STAFF: [string, string, string, string, string | null, string, string[], string, string][] = [
+export const STAFF: [string, string, string, string, string | null, string, string[], string, string][] = [
+  ['u_owner', 'Dr. Kavita Rao', 'owner@educrm.test', 'owner', null, 'Director\'s office', [], 'active', 'available'],
   ['u_manager', 'Priya Menon', 'manager@educrm.test', 'manager', null, 'Desk 01', [], 'active', 'available'],
   ['u_lead', 'Anita Kapoor', 'lead@educrm.test', 'lead', 'North', 'Desk 07', ['BBA', 'MBA'], 'active', 'available'],
   ['u_c1', 'Vikram Singh', 'counsellor@educrm.test', 'counsellor', 'North', 'Desk 03', ['B.Tech', 'BCA'], 'active', 'available'],
@@ -64,15 +72,18 @@ const STAFF: [string, string, string, string, string | null, string, string[], s
   ['u_desk', 'Meera Pillai', 'frontdesk@educrm.test', 'frontdesk', 'North', 'Front desk 1', [], 'active', 'available'],
 ];
 
+/** Creates the sample accounts, or puts them back as they were. */
 function seedStaff() {
   const now = Date.now();
   const pass = hashPassword(config.demoPassword);
   for (const [id, name, email, role, team, desk, courses, status, presence] of STAFF) {
-    run('INSERT INTO users(id,name,email,role,team,desk,courses,pass_hash,status,presence,paused_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
-      id, name, email, role, team, desk, JSON.stringify(courses), pass, status, presence, status === 'paused' ? now - 20 * MIN : null);
+    run(`INSERT INTO users(id,name,email,role,team,desk,courses,pass_hash,status,presence,paused_at,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
+         ON CONFLICT(id) DO UPDATE SET name=excluded.name, email=excluded.email, role=excluded.role, team=excluded.team, desk=excluded.desk, courses=excluded.courses,
+           pass_hash=excluded.pass_hash, status=excluded.status, presence=excluded.presence, paused_at=excluded.paused_at`,
+      id, name, email, role, team, desk, JSON.stringify(courses), pass, status, presence, status === 'paused' ? now - 20 * MIN : null, now - 200 * DAY);
   }
   if (config.demo) {
-    run('INSERT INTO enrol_codes(code_hash,label,created_by,created_at,adds_network) VALUES(?,?,?,?,1)', sha256(config.demoEnrolCode.toUpperCase()), 'Reviewer access', 'u_manager', now);
+    run('INSERT OR IGNORE INTO enrol_codes(code_hash,label,created_by,created_at,adds_network) VALUES(?,?,?,?,1)', sha256(config.demoEnrolCode.toUpperCase()), 'Reviewer access', 'u_owner', now);
   }
 }
 
@@ -102,6 +113,8 @@ function seedData() {
     for (const [s, p] of STAGE_MIX) { if (roll < p) { stage = s; break; } roll -= p; }
     const depth = STAGE_MIX.findIndex(([s]) => s === stage);
     const course = pick(COURSES);
+    const offered = OFFERS[course].map((i) => COLLEGES[i]);
+    const college = r() < 0.9 ? pick(offered) : undefined;
     const via = pick(['whatsapp', 'whatsapp', 'call', 'chat', 'email', 'walkin', 'sms'] as Channel[]);
     const age = depth === 0 ? (3 + r() * 70) * MIN : (2 + depth * 4 + r() * 20) * DAY;
     const created = now - age;
@@ -111,7 +124,9 @@ function seedData() {
       course, intake: 'July 2027', city: pick(CITIES), language: pick(['Hindi, English', 'English', 'Hindi']), bestTime: pick(['After 5 PM', 'Mornings', 'Any time', 'Lunch hour']),
       marks: `${70 + Math.floor(r() * 26)}%, ${pick(['CBSE', 'ICSE', 'State board'])}`, source: sourceOf[via], campaign: pick(CAMPAIGNS) || undefined,
       consentChannels: r() < 0.08 ? ['call', 'email', 'walkin'] : ['call', 'whatsapp', 'sms', 'email', 'chat', 'walkin', 'video'], ownerId: owner, at: created,
+      college, collegeAdvised: depth >= 2 ? (college && r() < 0.7 ? college : pick(offered)) : undefined, feeQuoted: depth >= 2 ? FEES[course] : undefined,
     });
+    const pay = (amount: number, kind: string, when: number) => run('INSERT INTO payments(id,student_id,amount,kind,mode,at,by_id) VALUES(?,?,?,?,?,?,?)', newId('pay'), s.id, amount, kind, pick(['UPI', 'UPI', 'Bank transfer', 'Card']), Math.min(when, now - 5 * MIN), owner);
 
     // A plausible history, spread between the first contact and a few hours ago.
     const end = Math.max(created + 10 * MIN, now - (3 + r() * 30) * HOUR);
@@ -142,16 +157,28 @@ function seedData() {
       add('email', 'in', 'message', 'Re: Application form and checklist\n\nI have filled the form. Documents are attached.');
       if (depth === 3) add('whatsapp', 'out', 'message', 'We have your documents. The admissions office will review them within two working days.', { status: 'read' });
       setStage(s.id, 'Applied', at());
+      pay(1_000, 'Application fee', created + (end - created) * 0.5);
     }
     if (depth >= 4) {
       add('email', 'out', 'message', `Your offer letter\n\nDear ${first}, congratulations. Your offer letter for ${course} is attached.`, { status: 'delivered', meta: { subject: 'Your offer letter' } });
       add('whatsapp', 'out', 'message', 'Your offer letter is in your email. The seat is held for 10 days.', { status: 'read' });
       setStage(s.id, 'Offer', at());
+      if (depth === 4 && r() < 0.35) pay(25_000, 'Seat booking', end - r() * 4 * DAY);
     }
     if (depth >= 5) {
       add('whatsapp', 'in', 'message', 'Fee paid. Sharing the receipt.');
       add('whatsapp', 'out', 'message', `Welcome to the college, ${first}! Orientation details will follow.`, { status: 'read' });
       setStage(s.id, 'Enrolled', at());
+      pay(25_000, 'Seat booking', end - (2 + r() * 6) * DAY);
+      pay(Math.round((FEES[course] * 0.4) / 1000) * 1000, 'Tuition instalment', end - r() * 2 * DAY);
+    }
+    // A few admissions fell away, each with the reason the counsellor recorded.
+    if (depth >= 1 && depth <= 4 && r() < 0.07) {
+      const reason = pick(['Joined another college', 'Joined another college', 'Fees too high', 'Stopped responding', 'Deferred to next year']);
+      const lostAt = Math.min(now - HOUR, end + r() * 2 * DAY);
+      run('UPDATE students SET lost_at=?, lost_reason=? WHERE id=?', lostAt, reason, s.id);
+      addInteraction({ studentId: s.id, channel: 'system', direction: 'internal', kind: 'system', body: `Closed as lost: ${reason}`, actorId: owner, at: lostAt, quiet: true });
+      continue;
     }
 
     // Current state: some are waiting for a reply, most have a next step.
@@ -172,7 +199,7 @@ function seedData() {
   // Three new enquiries nobody owns yet (they arrived while automatic assignment was off).
   const fresh: [string, string, Channel, number][] = [['Farhan Qureshi', 'MBA', 'whatsapp', 6], ['Lakshmi Rao', 'B.Com', 'call', 18], ['Gurpreet Sandhu', 'BCA', 'walkin', 41]];
   for (const [name, course, ch, mins] of fresh) {
-    const s = createStudent({ name: name + '', phone: `5${String(Math.floor(r() * 1e9)).padStart(9, '0')}`, course, source: sourceOf[ch], consentChannels: [ch, 'call'], at: now - mins * MIN });
+    const s = createStudent({ name: name + '', phone: `5${String(Math.floor(r() * 1e9)).padStart(9, '0')}`, course, college: ch === 'call' ? undefined : COLLEGES[OFFERS[course][0]], source: sourceOf[ch], consentChannels: [ch, 'call'], at: now - mins * MIN });
     if (ch === 'call') addInteraction({ studentId: s.id, channel: 'call', direction: 'in', kind: 'call', status: 'missed', at: now - mins * MIN, quiet: true });
     else if (ch === 'walkin') addInteraction({ studentId: s.id, channel: 'walkin', direction: 'in', kind: 'visit', body: 'At the front desk, asking about the course.', status: 'completed', actorId: 'u_desk', at: now - mins * MIN, quiet: true });
     else addInteraction({ studentId: s.id, channel: ch, direction: 'in', kind: 'message', body: `Hello, I want to know about ${course} admissions.`, at: now - mins * MIN, quiet: true });
@@ -180,16 +207,16 @@ function seedData() {
 
   // Earlier walk-ins today, so the front desk opens on a morning's work and not an empty list.
   const visits: [number, string][] = [[68, 'Came with a parent to see the hostel.'], [97, 'Asked about the scholarship test.'], [151, 'Collected the fee structure.']];
-  const visitors = all<{ id: string }>("SELECT id FROM students WHERE owner_id IS NOT NULL AND waiting_since IS NULL AND stage IN('Contacted','Counselled') AND source<>'Walk-in' ORDER BY id LIMIT ?", visits.length);
+  const visitors = all<{ id: string }>("SELECT id FROM students WHERE owner_id IS NOT NULL AND waiting_since IS NULL AND lost_at IS NULL AND stage IN('Contacted','Counselled') AND source<>'Walk-in' ORDER BY id LIMIT ?", visits.length);
   visitors.forEach((v, i) => addInteraction({ studentId: v.id, channel: 'walkin', direction: 'in', kind: 'visit', body: visits[i][1], status: 'completed', meta: { minutes: 15 }, actorId: 'u_desk', at: now - visits[i][0] * MIN, quiet: true }));
 
   // Sessions this week: 15, 30 and 45 minutes, Monday to Saturday, 9 AM to 6 PM.
   const monday = startOfDay(now) - ((new Date(now).getDay() + 6) % 7) * DAY;
   for (const owner of ['u_lead', 'u_c1', 'u_c2', 'u_c3', 'u_c4']) {
-    const mine = all<{ id: string }>("SELECT id FROM students WHERE owner_id=? AND stage NOT IN('New','Enrolled') ORDER BY id", owner);
+    const mine = all<{ id: string }>("SELECT id FROM students WHERE owner_id=? AND stage NOT IN('New','Enrolled') AND lost_at IS NULL ORDER BY id", owner);
     let i = 0;
     for (let d = 0; d < 13; d++) {
-      if (d === 6) continue; // Sunday
+      if (d === 6 && monday + d * DAY !== startOfDay(now)) continue; // Sunday is closed, except that the sample day itself is always a working day
       let t = monday + d * DAY + 9 * HOUR + Math.floor(r() * 3) * 15 * MIN;
       while (t < monday + d * DAY + 17.5 * HOUR && mine.length) {
         const kind = pick(['call', 'call', 'video', 'visit']);
@@ -222,6 +249,19 @@ function seedData() {
   const span = 4.6 * HOUR;
   for (const [m, c, action, o] of entries) audit(c, action, { ...o, at: Math.round(t0 + (span * m) / 60) });
   run('INSERT INTO alerts(id,kind,user_id,title,detail,at) VALUES(?,?,?,?,?,?)', newId('alt'), 'paused', 'u_c5', "Karan Malhotra's account is paused", 'Opened 41 student records in 10 minutes.', Math.round(t0 + (span * 48) / 60));
+  // Attendance for the month so far: most people are in on most working days, at slightly different times.
+  run('DELETE FROM attendance');
+  const monthStart = new Date(new Date(now).getFullYear(), new Date(now).getMonth(), 1).getTime();
+  for (const [id, , , role] of staff) {
+    for (let d = monthStart; d <= startOfDay(now); d += DAY) {
+      const isToday = d === startOfDay(now);
+      if ((new Date(d + 12 * HOUR).getDay() === 0 && !isToday) || (!isToday && r() < (role === 'owner' ? 0.3 : 0.08))) continue;
+      if (isToday && id === 'u_c4') continue; // away today
+      const inAt = d + 9 * HOUR + Math.floor(r() * 40) * MIN;
+      if (isToday && inAt > now) continue;
+      run('INSERT INTO attendance(user_id,day,first_at,last_at) VALUES(?,?,?,?)', id, d, inAt, isToday ? Math.max(inAt, now - Math.floor(r() * 25) * MIN) : d + 17.5 * HOUR + Math.floor(r() * 60) * MIN);
+    }
+  }
   run("INSERT OR REPLACE INTO settings(key,value) VALUES('auto_assign','1')");
   run("INSERT OR REPLACE INTO settings(key,value) VALUES('seeded_day',?)", today());
 }

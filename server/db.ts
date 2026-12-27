@@ -9,9 +9,9 @@ db.exec('PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=30
 db.exec(`
 CREATE TABLE IF NOT EXISTS users(
   id TEXT PRIMARY KEY, name TEXT NOT NULL, email TEXT NOT NULL UNIQUE,
-  role TEXT NOT NULL CHECK(role IN('counsellor','lead','manager','frontdesk')),
+  role TEXT NOT NULL CHECK(role IN('counsellor','lead','manager','frontdesk','owner')),
   team TEXT, desk TEXT, courses TEXT NOT NULL DEFAULT '[]', pass_hash TEXT NOT NULL,
-  status TEXT NOT NULL DEFAULT 'active', presence TEXT NOT NULL DEFAULT 'available', paused_at INTEGER);
+  status TEXT NOT NULL DEFAULT 'active', presence TEXT NOT NULL DEFAULT 'available', paused_at INTEGER, created_at INTEGER);
 
 CREATE TABLE IF NOT EXISTS devices(
   id TEXT PRIMARY KEY, label TEXT NOT NULL, public_key TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'active',
@@ -45,6 +45,7 @@ CREATE TABLE IF NOT EXISTS interactions(
   body TEXT, meta TEXT NOT NULL DEFAULT '{}', status TEXT, actor_id TEXT, provider_ref TEXT, at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS interactions_student ON interactions(student_id, at);
 CREATE INDEX IF NOT EXISTS interactions_at ON interactions(at);
+CREATE INDEX IF NOT EXISTS interactions_ref ON interactions(provider_ref);
 
 CREATE TABLE IF NOT EXISTS appointments(
   id TEXT PRIMARY KEY, student_id TEXT NOT NULL, owner_id TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN('call','video','visit')),
@@ -69,8 +70,33 @@ CREATE TABLE IF NOT EXISTS outbox(
   id TEXT PRIMARY KEY, channel TEXT NOT NULL, interaction_id TEXT, payload TEXT NOT NULL, mode TEXT NOT NULL, at INTEGER NOT NULL);
 
 CREATE TABLE IF NOT EXISTS chats(token_hash TEXT PRIMARY KEY, student_id TEXT NOT NULL, created_at INTEGER NOT NULL);
+
+CREATE TABLE IF NOT EXISTS payments(
+  id TEXT PRIMARY KEY, student_id TEXT NOT NULL, amount INTEGER NOT NULL CHECK(amount>0), kind TEXT NOT NULL, mode TEXT NOT NULL,
+  note TEXT, at INTEGER NOT NULL, by_id TEXT, voided_at INTEGER, voided_by TEXT);
+CREATE INDEX IF NOT EXISTS payments_student ON payments(student_id, at);
+
+CREATE TABLE IF NOT EXISTS attendance(user_id TEXT NOT NULL, day INTEGER NOT NULL, first_at INTEGER NOT NULL, last_at INTEGER NOT NULL, PRIMARY KEY(user_id, day));
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 `);
+
+// Databases made by an earlier version are brought up to date here. Each step checks before it changes anything, so it is safe to run on every start.
+const columns = (table: string) => (db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((c) => c.name);
+const addColumn = (table: string, name: string, type: string) => { if (!columns(table).includes(name)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${type}`); };
+const usersSql = (db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='users'").get() as { sql: string }).sql;
+if (!usersSql.includes("'owner'")) {
+  // The role list lives in a CHECK, which SQLite cannot alter in place: copy the table under the new rule.
+  db.exec(`PRAGMA foreign_keys=OFF; BEGIN;
+    CREATE TABLE users_new(
+      id TEXT PRIMARY KEY, name TEXT NOT NULL, email TEXT NOT NULL UNIQUE,
+      role TEXT NOT NULL CHECK(role IN('counsellor','lead','manager','frontdesk','owner')),
+      team TEXT, desk TEXT, courses TEXT NOT NULL DEFAULT '[]', pass_hash TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'active', presence TEXT NOT NULL DEFAULT 'available', paused_at INTEGER, created_at INTEGER);
+    INSERT INTO users_new(id,name,email,role,team,desk,courses,pass_hash,status,presence,paused_at) SELECT id,name,email,role,team,desk,courses,pass_hash,status,presence,paused_at FROM users;
+    DROP TABLE users; ALTER TABLE users_new RENAME TO users; COMMIT; PRAGMA foreign_keys=ON;`);
+}
+addColumn('users', 'created_at', 'INTEGER');
+for (const [name, type] of [['college', 'TEXT'], ['college_advised', 'TEXT'], ['fee_quoted', 'INTEGER'], ['lost_at', 'INTEGER'], ['lost_reason', 'TEXT']]) addColumn('students', name, type);
 
 type Param = string | number | bigint | null | Uint8Array | undefined | boolean;
 const cache = new Map<string, ReturnType<typeof db.prepare>>();

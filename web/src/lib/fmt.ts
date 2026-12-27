@@ -41,8 +41,12 @@ export const waitTone = (since: number, now = Date.now()): Tone => (now - since 
 
 export const CHANNEL: Record<string, string> = { whatsapp: 'WhatsApp', sms: 'SMS', email: 'Email', call: 'Call', chat: 'Web chat', video: 'Video', walkin: 'Walk-in', note: 'Note' };
 export const KIND: Record<string, string> = { call: 'Call', video: 'Video session', visit: 'Campus visit' };
-export const ROLE: Record<string, string> = { counsellor: 'Counsellor', lead: 'Team lead', manager: 'Manager', frontdesk: 'Front desk' };
+export const ROLE: Record<string, string> = { counsellor: 'Counsellor', lead: 'Team lead', manager: 'Manager', frontdesk: 'Front desk', owner: 'Owner' };
+/** Rupees the way they are written in India: ₹1,80,000. The short form is for figures: ₹18.4 L, ₹1.2 Cr. */
+export const rupees = (n: number | null | undefined) => (n == null ? '–' : `₹${Math.round(n).toLocaleString('en-IN')}`);
+export const rupeesShort = (n: number) => (n >= 10_000_000 ? `₹${(n / 10_000_000).toFixed(n >= 100_000_000 ? 0 : 1)} Cr` : n >= 100_000 ? `₹${(n / 100_000).toFixed(n >= 10_000_000 ? 0 : 1)} L` : rupees(n));
 export const STAGES = ['New', 'Contacted', 'Counselled', 'Applied', 'Offer', 'Enrolled'];
+export const dateShort = (t: number) => new Date(t).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
 /** Where an enquiry came from, as a channel, for the icon. */
 export const sourceChannel = (source?: string | null) => {
   const s = (source || '').toLowerCase();

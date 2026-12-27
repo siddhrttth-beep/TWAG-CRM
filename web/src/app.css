@@ -113,8 +113,9 @@ button.pill{cursor:pointer}
 .gate form{display:flex;flex-direction:column;gap:14px}
 .gate .ok-ic{color:var(--mint-mid)!important}
 .gate .demo{border-top:1px solid var(--line);padding-top:16px;display:flex;flex-direction:column;gap:8px;font-size:12px;color:var(--text-3)}
-.gate .demo .chips{gap:6px;flex-wrap:nowrap}
-.gate .demo .chip{flex:1;justify-content:center;padding:0 6px;white-space:nowrap}
+.gate .demo .chips{display:grid;grid-template-columns:repeat(6,1fr);gap:6px}
+.gate .demo .chip{grid-column:span 2;justify-content:center;padding:0 6px;white-space:nowrap}
+.gate .demo .chip:nth-child(n+4){grid-column:span 3}
 .code{font-family:var(--mono);font-size:20px;letter-spacing:.12em;text-align:center;padding:14px;border-radius:10px;background:var(--fill)}
 
 /* settings */
@@ -127,7 +128,14 @@ button.pill{cursor:pointer}
 .rules dt{color:var(--text-2)}.rules dd{font-variant-numeric:tabular-nums;font-weight:500;text-align:right}
 .inline{display:flex;gap:8px;padding:12px 16px;border-top:1px solid var(--line)}
 .inline .input{height:32px;font-size:13px}
-.desk{display:grid;grid-template-columns:minmax(0,560px) minmax(0,440px);gap:16px;align-items:start}
+.desk{display:grid;grid-template-columns:minmax(360px,440px) minmax(0,1fr);gap:16px;align-items:start}
+.desk-side{display:flex;flex-direction:column;gap:16px;min-width:0}
+.desk .li{grid-template-columns:68px minmax(0,1fr) auto auto;min-height:52px}
+.desk .li .when{font-size:13px;color:var(--text-2)}
+.desk .li small{overflow:hidden;text-overflow:ellipsis;display:block}
+.owner.done{color:var(--mint-ink)}
+.form-col{display:flex;flex-direction:column;gap:14px;padding-top:14px}
+.figures.five{grid-template-columns:repeat(5,minmax(0,1fr))}
 .payload{font-family:var(--mono);font-size:11.5px;line-height:17px;background:var(--fill);border-radius:8px;padding:10px 12px;max-height:180px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
 
 @media(max-width:1020px){.cols2{grid-template-columns:minmax(0,1fr)}}
@@ -151,3 +159,96 @@ button.owner{cursor:pointer}
 .with-x input{padding-right:36px}
 .with-x .btn{position:absolute;top:4px;right:4px}
 @media(max-width:1020px){.desk{grid-template-columns:minmax(0,1fr)}}
+
+/* Form controls share one box: 36px high, the same border, radius, padding and text, whether typed in or chosen from a list. */
+.field input,.field select,.field textarea,.input{font-size:14px;line-height:20px;min-width:0;-webkit-appearance:none;appearance:none}
+.field input[type="date"],.field input[type="time"]{display:block;line-height:34px;font-variant-numeric:tabular-nums}
+.field input::-webkit-date-and-time-value{text-align:left}
+.field input::-webkit-calendar-picker-indicator{opacity:.55;margin:0}
+.field input::placeholder,.input::placeholder{color:var(--text-3)}
+.field .menu-wrap{display:flex;width:100%}
+.btn.pick.as-field{width:100%;height:36px;padding:0 10px;font-size:14px;font-weight:400;border-radius:8px;border-color:var(--line-2);background:var(--surface)}
+.btn.pick.as-field:hover{background:var(--surface);border-color:var(--text-3)}
+.btn.pick.as-field.unset span{color:var(--text-3)}
+.btn.pick span{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.btn.pick.as-field[aria-expanded="true"]{outline:2px solid var(--sky-mid);outline-offset:-1px;border-color:transparent}
+.two>*,.three>*{min-width:0}
+.field>span{line-height:16px}
+.check{line-height:20px}
+
+/* closed (lost) students, fees */
+.pill.lost{background:var(--fill);color:var(--text-2)}
+.steps.closed i.f{background:var(--line-2)}
+.closed-note{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;border-radius:10px;background:var(--fill);font-size:13px;color:var(--text-2)}
+.closed-note b{display:block;font-weight:600;color:var(--text)}
+.props.money dd{text-align:right;font-variant-numeric:tabular-nums;font-weight:500}
+.props.money dd.ok{font-weight:500}
+.pays{list-style:none;margin:12px -16px -16px;padding:0;border-top:1px solid var(--line)}
+.pays li{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:8px;padding:8px 16px;font-size:13px;min-height:44px}
+.pays li+li{border-top:1px solid var(--line)}
+.pays small{display:block;font-size:12px;line-height:16px;color:var(--text-3)}
+.pays b{font-weight:500}
+.pays li.void b,.pays li.void span{color:var(--text-3);text-decoration:line-through}
+.pays li.void small{text-decoration:none}
+.pays .btn{margin-right:-6px}
+.three.even{grid-template-columns:repeat(3,minmax(0,1fr))}
+input.num{font-variant-numeric:tabular-nums}
+.field input[type="number"]{-moz-appearance:textfield}
+.field input[type="number"]::-webkit-outer-spin-button,.field input[type="number"]::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
+
+@media(max-width:1180px){.figures.five{grid-template-columns:repeat(3,minmax(0,1fr))}.figures.five div:nth-child(4){border-left:0}.figures.five div:nth-child(n+4){border-top:1px solid var(--line)}}
+
+/* staff and setup */
+.tbl.staff td{vertical-align:middle}
+.tbl.staff tr.off td{color:var(--text-3)}
+.tbl.staff tr.off .cell-id b{color:var(--text-2)}
+.tbl.staff em{font-style:normal;font-weight:400;color:var(--text-3)}
+.tbl.staff .of{color:var(--text-3)}
+.tbl .clip{max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.menu button.danger{color:var(--coral-ink)}
+.cols2.even{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+.checklist .li{grid-template-columns:20px minmax(0,1fr) auto;min-height:52px}
+.tick{width:18px;height:18px;border-radius:50%;border:1.5px solid var(--line-2);display:grid;place-items:center}
+.tick.on{background:var(--mint-mid);border-color:var(--mint-mid);color:#fff}
+.tick .ic{width:12px;height:12px;stroke-width:3}
+.li.link-row{grid-template-columns:minmax(0,1fr) auto;align-items:start}
+.li.link-row code{display:block;margin-top:6px;color:var(--text-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.li.chn-setup{grid-template-columns:20px minmax(0,1fr) auto;min-height:52px}
+.li.chn-setup small{white-space:normal;display:block}
+@media(max-width:1020px){.cols2.even{grid-template-columns:minmax(0,1fr)}}
+
+/* ── Alignment pass: one edge, one centre line and one control height per group ───────────────────────────────── */
+.three{grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) minmax(0,1fr)}
+.head h1 .count{font:500 13px/20px var(--body);color:var(--text-3);margin-left:8px;letter-spacing:0}
+.tbl th.r,.tbl td.r{padding-left:8px}
+.tbl td>.owner,.tbl td:not(.r)>.menu-wrap{display:flex}
+.tbl td>.pill{display:flex;width:fit-content}
+.card-h .btn{margin-block:-4px}
+.card-h .btn.ghost{margin-right:-6px}
+.inline{align-items:center}
+.inline .btn{height:32px}
+.next-form .btn-row{flex-wrap:wrap;justify-content:flex-end}
+.next-form .menu-wrap{flex:1 1 100%}
+.next-form .pick{width:100%}
+.next-form .sp{display:none}
+.next-form .input{height:32px;font-size:13px}
+.callbar input,.rules .input{height:28px}
+.masked{display:flex;min-width:0}
+.masked>*{min-width:0}
+.masked .mono{overflow:hidden;text-overflow:ellipsis}
+.consent{align-items:center;height:20px}
+.consent>span{display:flex}
+.pop dt{display:flex;align-items:center;height:20px}
+.pop{width:276px}
+.dialog{font-size:14px;line-height:20px;font-weight:400}
+@media(min-width:1181px){.find{padding:0 9px;gap:10px}.device{padding:0 10px;gap:10px}.device .dot{margin:0 4.5px}}
+.lane-h{padding:0 0 8px}
+.key{padding:0;display:grid;grid-template-columns:1fr 1fr}
+.results{max-height:186px}
+.palette .search{padding:0 12px;gap:12px}
+.load{vertical-align:3px}
+.menu button,.menu a{padding:0 9px}
+.btn.pick.sm{padding-left:12px}
+
+/* College names are long: let the enquiry rows wrap instead of cutting them. */
+.props.wrap dd{white-space:normal;overflow:visible}

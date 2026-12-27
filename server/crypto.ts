@@ -33,9 +33,19 @@ export const maskEmail = (e: string) => {
   const [user, domain] = normEmail(e).split('@');
   return `${user?.[0] || ''}•••@${domain || ''}`;
 };
-/** Masks phone numbers and emails that appear inside message text. */
+/** Masks phone numbers and emails that appear inside text. A number is nine or more digits in any script, however they
+ *  are broken up: 98765 43210, 98765.43210, (98765) 43210, ९८७६५४३२१०. A slash or a colon ends a run, so a date and
+ *  a time written together (15/01/2027 10:30) are left readable. */
 export const redact = (t: string) =>
-  t.replace(/(?:\+?\d[\s-]?){8,}\d/g, (m) => maskPhone(m)).replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, (m) => maskEmail(m));
+  t.replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, (m) => maskEmail(m))
+    .replace(/\+?\p{Nd}(?:[^\p{L}\p{Nd}\n/:]{0,2}\p{Nd}){8,}/gu, (m) => maskPhone(m));
+/** The same, for every string inside a JSON value. */
+export const redactDeep = (v: unknown): unknown =>
+  typeof v === 'string' ? redact(v)
+    : typeof v === 'number' ? (Math.abs(v) >= 1e8 ? redact(String(v)) : v)
+    : Array.isArray(v) ? v.map(redactDeep)
+    : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, redactDeep(x)]))
+    : v;
 
 export function hashPassword(pw: string): string {
   const salt = randomBytes(16);
