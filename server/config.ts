@@ -39,6 +39,8 @@ export const config = {
   auditKey: secret('EDUCRM_AUDIT_KEY', 'audit.key'), // HMAC key for the access log's hash chain
   gatewayKey: process.env.EDUCRM_GATEWAY_KEY || secret('EDUCRM_GATEWAY_KEY_FILE', 'gateway.key').toString('hex'),
   demo: process.env.EDUCRM_DEMO === '1', // opt-in: sample accounts, the reviewer code and the daily data refresh exist only here
+  // Hosted demo only: a reviewer's registered device keeps working when their internet address changes between requests.
+  demoRoaming: process.env.EDUCRM_DEMO === '1' && process.env.EDUCRM_DEMO_ROAMING === '1',
   demoPassword: process.env.EDUCRM_DEMO_PASSWORD || 'Nova-Demo-2026',
   demoEnrolCode: process.env.EDUCRM_DEMO_ENROL_CODE || 'OFFICE-2026',
   officeCidrs: list(process.env.EDUCRM_OFFICE_CIDRS), // e.g. "10.0.0.0/8,203.0.113.7"

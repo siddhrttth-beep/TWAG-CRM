@@ -13,3 +13,6 @@ services:
       # For a real office remove it and set EDUCRM_MANAGER_EMAIL; the first start prints one manager sign-in and one device code.
       - key: EDUCRM_DEMO
         value: "1"
+      # Public demo only: a reviewer's registered device keeps working when their internet address changes between requests.
+      - key: EDUCRM_DEMO_ROAMING
+        value: "1"

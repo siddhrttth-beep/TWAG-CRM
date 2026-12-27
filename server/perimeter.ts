@@ -8,7 +8,7 @@ import { config } from './config.ts';
 import { sha256 } from './crypto.ts';
 import { get, run } from './db.ts';
 import { limits } from './limits.ts';
-import { clientIp, onOfficeNetwork } from './net.ts';
+import { clientIp, forgetCidrs, networkOf, onOfficeNetwork } from './net.ts';
 import { HttpError, type Ctx, type User } from './types.ts';
 
 export type Inspection = { ctx: Ctx; network: boolean; device: boolean; deviceId: string | null };
@@ -52,8 +52,16 @@ function verifyDevice(node: IncomingMessage, url: string, raw: Buffer): { id: st
 
 export function inspect(node: IncomingMessage, url: string, raw: Buffer): Inspection {
   const ip = clientIp(node);
-  const network = onOfficeNetwork(ip);
+  let network = onOfficeNetwork(ip);
   const device = verifyDevice(node, url, raw);
+  // Hosted demo only (EDUCRM_DEMO_ROAMING=1): reviewers reach the demo over mobile data and shared lines whose address can change
+  // between requests. A device already registered with the reviewer code brings its new address with it, as the code did the first time.
+  // A real office never sets this, so there the network rule is absolute.
+  if (!network && device && config.demoRoaming) {
+    run('INSERT OR IGNORE INTO networks(cidr,label,added_by,added_at) VALUES(?,?,?,?)', networkOf(ip), `Reviewer device "${device.label}" on a new address`, 'u_manager', Date.now());
+    forgetCidrs();
+    network = true;
+  }
   return { ctx: { ip, office: network, device, user: null }, network, device: !!device, deviceId: String(node.headers['x-device-id'] || '') || null };
 }
 

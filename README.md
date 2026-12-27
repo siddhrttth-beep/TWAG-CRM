@@ -21,6 +21,8 @@ It also covers lead capture and allocation, the counselling pipeline, a session 
 
 ## Try it in two minutes
 
+**Live demo:** https://educrm-tawg.onrender.com (free hosting: the first load after a quiet spell can take up to a minute).
+
 1. Open the live link. You will be **refused**: your device is not registered and you are not on an office network. The attempt is written to the access log.
 2. Choose **Enter an enrolment code** and use the reviewer code shown on the page (`OFFICE-2026`). This registers your browser and adds your network as an office network, which is what an administrator does for a real office.
 3. Sign in with a test account. The sign-in page fills these in for you.
@@ -105,6 +107,7 @@ docker build -t educrm . && docker run -p 8080:8080 -v educrm-data:/data -e EDUC
 | `EDUCRM_IP_HEADER` | Header that carries the visitor's address when the server sits behind a proxy, for example `cf-connecting-ip` or `x-forwarded-for`. Leave unset when there is no proxy. | none |
 | `EDUCRM_TRUSTED_HOPS` | How many proxies add to `x-forwarded-for` | `1` |
 | `EDUCRM_DEMO` | `1` loads sample data and shows the reviewer code, test accounts and channel simulator. Leave unset for a real office. | off |
+| `EDUCRM_DEMO_ROAMING` | Hosted demo only, and only with `EDUCRM_DEMO=1`: a device registered with the reviewer code keeps working when the reviewer's internet address changes (mobile data, shared lines). It is set on the public demo link. A real office never sets it, so the office-network rule stays absolute. | off |
 | `EDUCRM_MANAGER_EMAIL`, `EDUCRM_MANAGER_NAME` | A manager account, created at start when no account has that address. This is the only way a manager account is made. | none |
 | `EDUCRM_REVEAL_PER_DAY` | Starting value for the contact reveals a team lead can make per day (0 to 50). A manager changes it in Settings. | `5` |
 | `EDUCRM_MANAGER_VIEW_LIMIT` | Starting value for the records a manager can open in ten minutes (20 to 300) | `120` |
