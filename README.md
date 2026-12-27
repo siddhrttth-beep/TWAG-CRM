@@ -35,7 +35,7 @@ These are test accounts on synthetic data. The code and password appear on scree
 
 Things worth trying:
 
-- **Counsellor** (Today, Students, Pipeline, Calendar, Messages): sign-in lands on **Today**, with a greeting and the day's queue. Press **Start queue**, reply on WhatsApp, place a call, set the next step. Use **Channel simulator** in the sidebar to fire an inbound message on each channel and watch it land on the timeline. On the **Walk-ins** tab of Today, register a visitor, correct the entry with the pencil, and mark a booked visitor as arrived.
+- **Counsellor** (Today, Students, Pipeline, Calendar, Team chat): sign-in lands on **Today**, with a greeting and the day's queue. Press **Start queue**, reply on WhatsApp, place a call, set the next step. Click your name at the foot of the menu and choose **Simulate an incoming message** to fire an inbound message on each channel and watch it land on the timeline. On the **Walk-ins** tab of Today, register a visitor, correct the entry with the pencil, and mark a booked visitor as arrived.
 - **Web chat and booking:** open `/chat.html` in a private window, start a chat, and answer it from the student's record. Open `/book.html` and book a free half-hour slot; it appears as a new lead with a session on a counsellor's calendar. Both pages switch between English and Hindi.
 - **Team lead** (the same, plus Team and Access log): open **Team** to assign new leads (the arrow beside each one lists the whole team) and review the paused account. In **Students**, click an owner's name to hand a student to someone else. Open **Access log** and choose **Blocked**.
 - **Manager** (the same, plus Settings): **Today** shows the office-wide queue. Open a student and reveal the phone number (a reason is required, and it is logged). In **Team**, the **Staff** tab adds a counsellor or team lead, edits anyone's details including the manager's own, or switches an account off. In **Settings**, issue a one-time device code or revoke a device (the revoked browser is locked out on its next click), add an office network, and edit every limit, including how many contacts a team lead may reveal in a day. The **Setup** tab holds the college list.
@@ -79,7 +79,7 @@ Needs Node.js 22.18 or newer. The server has no third-party packages; only the w
 ```bash
 cd web && npm ci && npm run build && cd ..
 npm start                # demo mode with sample data, http://localhost:8080
-npm test                 # 48 server tests
+npm test                 # 49 server tests
 
 # a real office: no sample data; the first start prints one manager sign-in and one device code
 EDUCRM_MANAGER_EMAIL=you@office.example npm run serve
@@ -113,7 +113,7 @@ docker build -t educrm . && docker run -p 8080:8080 -v educrm-data:/data -e EDUC
 | `EDUCRM_AUDIT_KEY` | Base64 32-byte key for the access log's chain. Generated into the data folder if unset. | generated |
 | `EDUCRM_DATA_KEY`, `EDUCRM_INDEX_KEY` | Base64 32-byte keys for contact encryption and look-up. Generated into the data folder if unset. | generated |
 | `EDUCRM_GATEWAY_KEY` | Shared secret that provider webhooks must send in `x-gateway-key` | generated |
-| `WHATSAPP_TOKEN`, `WHATSAPP_PHONE_ID` | Turns on live sending through the WhatsApp Cloud API | unset |
+| `WHATSAPP_TOKEN`, `WHATSAPP_PHONE_ID` | Turns on live sending through the WhatsApp Cloud API. The same keys can instead be pasted by a manager in Settings › Setup, as can the keys for SMS, email and calls. | unset |
 | `WHATSAPP_VERIFY_TOKEN` | Answers Meta's webhook verification request | unset |
 | `JITSI_URL` | Address of the office's own Jitsi Meet server for video sessions | `https://meet.jit.si` |
 
@@ -133,7 +133,7 @@ Each provider posts its own webhook format to `POST /gateway/in/<channel>` with 
 | `video` | Jitsi Meet room per session | Live link, sent to the student on WhatsApp or SMS |
 | `walkin` | Walk-ins tab | Live |
 
-Web chat, video and walk-ins work fully with no provider. WhatsApp, SMS, calls and email run in **test mode**: messages are stored, shown on the timeline and given delivery receipts by a timer, but nothing is sent to a real phone. The Team screen shows which channels are in test mode. Only WhatsApp has a live send path so far, switched on by its two variables; it is written to Meta's documented format but has not been run against a real WhatsApp Business account. SMS, calls and email accept real provider webhooks, and their outbound side needs a provider call added before they send for real.
+Web chat, video and walk-ins work fully with no provider. WhatsApp, SMS, calls and email run in **test mode**: messages are stored, shown on the timeline and given delivery receipts by a timer, but nothing is sent to a real phone. Settings › Setup shows which channels are in test mode, and a manager switches one to live by pasting the provider's keys there (**Connect**). The live send paths are written to the providers' published formats (WhatsApp Cloud API, Twilio for SMS, SendGrid for email, Exotel for calls) and have not been run against real accounts, because no provider keys were available during the event.
 
 ## Layout
 
@@ -175,7 +175,8 @@ All data is synthetic. Names are generated from common first and last names, pho
 - The consent box on the public pages asks a visitor to confirm they are 18 or have a parent's agreement. It does not verify a parent's identity, which the DPDP Act will require for under-18s.
 - Fees are a record of what was quoted and received, for counsellors and managers. It is not an accounting system and issues no receipts.
 - Attendance is the first and last activity from an office device each day, not a leave or payroll system.
-- SMS, calls and email run in test mode until a provider account is connected; see the cost sheet for the providers and prices.
+- WhatsApp, SMS, calls and email run in test mode until a manager pastes the provider's keys in **Settings › Setup › Channels › Connect**. Keys are sealed with AES-256-GCM before they are stored, are used only by the server, and are never sent back to a browser (the screen shows the last four characters). The live requests follow the published formats of the WhatsApp Cloud API, Twilio (SMS), SendGrid (email) and Exotel (calls). No provider keys were available during the event, so these four live paths have not been run against real accounts; the server test covers storing, hiding and removing keys.
+- The menu: Search and the notifications bell share the top row; night mode and, in demo mode, the message simulator are in the account menu. Team leads and managers have a **Reports** tab beside Overview (lead sources, conversations by channel, lost reasons).
 
 ## Credits
 

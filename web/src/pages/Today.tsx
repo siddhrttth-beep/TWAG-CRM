@@ -1,3 +1,4 @@
+import { ArrowRight } from 'lucide-react';
 import type { Me } from '../App';
 import { useData } from '../lib/api';
 import { ago, clock, due, greeting, KIND, longDate, sourceChannel, waitTone } from '../lib/fmt';
@@ -50,7 +51,9 @@ export function Today({ me }: { me: Me }) {
           ))}
         </div>
         <div className="stack">
-        <EscalationsCard hideEmpty />
+        {me.role === 'counsellor' ? <EscalationsCard hideEmpty /> : !!me.counts?.escalations && (
+          <a className="card passlink" href="#/team"><b>{me.counts.escalations === 1 ? '1 escalation is' : `${me.counts.escalations} escalations are`} waiting for you</b><span>Decide in Team</span><ArrowRight className="ic" /></a>
+        )}
         <div className="card">
           <div className="card-h">Schedule <a className="link" href="#/calendar">Calendar</a></div>
           <div className="card-b">

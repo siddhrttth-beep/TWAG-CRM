@@ -53,4 +53,6 @@ Providers post to one gateway with a shared key; repeats are dropped. The public
 - Not yet built: verified parental consent for under-18s (the forms ask for a confirmation only), two-step sign-in for managers, and encrypted off-site backups.
 - Demo mode shares one password across sample accounts. It is off unless switched on; a real office starts with one manager account and no sample data.
 
-**Tests.** 42 automated server tests cover the controls above, and 23 browser journeys were run across the roles. Run `npm test`.
+**Provider keys.** A manager pastes a channel's keys in Settings › Setup. They are sealed with AES-256-GCM before storage, used only by the server, never sent back to a browser, and never written to the access log, which records only that a channel was connected.
+
+**Tests.** 49 automated server tests cover the controls above, and 29 browser journeys were run across the roles. Run `npm test`.

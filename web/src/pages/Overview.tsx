@@ -55,7 +55,7 @@ async function downloadSummary() {
 }
 
 /** The first screen for every role: a few numbers and four small charts, all in the scope that role already sees. */
-export function Overview({ me }: { me: Me }) {
+export function Overview({ me, reports }: { me: Me; reports?: boolean }) {
   const { data } = useData<Data>('/api/overview', ['queue', 'interaction']);
   if (!data) return <section className="view" />;
   const inPipeline = data.stages.reduce((n, s) => n + s.n, 0);
@@ -78,11 +78,12 @@ export function Overview({ me }: { me: Me }) {
   return (
     <section className="view overview">
       <div className="head">
-        <h1><Tile />{greeting(me.name)} <span className="count">{WHOSE[data.role]}</span></h1>
+        <h1><Tile />{reports ? 'Reports' : greeting(me.name)} <span className="count">{WHOSE[data.role]}</span></h1>
         {data.summaryDownload && <button className="btn" onClick={downloadSummary} title="Counts only. No student details."><Download className="ic" />Summary</button>}
         <a className="btn" href={`#/${data.role === 'lead' ? 'team' : 'today'}`}>{data.role === 'counsellor' ? 'Open my day' : data.role === 'lead' ? 'Open the team' : 'Open the office queue'}<ArrowRight className="ic" /></a>
       </div>
 
+      {!reports && <>
       <div className="card figures">
         {figures(data).map((f) => <a key={f.label} href={`#/${f.go}`}><span>{f.label}</span><b>{f.value}</b><small className={cx(f.tone)}>{f.note}</small></a>)}
       </div>
@@ -101,21 +102,6 @@ export function Overview({ me }: { me: Me }) {
             <div className="colaxis stages">{data.stages.map((s) => <span key={s.stage} data-short={SHORT[s.stage] || s.stage}><em>{s.stage}</em></span>)}</div>
           </div>
         </div>
-        <div className="card">
-          <div className="card-h">Conversations by channel <span>Last 7 days · {talks}</span></div>
-          <div className="card-b">
-            <div className="hbars">{channels.map((c, i) => (
-              <div className="hbar" key={c.channel} style={nth(i)} data-tip={`${CHANNEL[c.channel]}: ${plural(c.n, 'conversation')}`}>
-                <span className="name"><ChannelIcon channel={c.channel} />{CHANNEL[c.channel]}</span>
-                <span className="track"><i style={{ width: `${(c.n / chMax) * 100}%`, background: `var(--ch-${c.channel})` }} /></span>
-                <b>{c.n}</b>
-              </div>
-            ))}</div>
-          </div>
-        </div>
-      </div>
-
-      <div className={cx('cols2 even', !people.length && 'one')}>
         <div className="card">
           <div className="card-h">New enquiries <span>Last 14 days</span></div>
           <div className="card-b">
@@ -138,25 +124,21 @@ export function Overview({ me }: { me: Me }) {
             </div>
           </div>
         </div>
-        {people.length > 0 && (
-          <div className="card">
-            <div className="card-h">Workload <span>Open students</span></div>
-            <div className="card-b">
-              <div className="hbars people">{people.map((p, i) => (
-                <a className="hbar" key={p.id} href="#/team" style={nth(i)} data-tip={`${p.name}: ${p.open} open, ${p.waiting} waiting for a reply`}>
-                  <span className="name">{p.name}</span>
-                  <span className="track"><i style={{ width: `${(p.open / openMax) * 100}%` }} /></span>
-                  <b>{p.open}</b>
-                  <small className={cx(p.waiting > 0 && 'soon')}>{p.waiting ? `${p.waiting} waiting` : ''}</small>
-                </a>
-              ))}</div>
-            </div>
-          </div>
-        )}
       </div>
 
-      {data.sources && data.sources.length > 0 && (
-        <div className={cx('cols2 even', !data.lost?.length && 'one')}>
+      {sec && (
+        <div className={cx('card figures', sec.devices == null && 'three')}>
+          <a href="#/access-log?result=blocked"><span>Blocked attempts today</span><b>{sec.blocked}</b><small>Outside the rules, stopped and logged</small></a>
+          <a href="#/access-log?action=contact.reveal"><span>Contacts revealed today</span><b>{sec.reveals}</b><small>Each with a stated reason</small></a>
+          <a href="#/access-log"><span>Paused accounts</span><b>{sec.paused}</b><small className={cx(sec.paused > 0 && 'late')}>{sec.paused ? 'Waiting for a review' : 'None to review'}</small></a>
+          {sec.devices != null && <a href="#/devices"><span>Registered devices</span><b>{sec.devices}</b><small>Only these can open EduCRM</small></a>}
+        </div>
+      )}
+      </>}
+
+      {reports && <>
+      <div className={cx('cols2 even', !data.sources?.length && 'one')}>
+        {!!data.sources?.length && (
           <div className="card">
             <div className="card-h">Lead sources <span>Last 30 days · {plural(data.sources.reduce((n, x) => n + x.n, 0), 'lead')}</span></div>
             <div className="card-b">
@@ -170,7 +152,22 @@ export function Overview({ me }: { me: Me }) {
               ))}</div>
             </div>
           </div>
-          {!!data.lost?.length && (
+        )}
+        <div className="card">
+          <div className="card-h">Conversations by channel <span>Last 7 days · {talks}</span></div>
+          <div className="card-b">
+            <div className="hbars">{channels.map((c, i) => (
+              <div className="hbar" key={c.channel} style={nth(i)} data-tip={`${CHANNEL[c.channel]}: ${plural(c.n, 'conversation')}`}>
+                <span className="name"><ChannelIcon channel={c.channel} />{CHANNEL[c.channel]}</span>
+                <span className="track"><i style={{ width: `${(c.n / chMax) * 100}%`, background: `var(--ch-${c.channel})` }} /></span>
+                <b>{c.n}</b>
+              </div>
+            ))}</div>
+          </div>
+        </div>
+      </div>
+      {!!data.lost?.length && (
+        <div className="cols2 even one">
             <div className="card">
               <div className="card-h">Lost, and why <span>Last 30 days · {plural(data.lost.reduce((n, x) => n + x.n, 0), 'student')}</span></div>
               <div className="card-b">
@@ -183,18 +180,9 @@ export function Overview({ me }: { me: Me }) {
                 ))}</div>
               </div>
             </div>
-          )}
         </div>
       )}
-
-      {sec && (
-        <div className={cx('card figures', sec.devices == null && 'three')}>
-          <a href="#/access-log?result=blocked"><span>Blocked attempts today</span><b>{sec.blocked}</b><small>Outside the rules, stopped and logged</small></a>
-          <a href="#/access-log?action=contact.reveal"><span>Contacts revealed today</span><b>{sec.reveals}</b><small>Each with a stated reason</small></a>
-          <a href="#/access-log"><span>Paused accounts</span><b>{sec.paused}</b><small className={cx(sec.paused > 0 && 'late')}>{sec.paused ? 'Waiting for a review' : 'None to review'}</small></a>
-          {sec.devices != null && <a href="#/devices"><span>Registered devices</span><b>{sec.devices}</b><small>Only these can open EduCRM</small></a>}
-        </div>
-      )}
+      </>}
     </section>
   );
 }

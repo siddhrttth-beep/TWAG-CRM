@@ -30,12 +30,12 @@ type Role = Me['role'];
 type Page = { id: string; label: string; roles?: Role[]; labels?: Partial<Record<Role, string>> };
 const ALL: Role[] = ['counsellor', 'lead', 'manager'];
 const NAV: { id: string; label: string; icon: typeof Sun; group: string; roles: Role[]; tabs?: Page[] }[] = [
-  { id: 'overview', label: 'Overview', icon: LayoutDashboard, group: 'work', roles: ['lead', 'manager'] },
+  { id: 'overview', label: 'Overview', icon: LayoutDashboard, group: 'work', roles: ['lead', 'manager'], tabs: [{ id: 'overview', label: 'Overview' }, { id: 'reports', label: 'Reports' }] },
   { id: 'today', label: 'Today', icon: Sun, group: 'work', roles: ALL, tabs: [{ id: 'today', label: 'My day', labels: { manager: 'Office queue' } }, { id: 'walk-ins', label: 'Walk-ins' }] },
   { id: 'students', label: 'Students', icon: GraduationCap, group: 'work', roles: ALL },
   { id: 'pipeline', label: 'Pipeline', icon: Columns3, group: 'work', roles: ALL },
   { id: 'calendar', label: 'Calendar', icon: CalendarIcon, group: 'work', roles: ALL },
-  { id: 'messages', label: 'Messages', icon: MessagesSquare, group: 'work', roles: ALL },
+  { id: 'messages', label: 'Team chat', icon: MessagesSquare, group: 'work', roles: ALL },
   { id: 'team', label: 'Team', icon: Users, group: 'team', roles: ['lead', 'manager'], tabs: [{ id: 'team', label: 'Workload' }, { id: 'staff', label: 'Staff', roles: ['manager'] }] },
   { id: 'access-log', label: 'Access log', icon: ShieldCheck, group: 'team', roles: ['lead', 'manager'] },
   { id: 'devices', label: 'Settings', icon: Settings, group: 'admin', roles: ['manager'], tabs: [{ id: 'devices', label: 'Devices and limits' }, { id: 'setup', label: 'Setup' }] },
@@ -113,7 +113,7 @@ function Shell({ me: first, onSignOut }: { me: Me; onSignOut: () => void }) {
   setExtraChannels(me.channels); // channels the manager added, so their names and icons show everywhere
   const [palette, setPalette] = useState(false);
   const [simulator, setSimulator] = useState(false);
-  const [night, setNight] = useState(() => document.documentElement.dataset.theme === 'dark');
+  const [night, setNight] = useState(() => document.documentElement.dataset.mode === 'night');
   const flip = () => { const on = !night; setNight(on); setTheme(on); };
   const [rail, setRail] = useState(() => { try { return localStorage.getItem('educrm.menu') === 'icons'; } catch { return false; } }); // a display preference, nothing about students
   const fold = () => setRail((was) => { try { localStorage.setItem('educrm.menu', was ? 'full' : 'icons'); } catch { /* private window: the choice lasts for this visit */ } return !was; });
@@ -139,9 +139,11 @@ function Shell({ me: first, onSignOut }: { me: Me; onSignOut: () => void }) {
       <aside className="side">
         <button className="fold" onClick={fold} aria-label={rail ? 'Show the full menu' : 'Fold the menu to icons'} aria-expanded={!rail} title={rail ? 'Show the full menu' : 'Fold the menu to icons'}><ChevronLeft /></button>
         <a className="brand" onClick={() => go(`/${home(me.role)}`)}><img className="m" src="/mark.png" alt="" /><img className="w" src="/wordmark.png" alt="EduCRM" /></a>
-        <button className="find" onClick={() => setPalette(true)}><Search className="ic" /><span>Search</span><kbd>Ctrl K</kbd></button>
-        <nav className="nav" aria-label="Main">
+        <div className="find-row">
+          <button className="find" onClick={() => setPalette(true)}><Search className="ic" /><span>Search</span><kbd>Ctrl K</kbd></button>
           <Notices unread={me.counts?.notices || 0} />
+        </div>
+        <nav className="nav" aria-label="Main">
           {allowed.map((n, i) => (
             <a key={n.id} href={`#/${n.id}`} data-nav={n.id} className={cx(i > 0 && allowed[i - 1].group !== n.group && 'gap')} aria-current={current === n.id ? 'page' : undefined} title={n.label}>
               <n.icon className="ic" /><span>{n.label}</span>
@@ -153,8 +155,6 @@ function Shell({ me: first, onSignOut }: { me: Me; onSignOut: () => void }) {
           ))}
         </nav>
         <div className="side-foot">
-          {me.demo && <button className="device" onClick={() => setSimulator(true)} title="Channel simulator"><FlaskConical className="ic" /><span>Channel simulator</span></button>}
-          <button className="device" onClick={flip} aria-pressed={night} title={night ? 'Switch to day mode' : 'Switch to night mode'}>{night ? <SunIcon className="ic" /> : <Moon className="ic" />}<span>{night ? 'Day mode' : 'Night mode'}</span></button>
           <div className="device" title="This device is registered and on the office network"><span className="dot mint" /><span>Office device · {me.device}</span></div>
           <Menu up button={(open) => (
             <button className="me" onClick={open} aria-label="Account">
@@ -167,6 +167,9 @@ function Shell({ me: first, onSignOut }: { me: Me; onSignOut: () => void }) {
               <button role="menuitemradio" aria-checked={me.presence === 'away'} onClick={() => { setPresence('away'); close(); }}><span className="dot" />Away</button>
               <hr />
             </>}
+            <button onClick={() => { flip(); close(); }}>{night ? <SunIcon className="ic" /> : <Moon className="ic" />}{night ? 'Day mode' : 'Night mode'}</button>
+            {me.demo && <button onClick={() => { setSimulator(true); close(); }} title="Demo only: plays an incoming message on any channel, since no live provider keys are connected"><FlaskConical className="ic" />Simulate an incoming message</button>}
+            <hr />
             <button onClick={signOut}><LogOut className="ic" />Sign out</button>
           </>)}</Menu>
         </div>
@@ -175,7 +178,7 @@ function Shell({ me: first, onSignOut }: { me: Me; onSignOut: () => void }) {
         <SectionIcon.Provider value={section?.icon || (view === 'student' ? GraduationCap : null)}>
         {tabs.length > 1 && <nav className="tabs" aria-label={section!.label}>{tabs.map((t) => <a key={t.id} href={`#/${t.id}`} aria-current={view === t.id ? 'page' : undefined}>{t.label}</a>)}</nav>}
         {(view === 'students' || view === 'student') && <div className="wm" aria-hidden="true" style={{ backgroundImage: watermark(`${me.name} · ${me.device}`, night) }} />}
-        {view === 'overview' && <Overview me={me} />}
+        {(view === 'overview' || view === 'reports') && <Overview me={me} reports={view === 'reports'} />}
         {view === 'today' && <Today me={me} />}
         {view === 'students' && <Students me={me} query={route.query} />}
         {view === 'student' && <Student me={me} id={route.param} />}
@@ -198,23 +201,23 @@ function Shell({ me: first, onSignOut }: { me: Me; onSignOut: () => void }) {
 
 /** Every visit starts in day mode. Night mode is on only once someone switches it on, and lasts for that browser tab. */
 function setTheme(dark: boolean) {
-  if (dark) document.documentElement.dataset.theme = 'dark'; else delete document.documentElement.dataset.theme;
+  if (dark) document.documentElement.dataset.mode = 'night'; else delete document.documentElement.dataset.mode;
   try { if (dark) sessionStorage.setItem('educrm.theme', 'dark'); else sessionStorage.removeItem('educrm.theme'); } catch { /* storage may be off; the choice then lasts until the page is reloaded */ }
 }
 try { localStorage.removeItem('educrm.theme'); } catch { /* an older build kept the choice for good; it no longer does */ }
-try { if (sessionStorage.getItem('educrm.theme') === 'dark') document.documentElement.dataset.theme = 'dark'; } catch { /* stays in day mode */ }
+try { if (sessionStorage.getItem('educrm.theme') === 'dark') document.documentElement.dataset.mode = 'night'; } catch { /* stays in day mode */ }
 
 type Notice = { id: string; kind: string; title: string; detail: string; link: string; at: number; readAt: number | null };
-/** What now needs this person: a student handed to them, an escalation waiting on them, a decision that came back. Opens from the top of the menu. */
+/** What now needs this person: a student handed to them, an escalation waiting on them, a decision that came back. Opens from the bell beside Search. */
 function Notices({ unread }: { unread: number }) {
   const { data, reload } = useData<{ rows: Notice[]; unread: number }>('/api/notices', ['notice']);
   const read = (id?: string) => api('POST', '/api/notices/read', id ? { id } : {}).then(reload, () => {});
   const n = data?.unread ?? unread;
   return (
     <Menu float button={(open, isOpen) => (
-      <a role="button" tabIndex={0} className={cx('bell', isOpen && 'on')} aria-haspopup="menu" aria-expanded={isOpen} aria-label={n ? `Notifications, ${n} new` : 'Notifications'} title="Notifications" onClick={open} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } }}>
-        <Bell className="ic" /><span>Notifications</span>{n > 0 && <span className="n new">{n}</span>}{n > 0 && <i className="pip" />}
-      </a>
+      <button type="button" className={cx('bell', isOpen && 'on')} aria-haspopup="menu" aria-expanded={isOpen} aria-label={n ? `Notifications, ${n} new` : 'Notifications'} title="Notifications" onClick={open}>
+        <Bell className="ic" />{n > 0 && <span className="n new">{n > 9 ? '9+' : n}</span>}
+      </button>
     )}>{(close) => (
       <div className="notices">
         <div className="notices-h"><b>Notifications</b>{n > 0 && <button type="button" className="link" onClick={() => read()}>Mark all as read</button>}</div>

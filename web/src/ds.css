@@ -31,7 +31,7 @@
 }
 /* Night mode. The same tokens, re-pointed: surfaces go dark, each hue keeps its place but swaps ends, so a tint is a deep
    shade and its ink is the pale one. Nothing else in the stylesheets names a colour, so every screen follows. */
-:root[data-theme="dark"]{
+:root[data-mode="night"]{
   color-scheme:dark;
   --bg:#131316; --surface:#1B1B20; --hover:#26262D; --fill:#232329; --line:#2D2D35; --line-2:#3B3B45;
   --text:#ECECF0; --text-2:#B3B3BD; --text-3:#8F8F9A;
@@ -48,7 +48,7 @@
   --yellow:#3E3418; --yellow-mid:#DDAE4C; --yellow-ink:#EFDA98;
   --side:#17171B;
 }
-:root[data-theme="dark"] .brand img,:root[data-theme="dark"] .gate .card>img{filter:invert(1) hue-rotate(180deg)}
+:root[data-mode="night"] .brand img,:root[data-mode="night"] .gate .card>img{filter:invert(1) hue-rotate(180deg)}
 *{box-sizing:border-box;margin:0}
 html,body{height:100%}
 body{background:var(--bg);color:var(--text);font:400 14px/20px var(--body);-webkit-font-smoothing:antialiased}

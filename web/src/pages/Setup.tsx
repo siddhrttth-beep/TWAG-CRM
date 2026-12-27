@@ -1,4 +1,4 @@
-import { Check, Copy, Plus, X } from 'lucide-react';
+import { Check, Copy, KeyRound, Plus, X } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { api, explain, useData } from '../lib/api';
 import { ChannelIcon, cx, Dialog, Field, Tile, toast } from '../lib/ui';
@@ -6,7 +6,9 @@ import { NewCode, NewNetwork } from './Devices';
 import { PersonDialog, type StaffData } from './Staff';
 
 type Step = { id: string; label: string; done: boolean; detail: string; act: string };
-type Channel = { channel: string; label: string; provider: string; mode: string; today: number; ready: boolean; needs: string; custom?: boolean };
+type KeyField = { key: string; label: string; secret: boolean; optional: boolean; hint: string; set: boolean; shown: string };
+type Connect = { provider: string; where: string; connected: boolean; fields: KeyField[] };
+type Channel = { channel: string; label: string; provider: string; mode: string; today: number; ready: boolean; needs: string; custom?: boolean; connect?: Connect | null; webhook?: string };
 type Data = { steps: Step[]; channels: Channel[]; colleges: string[]; offered: string[]; links: { chat: string; book: string }; siteLinked: boolean };
 
 /** What is in place and what is still to do before the office goes live. Every line is read from the system's real state. */
@@ -15,6 +17,7 @@ export function Setup() {
   const [college, setCollege] = useState('');
   // Each line of the checklist is done here, in a dialog, without leaving the page.
   const [doing, setDoing] = useState('');
+  const [keys, setKeys] = useState<Channel | null>(null); // the channel whose provider keys are being pasted
   const [issued, setIssued] = useState<{ name: string; email: string; password: string } | null>(null);
   const { data: staff } = useData<StaffData>('/api/staff');
   if (!data) return <section className="view" />;
@@ -58,10 +61,11 @@ export function Setup() {
         <div className="card">
           <div className="card-h">Channels <button className="btn ghost sm" onClick={() => setDoing('channel')}><Plus className="ic" />Add a channel</button></div>
           <div className="list">{data.channels.map((c) => (
-            <div className={cx('li chn-setup', c.custom && 'custom')} key={c.channel}>
+            <div className={cx('li chn-setup', c.custom && 'custom', c.connect && 'keyed')} key={c.channel}>
               <ChannelIcon channel={c.channel} />
-              <div><b>{c.label}</b><small>{c.ready ? c.provider : c.needs}</small></div>
-              <span className={cx('state', !c.ready && 'soon')}><span className={cx('dot', c.ready ? 'mint' : 'peach')} />{c.ready ? 'Ready' : c.channel === 'video' ? 'Public server' : 'Test mode'}</span>
+              <div><b>{c.label}</b><small>{c.connect?.connected ? `Live · ${c.connect.provider}` : c.ready ? c.provider : c.needs}</small></div>
+              <span className={cx('state', !c.ready && 'soon')}><span className={cx('dot', c.ready ? 'mint' : 'peach')} />{c.connect?.connected ? 'Live' : c.ready ? 'Ready' : c.channel === 'video' ? 'Public server' : 'Test mode'}</span>
+              {c.connect && <button className={cx('btn sm', !c.connect.connected && 'primary')} onClick={() => setKeys(c)}><KeyRound className="ic" />{c.connect.connected ? 'Keys' : 'Connect'}</button>}
               {c.custom && <button className="btn ghost sm icon" aria-label={`Remove ${c.label}`} title="Remove this channel" onClick={() => removeChannel(c)}><X className="ic" /></button>}
             </div>
           ))}</div>
@@ -84,6 +88,7 @@ export function Setup() {
       {doing === 'device' && <NewCode onClose={close} />}
       {doing === 'person' && staff && <PersonDialog data={staff} onClose={() => setDoing('')} onDone={(made) => { close(); if (made) setIssued(made); }} />}
       {doing === 'channel' && <NewChannel onClose={() => setDoing('')} onDone={close} />}
+      {keys?.connect && <ConnectDialog channel={keys} onClose={() => setKeys(null)} onDone={() => { setKeys(null); reload(); }} />}
       {issued && (
         <Dialog title={`Temporary password for ${issued.name}`} onClose={() => setIssued(null)} footer={<button className="btn primary" onClick={() => setIssued(null)}>Done</button>}>
           <div className="dialog-b"><p className="sub">Give this to them in person. It is shown once and only works on a registered office device. They sign in as {issued.email}.</p><div className="code">{issued.password}</div></div>
@@ -111,6 +116,41 @@ function NewChannel({ onClose, onDone }: { onClose: () => void; onDone: () => vo
           {error && <p className="err" role="alert">{error}</p>}
         </div>
         <div className="dialog-f"><button type="button" className="btn" onClick={onClose}>Cancel</button><button className="btn primary">Add channel</button></div>
+      </form>
+    </Dialog>
+  );
+}
+
+/** Paste a provider's keys and the channel goes live. The keys are encrypted on the server and never shown again in full. */
+function ConnectDialog({ channel, onClose, onDone }: { channel: Channel; onClose: () => void; onDone: () => void }) {
+  const c = channel.connect!;
+  const [v, setV] = useState<Record<string, string>>({});
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const submit = async (e: FormEvent) => {
+    e.preventDefault(); setBusy(true);
+    try { await api('POST', '/api/admin/channels/connect', { channel: channel.channel, values: v }); toast(`${channel.label} is connected. Messages now go through ${c.provider}.`); onDone(); } catch (err) { setError(explain(err)); setBusy(false); }
+  };
+  const disconnect = () => api('POST', '/api/admin/channels/connect', { channel: channel.channel, disconnect: true }).then(() => { toast(`${channel.label} is back in test mode.`); onDone(); }, (err) => setError(explain(err)));
+  const copy = () => navigator.clipboard?.writeText(channel.webhook || '').then(() => toast('Address copied.'), () => toast('Select the address and copy it.'));
+  return (
+    <Dialog title={`${c.connected ? 'Keys for' : 'Connect'} ${channel.label}`} onClose={onClose}>
+      <form onSubmit={submit} autoComplete="off">
+        <div className="dialog-b">
+          <p className="sub">{c.provider}. Find these in {c.where}.</p>
+          {c.fields.map((f, i) => (
+            <Field key={f.key} label={`${f.label}${f.optional ? ' (optional)' : ''}`}>
+              <input type={f.secret ? 'password' : 'text'} autoComplete={f.secret ? 'new-password' : 'off'} spellCheck={false} value={v[f.key] ?? (f.secret ? '' : f.shown)} onChange={(e) => setV({ ...v, [f.key]: e.target.value })} placeholder={f.secret && f.set ? `Saved ${f.shown}. Leave blank to keep it.` : f.hint} required={!f.optional && !f.set} maxLength={600} autoFocus={i === 0} />
+            </Field>
+          ))}
+          {channel.webhook && <Field label="Address to give the provider for incoming messages"><span className="copy-row"><code className="mono">{channel.webhook}</code><button type="button" className="btn sm icon" aria-label="Copy the address" title="Copy" onClick={copy}><Copy className="ic" /></button></span></Field>}
+          <p className="sub">Keys are encrypted on the server and are never shown again in full.</p>
+          {error && <p className="err" role="alert">{error}</p>}
+        </div>
+        <div className="dialog-f">
+          {c.connected && c.fields.some((f) => f.set) && <button type="button" className="btn danger" style={{ marginRight: 'auto' }} onClick={disconnect}>Disconnect</button>}
+          <button type="button" className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={busy}>{c.connected ? 'Save keys' : 'Connect'}</button>
+        </div>
       </form>
     </Dialog>
   );

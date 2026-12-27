@@ -5,8 +5,8 @@
 // mapping. Without credentials a channel runs in "simulated" mode: the request is built and stored, not sent.
 import { audit } from './audit.ts';
 import { autoAssign } from './allocate.ts';
-import { maskEmail, maskPhone, newId, redact, token, unseal } from './crypto.ts';
-import { all, get, run, setting } from './db.ts';
+import { maskEmail, maskPhone, newId, redact, seal, token, unseal } from './crypto.ts';
+import { all, get, run, setSetting, setting } from './db.ts';
 import { publish, tellVisitor } from './sse.ts';
 import { tellStudent, addInteraction, createStudent, findByContact } from './students.ts';
 import { HttpError, type Channel, type Ctx, type Student } from './types.ts';
@@ -31,6 +31,78 @@ type Adapter = {
 
 const env = (k: string) => process.env[k] || '';
 
+// ── Provider keys ────────────────────────────────────────────────────────────────────────────────────────────────
+// A manager pastes a provider's keys in Settings › Setup. They are kept sealed (AES-256-GCM) in the database, used only
+// on the server, and never sent back to a browser. The same values can instead be set as environment variables.
+type KeyField = { key: string; label: string; env: string; secret?: boolean; optional?: boolean; hint?: string };
+export const CONNECT: Record<string, { provider: string; where: string; fields: KeyField[] }> = {
+  whatsapp: { provider: 'WhatsApp Cloud API (Meta)', where: 'Meta Business › WhatsApp › API setup', fields: [
+    { key: 'token', label: 'Access token', env: 'WHATSAPP_TOKEN', secret: true },
+    { key: 'phoneId', label: 'Phone number ID', env: 'WHATSAPP_PHONE_ID' },
+    { key: 'verify', label: 'Webhook verify token', env: 'WHATSAPP_VERIFY_TOKEN', secret: true, optional: true, hint: 'Any phrase you choose; enter the same one in Meta.' },
+  ] },
+  sms: { provider: 'Twilio Programmable Messaging', where: 'Twilio Console › Account info', fields: [
+    { key: 'sid', label: 'Account SID', env: 'SMS_ACCOUNT_SID' },
+    { key: 'token', label: 'Auth token', env: 'SMS_AUTH_TOKEN', secret: true },
+    { key: 'from', label: 'Sender ID or number', env: 'SMS_SENDER', hint: 'The DLT-registered sender.' },
+  ] },
+  email: { provider: 'SendGrid Mail Send', where: 'SendGrid › Settings › API keys', fields: [
+    { key: 'key', label: 'API key', env: 'MAIL_API_KEY', secret: true },
+    { key: 'from', label: 'From address', env: 'MAIL_FROM', hint: 'A verified sender, such as admissions@yourcollege.in.' },
+  ] },
+  call: { provider: 'Exotel click-to-call', where: 'Exotel › Settings › API', fields: [
+    { key: 'sid', label: 'Account SID', env: 'CALL_ACCOUNT_SID' },
+    { key: 'key', label: 'API key', env: 'CALL_API_KEY' },
+    { key: 'token', label: 'API token', env: 'CALL_API_TOKEN', secret: true },
+    { key: 'callerId', label: 'Virtual number', env: 'CALLER_ID', hint: 'The number students see.' },
+    { key: 'desk', label: 'Office desk line', env: 'DESK_NUMBER', hint: 'The phone that rings first, then the student is bridged in.' },
+  ] },
+};
+let keyCache: Record<string, Record<string, string>> | null = null;
+const storedKeys = () => (keyCache ??= (() => { try { const v = setting('channel_keys'); return v ? JSON.parse(unseal(v)) : {}; } catch { return {}; } })());
+/** One value for a channel: what the manager saved, or else the environment variable of the same meaning. */
+export const cred = (channel: string, key: string) => storedKeys()[channel]?.[key] || env(CONNECT[channel]?.fields.find((f) => f.key === key)?.env || '');
+const hasKeys = (channel: string) => CONNECT[channel].fields.every((f) => f.optional || !!cred(channel, f.key));
+/** What a browser may know: which fields are filled, plain values as they are, secrets as their last four characters. */
+export function connectionOf(channel: string) {
+  const c = CONNECT[channel];
+  if (!c) return null;
+  return { provider: c.provider, where: c.where, connected: hasKeys(channel), fields: c.fields.map((f) => { const v = cred(channel, f.key); return { key: f.key, label: f.label, secret: !!f.secret, optional: !!f.optional, hint: f.hint || '', set: !!v, shown: !v ? '' : f.secret ? `••••${v.slice(-4)}` : v }; }) };
+}
+/** Saves a channel's keys. A field left blank keeps the value already saved, so one key can be replaced on its own. */
+export function connectChannel(channel: string, values: Record<string, unknown>) {
+  const c = CONNECT[channel];
+  if (!c) throw new HttpError(400, 'cannot_connect_channel');
+  const next = { ...storedKeys() };
+  const mine = { ...(next[channel] || {}) };
+  for (const f of c.fields) {
+    const v = typeof values?.[f.key] === 'string' ? (values[f.key] as string).trim().slice(0, 600) : '';
+    if (/[\r\n]/.test(v)) throw new HttpError(400, 'bad_key');
+    if (v) mine[f.key] = v;
+    if (!f.optional && !mine[f.key] && !env(f.env)) throw new HttpError(400, 'key_required');
+  }
+  next[channel] = mine;
+  setSetting('channel_keys', seal(JSON.stringify(next)));
+  keyCache = null;
+}
+export function disconnectChannel(channel: string) {
+  if (!CONNECT[channel]) throw new HttpError(400, 'cannot_connect_channel');
+  const next = { ...storedKeys() };
+  delete next[channel];
+  setSetting('channel_keys', seal(JSON.stringify(next)));
+  keyCache = null;
+}
+const basic = (user: string, pass: string) => `Basic ${Buffer.from(`${user}:${pass}`).toString('base64')}`;
+/** The real request for a connected channel, in the provider's published format. */
+function liveRequest(channel: string, to: { phone?: string; email?: string }, msg: { body: string; subject?: string }): { url: string; init: RequestInit } | null {
+  const k = (key: string) => cred(channel, key);
+  if (channel === 'whatsapp') return { url: `https://graph.facebook.com/v21.0/${k('phoneId')}/messages`, init: { method: 'POST', headers: { Authorization: `Bearer ${k('token')}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ messaging_product: 'whatsapp', to: `91${to.phone}`, type: 'text', text: { body: msg.body } }) } };
+  if (channel === 'sms') return { url: `https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(k('sid'))}/Messages.json`, init: { method: 'POST', headers: { Authorization: basic(k('sid'), k('token')), 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ To: `+91${to.phone}`, From: k('from'), Body: msg.body }).toString() } };
+  if (channel === 'email') return { url: 'https://api.sendgrid.com/v3/mail/send', init: { method: 'POST', headers: { Authorization: `Bearer ${k('key')}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ personalizations: [{ to: [{ email: to.email }] }], from: { email: k('from') }, subject: msg.subject || 'From the admissions office', content: [{ type: 'text/plain', value: msg.body }] }) } };
+  if (channel === 'call') return { url: `https://api.exotel.com/v1/Accounts/${encodeURIComponent(k('sid'))}/Calls/connect.json`, init: { method: 'POST', headers: { Authorization: basic(k('key'), k('token')), 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ From: k('desk'), To: `0${to.phone}`, CallerId: k('callerId') }).toString() } };
+  return null;
+}
+
 export const adapters: Record<Channel, Adapter> = {
   whatsapp: {
     label: 'WhatsApp', provider: 'WhatsApp Cloud API (Meta)', source: 'WhatsApp',
@@ -50,7 +122,7 @@ export const adapters: Record<Channel, Adapter> = {
       url: `https://graph.facebook.com/v21.0/${env('WHATSAPP_PHONE_ID') || '{phone-number-id}'}/messages`,
       payload: { messaging_product: 'whatsapp', to: `91${to.phone}`, type: 'text', text: { body: msg.body } },
     }),
-    live: () => !!env('WHATSAPP_TOKEN') && !!env('WHATSAPP_PHONE_ID'),
+    live: () => hasKeys('whatsapp'),
     sample: (w, text) => ({
       object: 'whatsapp_business_account',
       entry: [{ id: 'WABA_ID', changes: [{ field: 'messages', value: {
@@ -62,12 +134,14 @@ export const adapters: Record<Channel, Adapter> = {
   },
   sms: {
     label: 'SMS', provider: 'SMS gateway (Twilio-style fields)', source: 'SMS',
+    live: () => hasKeys('sms'),
     parse: (p) => (p?.Body ? [{ type: 'event', phone: p.From, kind: 'message', body: String(p.Body), ref: p.MessageSid }] : []),
     build: (to, msg) => ({ url: 'https://sms-provider.example/messages', payload: { To: `+91${to.phone}`, From: env('SMS_SENDER') || 'EDUCRM', Body: msg.body } }),
     sample: (w, text) => ({ MessageSid: `SM${token().slice(0, 16)}`, From: `+91${w.phone}`, To: '+911140000000', Body: text }),
   },
   call: {
     label: 'Calls', provider: 'Cloud telephony (Exotel-style fields)', source: 'Phone call',
+    live: () => hasKeys('call'),
     parse(p) {
       if (!p?.CallSid) return [];
       const done = p.CallType === 'completed';
@@ -80,6 +154,7 @@ export const adapters: Record<Channel, Adapter> = {
   },
   email: {
     label: 'Email', provider: 'Inbound email webhook (SendGrid-style fields)', source: 'Email',
+    live: () => hasKeys('email'),
     parse(p) {
       if (!p?.from) return [];
       const m = String(p.from).match(/^(.*?)<([^>]+)>\s*$/);
@@ -191,9 +266,10 @@ function dispatch(channel: Channel, interactionId: string, ref: string, to: { ph
   // The stored copy keeps the provider's shape but masks the address.
   const shown = JSON.parse(JSON.stringify(built.payload), (k, v) => (typeof v === 'string' && ['to', 'To'].includes(k) ? (v.includes('@') ? maskEmail(v) : maskPhone(v)) : v));
   run('INSERT INTO outbox(id,channel,interaction_id,payload,mode,at) VALUES(?,?,?,?,?,?)', newId('out'), channel, interactionId, JSON.stringify({ url: built.url, body: shown }), mode, Date.now());
-  if (mode === 'live' && channel === 'whatsapp') {
-    fetch(built.url, { method: 'POST', headers: { Authorization: `Bearer ${env('WHATSAPP_TOKEN')}`, 'Content-Type': 'application/json' }, body: JSON.stringify(built.payload) })
-      .then(async (r) => setStatus(ref, r.ok ? 'sent' : 'failed', r.ok ? (await r.json())?.messages?.[0]?.id : undefined))
+  const live = mode === 'live' ? liveRequest(channel, to, msg) : null;
+  if (live) {
+    fetch(live.url, live.init)
+      .then(async (r) => { const j: any = r.ok ? await r.json().catch(() => null) : null; setStatus(ref, r.ok ? 'sent' : 'failed', j?.messages?.[0]?.id || j?.sid || undefined); })
       .catch(() => setStatus(ref, 'failed'));
     return;
   }
@@ -219,7 +295,11 @@ export function placeCall(ctx: Ctx, s: Student) {
   const ref = `out_${token().slice(0, 18)}`;
   const id = addInteraction({ studentId: s.id, channel: 'call', direction: 'out', kind: 'call', body: '', status: 'ringing', actorId: ctx.user?.id, ref, meta: { durationSec: 0 } });
   const built = adapters.call.build!({ phone: unseal(s.phone_enc) }, { body: '' });
-  run('INSERT INTO outbox(id,channel,interaction_id,payload,mode,at) VALUES(?,?,?,?,?,?)', newId('out'), 'call', id, JSON.stringify({ url: built.url, body: { ...built.payload, To: s.phone_mask } }), 'simulated', Date.now());
+  const mode = channelMode('call');
+  const live = mode === 'live' ? liveRequest('call', { phone: unseal(s.phone_enc) }, { body: '' }) : null;
+  run('INSERT INTO outbox(id,channel,interaction_id,payload,mode,at) VALUES(?,?,?,?,?,?)', newId('out'), 'call', id, JSON.stringify({ url: live?.url || built.url, body: { ...built.payload, To: s.phone_mask } }), mode, Date.now());
+  // Connected: the provider rings the office desk line first, then bridges the student in. The number never reaches a browser.
+  if (live) fetch(live.url, live.init).then((r) => { if (!r.ok) setStatus(ref, 'failed'); }).catch(() => setStatus(ref, 'failed'));
   audit(ctx, 'call.start', { type: 'student', id: s.id, name: s.name });
   return { id };
 }

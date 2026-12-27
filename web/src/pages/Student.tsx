@@ -34,6 +34,8 @@ export function Student({ me, id }: { me: Me; id: string }) {
   const queue = useMemo(() => { try { return JSON.parse(sessionStorage.getItem('queue') || '') as { ids: string[]; from: string }; } catch { return { ids: [], from: 'students' }; } }, []);
   const pos = queue.ids.indexOf(id);
   const [dialog, setDialog] = useState<'' | 'session' | 'visit' | 'reveal' | 'consent' | 'erase' | 'enquiry' | 'lost' | 'pay' | 'escalate'>('');
+  const [more, setMore] = useState(false); // the rest of the enquiry, and the privacy card, open on request
+  const [privacy, setPrivacy] = useState(false);
   const back = queue.from === 'today' ? ['Today', '/today'] : ['Students', '/students'];
 
   const head = (
@@ -94,9 +96,12 @@ export function Student({ me, id }: { me: Me; id: string }) {
               <dt>Advised</dt><dd title={s.collegeAdvised || undefined}>{s.collegeAdvised || '–'}</dd>
               <dt>Intake</dt><dd>{s.intake || '–'}</dd>
               <dt>Source</dt><dd>{s.source || '–'}</dd>
-              {s.campaign && <><dt>Campaign</dt><dd title={s.campaign}>{s.campaign}</dd></>}
-              <dt>Class 12</dt><dd>{s.marks || '–'}</dd>
-            </dl></div>
+              {more && <>
+                {s.campaign && <><dt>Campaign</dt><dd title={s.campaign}>{s.campaign}</dd></>}
+                <dt>Class 12</dt><dd>{s.marks || '–'}</dd>
+              </>}
+            </dl>
+            <button type="button" className="link more" aria-expanded={more} onClick={() => setMore(!more)}>{more ? 'Show less' : 'Show all'}</button></div>
           </div>
         </div>
 
@@ -116,16 +121,19 @@ export function Student({ me, id }: { me: Me; id: string }) {
           </div>
           <FeesCard fees={data.fees} onPay={() => setDialog('pay')} onQuote={() => setDialog('enquiry')} onVoid={(p, reason) => api('POST', `/api/payments/${p.id}/void`, { reason }).then(() => { toast('Payment voided.'); reload(); }, (e) => toast(explain(e)))} />
           <div className="card">
-            <div className="card-h">Privacy <button className="btn ghost sm" onClick={() => setDialog('consent')}>Edit</button></div>
-            <div className="card-b">
+            <button type="button" className="card-h fold-h" aria-expanded={privacy} onClick={() => setPrivacy(!privacy)}>Privacy <span>{s.consent.at ? 'Consent given' : 'Consent not recorded'}</span><ChevronDown className="ic" /></button>
+            {privacy && <div className="card-b">
               <dl className="props" style={{ marginBottom: 12 }}>
                 <dt>Consent</dt><dd>{s.consent.at ? `Given ${new Date(s.consent.at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}` : 'Not recorded'}</dd>
                 <dt>Channels</dt><dd>{s.consent.channels.length ? <span className="consent">{['call', 'whatsapp', 'sms', 'email'].filter((c) => s.consent.channels.includes(c)).map((c) => <span key={c} title={CHANNEL[c]}><ChannelIcon channel={c} /></span>)}</span> : 'None'}</dd>
                 <dt>Viewed by</dt><dd>{data.viewers} {data.viewers === 1 ? 'person' : 'people'} this week</dd>
               </dl>
-              {me.role !== 'counsellor' && <a className="link" href={`#/access-log?q=${encodeURIComponent(s.name)}`}>Access log<ArrowUpRight className="ic" /></a>}
-              {me.role === 'manager' && <button className="link danger-link" style={{ marginLeft: 16 }} onClick={() => setDialog('erase')}>Erase on request</button>}
-            </div>
+              <div className="link-row-wrap">
+                <button className="link" onClick={() => setDialog('consent')}>Edit consent</button>
+                {me.role !== 'counsellor' && <a className="link" href={`#/access-log?q=${encodeURIComponent(s.name)}`}>Access log<ArrowUpRight className="ic" /></a>}
+                {me.role === 'manager' && <button className="link danger-link" onClick={() => setDialog('erase')}>Erase on request</button>}
+              </div>
+            </div>}
           </div>
         </div>
       </div>

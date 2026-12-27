@@ -1,7 +1,7 @@
 // People, setup and the public booking page.
 import { audit } from './audit.ts';
 import { autoAssign } from './allocate.ts';
-import { extraChannels } from './gateway.ts';
+import { connectChannel, connectionOf, CONNECT, disconnectChannel, extraChannels } from './gateway.ts';
 import { collegeList, courseList, forgetCatalog, knownCollege, knownCourse, offeredColleges, setOfferedColleges } from './catalog.ts';
 import { config } from './config.ts';
 import { hashPassword, newId, normEmail, normPhone, token } from './crypto.ts';
@@ -141,10 +141,10 @@ on('POST', '/api/staff/:id/password', { roles: ADMINS }, (req) => {
 // ── Setup: what is in place and what is still to do, read from the system's real state ───────────────────────────
 // What each channel still needs before it carries live traffic. Web chat and walk-ins are built in and need nothing.
 const NEEDS: Record<string, string> = {
-  whatsapp: 'A Meta Business account. Set WHATSAPP_TOKEN and WHATSAPP_PHONE_ID on the server.',
-  sms: 'A DLT-registered SMS gateway account, and its key in the SMS adapter.',
-  email: 'An email service account (Amazon SES, Mumbai region), and its key in the email adapter.',
-  call: 'A cloud telephony account that bridges calls without showing numbers (Plivo or Exotel), and its key in the calls adapter.',
+  whatsapp: 'Paste the access token and phone number ID from Meta Business.',
+  sms: 'Paste the account SID, auth token and sender from the SMS provider.',
+  email: 'Paste the API key and the from address from the email provider.',
+  call: 'Paste the account keys and the virtual number from the telephony provider.',
   video: "Set JITSI_URL to the office's own Jitsi server. Until then links open on the public Jitsi service.",
   chat: '', walkin: '',
 };
@@ -157,6 +157,7 @@ on('GET', '/api/admin/setup', { roles: ADMINS }, (req) => {
   const channels = channelHealth().map((c) => ({
     ...c, ready: c.channel === 'video' ? !!process.env.JITSI_URL : c.mode === 'live' || c.channel === 'chat' || c.channel === 'walkin',
     needs: c.custom ? `${c.provider} · webhook ${origin}/gateway/in/${c.channel}` : c.channel === 'video' && !process.env.JITSI_URL ? NEEDS.video : c.mode === 'live' ? '' : NEEDS[c.channel],
+    connect: c.custom ? null : connectionOf(c.channel), webhook: CONNECT[c.channel] ? `${origin}/gateway/in/${c.channel}` : '',
   }));
   return {
     steps: [
@@ -190,6 +191,16 @@ on('POST', '/api/admin/colleges', { roles: ADMINS }, (req) => {
   }
   audit(req.ctx, 'settings.change', { detail: `College ${req.body.remove ? 'removed from' : 'added to'} the list: ${name}` });
   return { colleges: collegeList(), offered: offeredColleges() };
+});
+// Connecting a built-in channel: the manager pastes the provider's keys. They are sealed before they are stored, used
+// only by the server, and the reply below carries no key. The access log records that it happened, not the values.
+on('POST', '/api/admin/channels/connect', { roles: ADMINS }, (req) => {
+  const channel = str(req.body.channel, 20);
+  const label = channelHealth().find((c) => c.channel === channel)?.label || channel;
+  if (req.body.disconnect) { disconnectChannel(channel); audit(req.ctx, 'settings.change', { detail: `Channel disconnected: ${label}` }); }
+  else { connectChannel(channel, req.body.values || {}); audit(req.ctx, 'settings.change', { detail: `Channel connected: ${label} (${CONNECT[channel].provider})` }); }
+  publish('queue', {});
+  return { channel, connect: connectionOf(channel) };
 });
 // A channel the office adds later, such as Instagram or Telegram. It gets its own webhook address on the gateway and
 // shows up wherever channels are listed. Built-in channels cannot be removed here.

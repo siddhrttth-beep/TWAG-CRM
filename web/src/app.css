@@ -481,3 +481,29 @@ a.hbar:hover .name{color:var(--text)}
 @media(max-width:760px){.hbar.wide{grid-template-columns:156px minmax(0,1fr) 28px}}
 .rail .nav .n.new{display:none}
 @media(max-width:1180px){.nav .n.new{display:none}}
+
+/* Search and the notifications bell share the top row of the menu. */
+.find-row{display:flex;align-items:center;gap:6px;margin-bottom:12px}
+.find-row .find{flex:1;min-width:0;margin-bottom:0}
+.find-row .menu-host{flex:none}
+.bell{position:relative;display:grid;place-items:center;width:34px;height:34px;border:1px solid var(--line);border-radius:var(--r-ctl,8px);background:var(--surface);color:var(--text-2);cursor:pointer}
+.bell .ic{width:16px;height:16px}
+.bell .n{position:absolute;top:-6px;right:-6px;min-width:17px;height:17px;padding:0 4px;border-radius:9px;display:grid;place-items:center;font:700 10.5px/1 var(--body);background:#DC2626;color:#fff;box-shadow:0 0 0 2px var(--side-bg,#fff)}
+.shell.rail .find-row{flex-direction:column;gap:8px}
+@media(max-width:1180px){.find-row{flex-direction:column;gap:8px}}
+/* One line on Today that points a lead or manager to the escalations waiting in Team. */
+.passlink{display:flex;align-items:center;gap:10px;padding:12px 16px;font-size:13px;line-height:20px;color:var(--text-2)}
+.passlink b{font-weight:600;color:var(--text)}.passlink span{margin-left:auto;white-space:nowrap;color:var(--green-ink,var(--text))}.passlink .ic{width:15px;height:15px;flex:none}
+.passlink:hover{border-color:var(--line-2)}
+/* A card that stays shut until asked for: its heading is the button. */
+.card-h.fold-h{width:100%;padding-bottom:14px;text-align:left;cursor:pointer;background:none;border:0;border-radius:inherit}
+.card-h.fold-h span{margin-left:auto;font:400 12.5px/18px var(--body);letter-spacing:0;color:var(--text-3)}
+.card-h.fold-h .ic{width:15px;height:15px;flex:none;color:var(--text-3);transition:transform .14s ease}
+.card-h.fold-h[aria-expanded="true"]{padding-bottom:0}.card-h.fold-h[aria-expanded="true"] .ic{transform:rotate(180deg)}
+.link.more{margin-top:8px;font-size:12.5px}
+/* Setup: a provider's webhook address beside its copy button. */
+.copy-row{display:flex;align-items:center;gap:8px}.copy-row code{flex:1;min-width:0;padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:var(--fill);font-size:12px;overflow-wrap:anywhere}
+.li.chn-setup .btn{flex:none}
+.li.chn-setup.keyed{grid-template-columns:20px minmax(0,1fr) auto auto}
+@media(max-width:560px){.li.chn-setup.keyed{grid-template-columns:20px minmax(0,1fr) auto}.li.chn-setup.keyed .state{display:none}}
+.link-row-wrap{display:flex;flex-wrap:wrap;gap:6px 16px}

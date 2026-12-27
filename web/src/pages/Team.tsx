@@ -52,12 +52,10 @@ export function Team({ me }: { me: Me }) {
         {data.canToggleAuto && <label className="check" style={{ alignItems: 'center' }}><input type="checkbox" checked={data.autoAssign} onChange={toggleAuto} style={{ marginTop: 0 }} />Assign new leads automatically</label>}
       </div>
       {data.alerts.map((a) => <AlertCard key={a.id} alert={a} onDone={reload} />)}
-      <div className="card figures five">
-        <div><span>Waiting for a reply</span><b>{f.waiting}</b><small className={cx(f.waitingOverHour > 0 && 'soon')}>{f.waitingOverHour} over 1 hour</small></div>
+      <div className="card figures three">
+        <div><span>Waiting over 1 hour</span><b>{f.waitingOverHour}</b><small className={cx(f.waitingOverHour > 0 && 'soon')}>{f.waiting} waiting in all</small></div>
         <div><span>First reply, median</span><b>{span(f.firstReplyMs)}</b><small>Target {span(f.firstReplyTargetMs)}</small></div>
         <div><span>Unassigned leads</span><b>{f.unassigned}</b><small className={cx(f.unassigned > 0 && ((f.oldestUnassignedMs || 0) > 7_200_000 ? 'late' : (f.oldestUnassignedMs || 0) > 3_600_000 && 'soon'))}>{f.unassigned ? `Oldest ${span(f.oldestUnassignedMs)}` : 'None waiting'}</small></div>
-        <div><span>Enrolled this month</span><b>{f.enrolled}</b><small>{f.lost ? `${f.lost} lost · ${f.lostTop}` : 'None lost'}</small></div>
-        <div><span>Fees received this month</span><b>{rupeesShort(f.fees)}</b><small>{rupeesShort(f.feesDue)} due from offers</small></div>
       </div>
       <div className="split wide">
         <div className="card scroll">
@@ -92,12 +90,6 @@ export function Team({ me }: { me: Me }) {
                   </span></div>
               ))}</div>
             )}
-          </div>
-          <div className="card">
-            <div className="card-h">Channels<span>Today</span></div>
-            <div className="list">{data.channels.map((c) => (
-              <div className="li chn" key={c.channel} title={`${c.provider}${c.mode === 'live' ? '' : ' · test mode'}`}><ChannelIcon channel={c.channel} /><b>{c.label}</b><small>{c.mode === 'live' || c.mode === 'built-in' ? '' : 'Test mode'}</small><span className="num">{c.today}</span></div>
-            ))}</div>
           </div>
         </div>
       </div>

@@ -959,6 +959,30 @@ test('demo mode is opt-in: without it there are no sample accounts, no reviewer 
   } finally { await later.stop(); }
 });
 
+test('a manager connects a channel by pasting its keys: stored sealed, never sent back, and it can be disconnected', async () => {
+  const before = (await call(desk1, 'GET', '/api/admin/setup')).json.channels.find((c: any) => c.channel === 'sms');
+  assert.equal(before.connect.connected, false);
+  assert.equal(before.ready, false);
+  assert.equal((await call(lead, 'POST', '/api/admin/channels/connect', { channel: 'sms', values: {} })).status, 403, 'only a manager connects channels');
+  assert.equal((await call(desk1, 'POST', '/api/admin/channels/connect', { channel: 'sms', values: { sid: 'AC_test' } })).json.error, 'key_required');
+  assert.equal((await call(desk1, 'POST', '/api/admin/channels/connect', { channel: 'chat', values: {} })).json.error, 'cannot_connect_channel');
+  const secret = 'tok_SECRET_value_9f3k';
+  const made = await call(desk1, 'POST', '/api/admin/channels/connect', { channel: 'sms', values: { sid: 'AC_test', token: secret, from: 'EDUCRM' } });
+  assert.equal(made.status, 200);
+  assert.ok(!JSON.stringify(made.json).includes(secret), 'the reply carries no key');
+  const after = await call(desk1, 'GET', '/api/admin/setup');
+  const sms = after.json.channels.find((c: any) => c.channel === 'sms');
+  assert.equal(sms.connect.connected, true);
+  assert.equal(sms.ready, true);
+  assert.equal(sms.connect.fields.find((f: any) => f.key === 'token').shown, '••••9f3k');
+  assert.ok(!JSON.stringify(after.json).includes(secret), 'setup never returns the key');
+  const stored = db.get<any>("SELECT value FROM settings WHERE key='channel_keys'").value;
+  assert.ok(!stored.includes(secret) && !stored.includes('AC_test'), 'keys are sealed at rest');
+  assert.ok(!JSON.stringify(db.all("SELECT detail FROM audit WHERE action='settings.change'")).includes(secret), 'the access log holds no key');
+  assert.equal((await call(desk1, 'POST', '/api/admin/channels/connect', { channel: 'sms', disconnect: true })).status, 200);
+  assert.equal((await call(desk1, 'GET', '/api/admin/setup')).json.channels.find((c: any) => c.channel === 'sms').connect.connected, false);
+});
+
 test('refused requests cannot flood the access log or write what a stranger typed into it', async () => {
   const denied = () => db.get<any>("SELECT COUNT(*) n FROM audit WHERE action='access.denied' AND detail NOT LIKE 'Role not allowed%'").n;
   const from = '45.118.0.9';

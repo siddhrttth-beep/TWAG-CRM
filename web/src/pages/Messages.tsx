@@ -21,7 +21,7 @@ export function Messages({ me, peer, query }: { me: Me; peer: string; query: URL
   const shareName = query.get('name');
   return (
     <section className={cx('view fit messages', open && 'reading')}>
-      <div className="head"><h1><Tile />Messages</h1></div>
+      <div className="head"><h1><Tile />Team chat</h1></div>
       <div className="chatgrid">
         <div className="card people">
           <div className="list">{(data?.threads || []).map((t) => (

@@ -16,7 +16,7 @@ About 400 spoken words. Record the screen at 1920×1080 with the browser at 100%
 | 0:15 | Click **Enter an enrolment code**, pick `OFFICE-2026`, type `Desk 03`, **Register device**. Sign in as **Counsellor** | "A manager issues a one-time code to register a device. From then on this browser signs every request with a key that cannot be copied out of it. The server checks three things each time: office network, registered device, signed-in user." |
 | 0:35 | **Today**, then **Start queue**. Point at the phone field | "A counsellor starts with who is waiting. On the record, the phone number is masked. The browser never receives the full number." |
 | 0:50 | Type a WhatsApp reply and **Send**. Then press **Call**, type a note, **End call** | "I reply on WhatsApp and place a call by student ID. The server fills in the number. Both land on the same timeline." |
-| 1:10 | Sidebar: **Channel simulator**. Click **SMS**, **Email**, **Walk-in**, then **Open the timeline** | "Every channel comes through one gateway. Here I fire the same webhooks a provider would send: an SMS, an email, a walk-in. All seven channels end up on one timeline, in order." |
+| 1:10 | Click your name at the foot of the menu, then **Simulate an incoming message**. Click **SMS**, **Email**, **Walk-in**, then **Open the timeline** | "Every channel comes through one gateway. Here I fire the same webhooks a provider would send: an SMS, an email, a walk-in. All seven channels end up on one timeline, in order." |
 | 1:35 | Window B, chat tab: send a message as a visitor. Then **Students** in window B: the new lead is at the top | "Web chat is built in. A visitor's message becomes a lead and is assigned to a counsellor automatically." |
 | 1:50 | Window A: **Students**, press Ctrl+A then Ctrl+C | "Now the other half: nothing leaves. There is no export. Lists come 25 rows at a time, and when I try to copy the list, it is blocked and logged." |
 | 2:05 | Window B: **Team**. Click **Review** on the paused account | "A team lead sees it. This counsellor opened 41 records in ten minutes, so the account paused itself and the lead decides whether to resume it." |
@@ -38,3 +38,5 @@ As **Counsellor**, open a student and press **Escalate**; sign in as **Team lead
 - WhatsApp, SMS, calls and email run in test mode in the demo. Messages are stored and shown, and nothing reaches a real phone.
 - All student data is synthetic.
 - AI tool used: Claude Code.
+
+- To show how a channel goes live: **Settings › Setup › Channels › Connect** opens the form where the provider's keys are pasted. Do not paste a real key on camera.

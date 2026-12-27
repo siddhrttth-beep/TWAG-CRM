@@ -4,7 +4,7 @@ import { assign, assignable, assignWaiting, suggest } from './allocate.ts';
 import { config } from './config.ts';
 import { newId, redactDeep, sameSecret, sha256, token, unseal } from './crypto.ts';
 import { all, get, run, setSetting, setting } from './db.ts';
-import { adapterFor, channelHealth, receive } from './gateway.ts';
+import { adapterFor, channelHealth, cred, receive } from './gateway.ts';
 import { on, STREAM, type Req } from './http.ts';
 import { LIMIT_BOUNDS, LIMIT_KEYS, limits, setLimit, type LimitKey } from './limits.ts';
 import { clientIp, forgetCidrs, inCidr, networkOf, officeCidrs, tooWide, validCidr } from './net.ts';
@@ -313,7 +313,7 @@ on('POST', '/api/admin/networks/remove', { roles: [...ADMINS] }, (req) => {
 // ── Gateway: provider webhooks, the simulator, live updates ──────────────────────────────────────────────────────
 /** Meta checks a webhook address once before it sends anything: it expects its challenge echoed if the token matches. */
 on('GET', '/gateway/in/whatsapp', { gate: 'public' }, (req) => {
-  const expected = process.env.WHATSAPP_VERIFY_TOKEN || '';
+  const expected = cred('whatsapp', 'verify');
   const given = req.query.get('hub.verify_token') || '';
   if (!expected || req.query.get('hub.mode') !== 'subscribe' || !sameSecret(given, expected)) throw new HttpError(403, 'forbidden');
   req.res.writeHead(200, { 'Content-Type': 'text/plain' });
