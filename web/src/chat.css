@@ -41,8 +41,8 @@
 .book .pair{display:grid;grid-template-columns:1fr 1fr;gap:14px}
 .book .chips{gap:8px}
 .book .chip{height:36px;padding:0 14px;font-size:14px}
-.book .slots{display:grid;grid-template-columns:repeat(auto-fill,minmax(92px,1fr))}
-.book .slots .chip{justify-content:center;padding:0}
+.book .chips.slots{display:grid;grid-template-columns:repeat(auto-fill,minmax(92px,1fr))}
+.book .slots .chip{justify-content:center;padding:0;white-space:nowrap;min-width:0}
 .book .check{flex-direction:row;align-items:flex-start;gap:10px;font-size:14px;font-weight:400;line-height:20px;color:var(--text)}
 .book .check input{width:16px;height:16px;margin-top:2px;accent-color:var(--text);flex:none}
 .book .btn{height:40px;padding:0 18px;font-size:15px}

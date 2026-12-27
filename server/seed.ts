@@ -113,7 +113,7 @@ function seedData() {
     const offered = OFFERS[course].map((i) => COLLEGES[i]);
     const college = r() < 0.9 ? pick(offered) : undefined;
     const via = pick(['whatsapp', 'whatsapp', 'call', 'chat', 'email', 'walkin', 'sms'] as Channel[]);
-    const age = depth === 0 ? (3 + r() * 70) * MIN : (2 + depth * 4 + r() * 20) * DAY;
+    const age = depth === 0 ? (3 + r() * 70) * MIN : depth === 1 ? (0.6 + r() * 8) * DAY : (2 + depth * 4 + r() * 20) * DAY; // recently contacted students enquired this week
     const created = now - age;
     const owner = owners[n % owners.length];
     const s = createStudent({

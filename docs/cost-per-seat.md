@@ -69,6 +69,23 @@ That is about ₹3.2 lakh a year before GST. Four of every five rupees are phone
 
 Zoho ZeptoMail is the India-hosted alternative for email, at ₹150 per 10,000. The public meet.jit.si service is not used: its terms limit free use and it is not meant for production.
 
+## One office account per channel, shared by everyone
+
+Nobody on staff holds an API key or an account of their own. The office has one account with each provider, the keys sit in the server's settings, and every counsellor, team lead and manager sends through the same gateway under their own EduCRM login. That is also what keeps numbers masked: the provider is called by the server, never by a browser.
+
+| Channel | Accounts and numbers | Provider's own limits |
+|---|---|---|
+| WhatsApp | One Meta business portfolio. 2 numbers before business verification, 20 after. Meta charges no fee per agent, so any number of staff answer from one number. | 250 new conversations a day before verification, 2,000 after, then 10,000 and 100,000. Replies inside the 24-hour window do not count. 80 messages a second per number. |
+| SMS | One MSG91 account, one DLT-registered sender. No free tier. | Each template is approved on DLT before it can be sent. |
+| Calls | One Plivo account. One number is enough for click-to-call; each extra number is ₹200 a month. | Business KYC first. 50 calls at once and 2 new calls a second by default. A trial account can ring verified numbers only. |
+| Email | One Amazon SES account and one sending domain. | New accounts start in a sandbox: 200 emails a day, to verified addresses only, until AWS grants production access. |
+| Video | One Jitsi Meet server the office runs. | Bounded by the server's size; the public meet.jit.si service cannot be embedded. |
+| Web chat, walk-ins | Built in. | None. |
+
+Giving each counsellor a private line would add ₹200 a month per number (₹5,000 for 25 seats) and more KYC paperwork, and replies would no longer come from one office identity. The design does not need it.
+
+Two figures above could not be confirmed from a price page: the DLT fee (MSG91 quotes ₹5,000 plus GST per operator; other providers quote about ₹5,900 once) and how many people one 4 GB Jitsi server holds at once.
+
 ## What the DPDP Act adds to the bill
 
 Nothing in licence fees. The Act's safeguards are built in: masking and encryption, access control, an access log kept for at least a year, and erasure on request. What it does require from the office is paperwork and attention: a signed data processing contract with each of the four providers above (they act on the office's instructions and the office stays responsible), a plain-language notice at the point of consent, a named person for requests and complaints, and a breach procedure with a 72-hour report. No rule requires an ordinary office to keep data inside India, but the two servers in section A are in India regions in any case.

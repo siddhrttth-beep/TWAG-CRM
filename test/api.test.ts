@@ -60,7 +60,7 @@ const lastAudit = () => db.get<any>('SELECT * FROM audit ORDER BY seq DESC LIMIT
 
 const desk3 = await newDevice(); // counsellor's desk
 const desk1 = await newDevice(); // manager's desk
-let lead: Device; // registered in the oversight test
+let lead: Device; // registered in the reveal test
 
 /** Registers one more office device with a manager's one-time code and signs someone in on it. */
 async function deskFor(email: string, label: string): Promise<Device> {
@@ -194,14 +194,42 @@ test("a counsellor cannot open another counsellor's student", async () => {
   assert.equal(lastAudit().result, 'blocked');
 });
 
-test('only a manager can reveal a number, with a reason, and it is logged', async () => {
+test('reveals: never a counsellor; a team lead up to the manager\'s daily limit, in their team only; a manager whenever needed; all with a reason, all logged', async () => {
   const id = mine[0].id;
   assert.equal((await call(desk3, 'POST', `/api/students/${id}/reveal`, { field: 'phone', reason: 'I want to call from my phone' })).status, 403);
   assert.equal((await call(desk1, 'POST', `/api/students/${id}/reveal`, { field: 'phone', reason: '' })).status, 400);
   const ok = await call(desk1, 'POST', `/api/students/${id}/reveal`, { field: 'phone', reason: 'Fee refund call requested by parent' });
   assert.equal(ok.status, 200);
   assert.match(ok.json.value, /^5\d{9}$/);
+  assert.equal(ok.json.left, null, 'a manager has no daily count');
   assert.match(lastAudit().detail, /Fee refund call/);
+  for (let i = 0; i < 6; i++) assert.equal((await call(desk1, 'POST', `/api/students/${id}/reveal`, { field: 'phone', reason: 'Parent asked for a call back today' })).status, 200, 'a manager is not stopped by a daily number');
+
+  // A team lead: the manager sets how many a day. Here two.
+  lead = await deskFor('lead@educrm.test', 'Desk 07');
+  assert.equal((await call(desk1, 'POST', '/api/admin/limits', { leadRevealPerDay: 2 })).status, 200);
+  assert.deepEqual((await call(lead, 'GET', `/api/students/${id}`)).json.reveal, { can: true, left: 2 });
+  assert.deepEqual((await call(desk3, 'GET', `/api/students/${id}`)).json.reveal, { can: false, left: 0 });
+  assert.equal((await call(lead, 'POST', `/api/students/${id}/reveal`, { field: 'phone', reason: 'short' })).status, 400, 'a reason is required');
+  const first = await call(lead, 'POST', `/api/students/${id}/reveal`, { field: 'phone', reason: 'Counsellor is away, parent is waiting' });
+  assert.deepEqual([first.status, first.json.left], [200, 1]);
+  assert.equal(lastAudit().role, 'lead');
+  assert.equal((await call(lead, 'POST', `/api/students/${id}/reveal`, { field: 'phone', reason: 'Second call back to the same parent' })).status, 200);
+  const third = await call(lead, 'POST', `/api/students/${id}/reveal`, { field: 'phone', reason: 'Third try on the same day' });
+  assert.equal(third.status, 429);
+  assert.match(lastAudit().detail, /Daily limit of 2 reached/);
+  assert.equal(lastAudit().result, 'blocked');
+  // A student in another team is not theirs to open, so not theirs to reveal.
+  db.run("INSERT INTO users(id,name,email,role,team,pass_hash,status,created_at) VALUES('u_far','Far Counsellor','far@educrm.test','counsellor','South','x','active',?)", Date.now());
+  const far = db.get<any>("SELECT id, owner_id FROM students WHERE owner_id='u_c2' AND phone_enc IS NOT NULL LIMIT 1");
+  db.run("UPDATE students SET owner_id='u_far' WHERE id=?", far.id);
+  assert.equal((await call(lead, 'POST', `/api/students/${far.id}/reveal`, { field: 'phone', reason: 'Not in my team at all' })).status, 403);
+  db.run('UPDATE students SET owner_id=? WHERE id=?', far.owner_id, far.id);
+  db.run("DELETE FROM users WHERE id='u_far'");
+  // Set to nought, a team lead cannot reveal at all.
+  assert.equal((await call(desk1, 'POST', '/api/admin/limits', { leadRevealPerDay: 0 })).status, 200);
+  assert.equal((await call(lead, 'POST', `/api/students/${id}/reveal`, { field: 'phone', reason: 'Limit is nought today' })).status, 429);
+  assert.equal((await call(desk1, 'POST', '/api/admin/limits', { leadRevealPerDay: 5 })).status, 200);
 });
 
 test('one gateway: seven channels land on one student timeline', async () => {
@@ -267,26 +295,35 @@ test('the access log cannot be edited, and its hash chain verifies', async () =>
   assert.equal((await call(desk3, 'GET', '/api/audit')).status, 403, 'counsellors cannot read the log');
 });
 
-test('nobody sets a limit that binds themselves: a manager moves the limits on staff below and nothing else', async () => {
+test('the manager sets every working limit and the office networks, inside bounds no screen can move, and each change is logged', async () => {
   assert.equal((await call(desk3, 'POST', '/api/admin/limits', { viewLimit: 100 })).status, 403, 'a counsellor cannot');
   assert.match(lastAudit().detail, /Role not allowed/);
+  assert.equal((await call(lead, 'POST', '/api/admin/limits', { leadRevealPerDay: 50 })).status, 403, 'a team lead cannot raise their own limit');
   const tooHigh = await call(desk1, 'POST', '/api/admin/limits', { viewLimit: 100000 });
   assert.equal(tooHigh.status, 400, 'no limit can be switched off');
   assert.equal(tooHigh.json.max, 200);
+  for (const out of [{ idleMinutes: 1 }, { pageSize: 1000 }, { leadRevealPerDay: 51 }, { managerViewLimit: 5000 }]) assert.equal((await call(desk1, 'POST', '/api/admin/limits', out)).status, 400, JSON.stringify(out));
   const moved = await call(desk1, 'POST', '/api/admin/limits', { viewLimit: 60, leadViewLimit: 150 });
   assert.deepEqual([moved.status, moved.json.changed], [200, 2]);
   assert.match(lastAudit().detail, /Records a counsellor can open in 10 minutes: 40 → 60 · Records a team lead can open in 10 minutes: 120 → 150/);
-  // What also binds the manager is not adjustable from any screen: the request changes nothing.
-  const own = await call(desk1, 'POST', '/api/admin/limits', { revealPerDay: 20, pageSize: 100, idleMinutes: 240, managerViewLimit: 300 });
-  assert.deepEqual([own.status, own.json.changed], [200, 0]);
+  const rest = await call(desk1, 'POST', '/api/admin/limits', { leadRevealPerDay: 3, pageSize: 30, idleMinutes: 90, managerViewLimit: 200 });
+  assert.deepEqual([rest.status, rest.json.changed], [200, 4]);
+  assert.match(lastAudit().detail, /Rows on a list page: 25 → 30/);
   const seen = (await call(desk1, 'GET', '/api/admin/security')).json.rules;
-  assert.deepEqual([seen.revealPerDay, seen.pageSize, seen.idleMinutes, seen.viewLimit.manager], [5, 25, 60, 120]);
-  assert.deepEqual(seen.adjustable.map((l: any) => [l.key, l.value]), [['viewLimit', 60], ['leadViewLimit', 150]]);
-  assert.equal(seen.fixed.length, 4);
-  assert.equal((await call(desk1, 'GET', '/api/students?page=2')).json.rows.length, 25);
-  assert.equal((await call(desk1, 'POST', '/api/admin/limits', { viewLimit: 40, leadViewLimit: 120 })).status, 200);
-  // The office network is the same: no screen adds one, and a code made in the app never adds one either.
-  assert.equal((await call(desk1, 'POST', '/api/admin/networks', { cidr: '203.0.113.0/24' })).status, 404, 'there is no way to add a network from the app');
+  assert.deepEqual(seen.adjustable.map((l: any) => [l.key, l.value]), [['viewLimit', 60], ['leadViewLimit', 150], ['leadRevealPerDay', 3], ['managerViewLimit', 200], ['pageSize', 30], ['idleMinutes', 90]]);
+  assert.equal((await call(desk1, 'GET', '/api/students?page=2')).json.rows.length, 30);
+  assert.equal((await call(desk1, 'POST', '/api/admin/limits', { viewLimit: 40, leadViewLimit: 120, leadRevealPerDay: 5, pageSize: 25, idleMinutes: 60, managerViewLimit: 120 })).json.changed, 6);
+  // Office networks: the manager adds one for a new line or a second site, and nothing wider than an office.
+  assert.equal((await call(desk3, 'POST', '/api/admin/networks', { cidr: '203.0.113.0/24' })).status, 403);
+  assert.equal((await call(desk1, 'POST', '/api/admin/networks', { cidr: 'not a network' })).status, 400);
+  const wide = await call(desk1, 'POST', '/api/admin/networks', { cidr: '10.0.0.0/8' });
+  assert.deepEqual([wide.status, wide.json.error], [400, 'network_too_wide']);
+  assert.equal((await call(desk1, 'POST', '/api/admin/networks', { cidr: '203.0.113.0/24', label: 'Second line' })).status, 200);
+  assert.deepEqual([lastAudit().action, lastAudit().detail], ['network.add', '203.0.113.0/24 · Second line']);
+  assert.equal((await call(desk1, 'POST', '/api/admin/networks', { cidr: '203.0.113.0/24' })).status, 409);
+  assert.ok((await call(desk1, 'GET', '/api/admin/security')).json.networks.some((n: any) => n.cidr === '203.0.113.0/24' && n.label === 'Second line'));
+  assert.equal((await call(desk1, 'POST', '/api/admin/networks/remove', { cidr: '203.0.113.0/24' })).status, 200);
+  // A device code made in the app still never adds a network by itself.
   await call(desk1, 'POST', '/api/admin/codes', { label: 'Tries to add a network', addsNetwork: true });
   assert.equal(db.get<any>("SELECT adds_network FROM enrol_codes WHERE label='Tries to add a network'").adds_network, 0);
 });
@@ -334,6 +371,17 @@ test('staff are managed only by someone of a higher rank; a deactivated account 
   assert.equal((await call(nitin, 'POST', '/api/auth/login', { email: 'nitin@educrm.test', password: on.json.password })).status, 200);
   assert.equal((await call(desk1, 'PATCH', `/api/staff/${add.json.id}`, { status: 'off' })).status, 200);
   assert.equal((await call(desk1, 'POST', '/api/staff/u_lead/password', {})).status, 409, 'sample sign-ins stay as they are in demo mode');
+  assert.equal((await call(desk1, 'PATCH', '/api/staff/u_lead', { role: 'counsellor' })).status, 409, 'nor can a sample account change role');
+  // Details are another matter: a manager edits a team lead's, and their own.
+  const edit = await call(desk1, 'PATCH', '/api/staff/u_lead', { name: 'Anita Kapoor', role: 'lead', team: 'North', desk: 'Desk 08', courses: 'BBA, MBA, B.Com' });
+  assert.deepEqual([edit.status, edit.json.changed], [200, ['desk', 'courses']]);
+  const me = await call(desk1, 'PATCH', '/api/staff/u_manager', { name: 'Priya Menon', role: 'manager', desk: 'Cabin 2' });
+  assert.deepEqual([me.status, me.json.changed], [200, ['desk']]);
+  assert.equal((await call(desk1, 'PATCH', '/api/staff/u_manager', { role: 'counsellor' })).status, 403, 'a manager cannot change their own role');
+  const flags = (await call(desk1, 'GET', '/api/staff')).json.rows;
+  assert.deepEqual(['u_manager', 'u_lead'].map((x) => { const r = flags.find((f: any) => f.id === x); return [r.canEdit, r.canManage]; }), [[true, false], [true, false]]);
+  await call(desk1, 'PATCH', '/api/staff/u_lead', { desk: 'Desk 07', courses: 'BBA, MBA' });
+  await call(desk1, 'PATCH', '/api/staff/u_manager', { desk: 'Desk 01' });
 });
 
 test('a student carries the college asked about and the college advised; either one finds them', async () => {
@@ -620,7 +668,7 @@ test('the access log chain is keyed: an entry cannot be re-hashed without the au
   assert.equal(auditLog.verifyChain().ok, true);
 });
 
-test('a manager can only tighten the office network, and a team lead oversees their team and the people above them, no one else', async () => {
+test('a team lead oversees their team and the people above them, no one else', async () => {
   const net = await import('../server/net.ts');
   for (const wide of ['0.0.0.0/0', '10.0.0.0/8', '::/0', '2001:db8::/32']) assert.equal(net.tooWide(wide), true, wide);
   db.run("INSERT INTO networks(cidr,label,added_by,added_at) VALUES('172.20.0.0/16','Annexe','u_manager',?)", Date.now());
@@ -629,7 +677,6 @@ test('a manager can only tighten the office network, and a team lead oversees th
   assert.equal((await call(desk1, 'POST', '/api/admin/networks/remove', { cidr: '172.20.0.0/16' })).status, 200);
   assert.equal((await call(desk1, 'POST', '/api/admin/networks/remove', { cidr: '172.20.0.0/16' })).status, 404);
 
-  lead = await deskFor('lead@educrm.test', 'Desk 07');
   const log = await call(lead, 'GET', '/api/audit?days=1&action=network');
   assert.equal(log.status, 200);
   assert.ok(log.json.rows.some((r: any) => r.role === 'manager' && r.action === 'network.remove'), 'a manager\'s changes are visible to a lead');
@@ -684,6 +731,49 @@ test('a signed request must carry a real millisecond timestamp', async () => {
     assert.equal(r.status, 403, `timestamp "${ts}"`);
   }
   assert.equal((await call(desk1, 'GET', '/api/me')).status, 200);
+});
+
+test('colleges: nothing is built in; any role adds one by typing it, and a manager can add them ahead of time', async () => {
+  const cat = await import('../server/catalog.ts');
+  assert.deepEqual(cat.offeredColleges(), []);
+  const onFile = new Set(db.all<any>('SELECT college v FROM students WHERE college IS NOT NULL UNION SELECT college_advised v FROM students WHERE college_advised IS NOT NULL').map((r: any) => r.v.toLowerCase()));
+  cat.forgetCatalog();
+  assert.ok(cat.collegeList().every((c: string) => onFile.has(c.toLowerCase())), 'the list is only what is on a record');
+  assert.equal((await call(desk3, 'POST', '/api/admin/colleges', { name: 'Malwa Institute of Management' })).status, 403);
+  const add = await call(desk1, 'POST', '/api/admin/colleges', { name: '  Malwa  Institute of Management ' });
+  assert.equal(add.status, 200);
+  assert.ok(add.json.colleges.includes('Malwa Institute of Management'));
+  assert.match(lastAudit().detail, /College added to the list: Malwa Institute of Management/);
+  assert.equal((await call(desk1, 'POST', '/api/admin/colleges', { name: 'malwa institute of management' })).status, 409);
+  assert.ok((await call(desk3, 'GET', '/api/students')).json.colleges.includes('Malwa Institute of Management'), 'a counsellor can now pick it');
+  // Someone types a college that is on no list: it is kept, and offered to everyone after that.
+  const typed = await call(lead, 'POST', '/api/students', { name: 'College Typer', phone: '5559913377', college: 'Konkan Coast College', source: 'Walk-in', consent: true });
+  assert.equal(typed.status, 200, typed.text);
+  assert.ok((await call(desk1, 'GET', '/api/students')).json.colleges.includes('Konkan Coast College'));
+  assert.equal((await call(desk1, 'POST', '/api/admin/colleges', { name: 'Malwa Institute of Management', remove: true })).status, 200);
+  assert.ok(!(await call(desk1, 'GET', '/api/students')).json.colleges.includes('Malwa Institute of Management'));
+});
+
+test('the overview gives each role counts in its own scope, and nothing that names a student', async () => {
+  const mineOnly = await call(desk3, 'GET', '/api/overview');
+  const team = await call(lead, 'GET', '/api/overview');
+  const office = await call(desk1, 'GET', '/api/overview');
+  assert.deepEqual([mineOnly.status, team.status, office.status], [200, 200, 200]);
+  const total = (o: any) => o.json.stages.reduce((n: number, s: any) => n + s.n, 0);
+  assert.equal(total(mineOnly), db.get<any>("SELECT COUNT(*) n FROM students WHERE owner_id='u_c1' AND lost_at IS NULL").n);
+  assert.equal(total(office), db.get<any>('SELECT COUNT(*) n FROM students WHERE lost_at IS NULL').n);
+  assert.ok(total(mineOnly) < total(team) && total(team) <= total(office));
+  assert.deepEqual(office.json.stages.map((s: any) => s.stage), ['New', 'Contacted', 'Counselled', 'Applied', 'Offer', 'Enrolled']);
+  assert.equal(office.json.days.length, 14);
+  assert.equal(office.json.channels.length, 7);
+  assert.equal(mineOnly.json.people, undefined);
+  assert.equal(mineOnly.json.security, undefined);
+  assert.ok(team.json.people.length > 0 && team.json.people.length <= office.json.people.length);
+  assert.equal(team.json.security.devices, null);
+  assert.ok(office.json.security.devices >= 2);
+  assert.ok(office.json.security.blocked >= team.json.security.blocked);
+  const name = db.get<any>("SELECT name FROM students WHERE owner_id='u_c1' LIMIT 1").name;
+  assert.ok(!mineOnly.text.includes(name) && !/5\d{9}/.test(office.text.replace(/"day":\d+/g, '')), 'counts only');
 });
 
 test('a request line that cannot be parsed gets a 400 and the server keeps serving', async () => {

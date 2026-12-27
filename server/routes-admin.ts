@@ -1,7 +1,7 @@
 // People, setup and the public booking page.
 import { audit } from './audit.ts';
 import { autoAssign } from './allocate.ts';
-import { collegeList, courseList, forgetCatalog, knownCollege, knownCourse } from './catalog.ts';
+import { collegeList, courseList, forgetCatalog, knownCollege, knownCourse, offeredColleges, setOfferedColleges } from './catalog.ts';
 import { config } from './config.ts';
 import { hashPassword, newId, normEmail, normPhone, token } from './crypto.ts';
 import { all, get, run, setSetting, setting, tx } from './db.ts';
@@ -19,9 +19,10 @@ const str = (v: unknown, max = 200) => (typeof v === 'string' ? v.trim().slice(0
 const ADMINS: Role[] = ['manager'];
 
 // ── Staff ────────────────────────────────────────────────────────────────────────────────────────────────────────
-// One rule decides everything here: an account can be created or changed only by someone of a higher rank, so a
-// manager manages team leads and counsellors. Manager accounts are created where the server is installed, never in
-// the app; a manager can switch another manager's account off (someone has left) and nothing else, and never their own.
+// A manager manages team leads and counsellors: adds them, edits their details, changes their role, resets a
+// password, switches an account off. A manager also edits their own name, team and desk. Manager accounts are created
+// where the server is installed, never in the app; a manager can switch another manager's account off (someone has
+// left) and nothing else, and can never change their own role or switch themselves off.
 const below = (actor: User, role: string) => RANK[role as Role] !== undefined && RANK[role as Role] < RANK[actor.role];
 const tempPassword = () => `Edu-${token().replace(/[^A-Za-z0-9]/g, '').slice(0, 10)}`;
 const courses = (v: unknown) => JSON.stringify((Array.isArray(v) ? v : String(v || '').split(',')).map((c) => str(c, 30)).filter(Boolean).slice(0, 12));
@@ -36,7 +37,7 @@ on('GET', '/api/staff', { roles: ADMINS }, (req) => {
             (SELECT last_at FROM attendance a WHERE a.user_id=u.id AND a.day=?) lastAt,
             (SELECT COUNT(*) FROM attendance a WHERE a.user_id=u.id AND a.day>=?) days
        FROM users u ORDER BY CASE u.role WHEN 'manager' THEN 1 WHEN 'lead' THEN 2 ELSE 3 END, u.name`, today, today, monthStart)
-    .map((r) => ({ ...r, courses: JSON.parse(r.courses || '[]'), canManage: below(req.user, r.role) && !locked(r), canSwitchOff: peer(req.user, r) && !locked(r) && r.status !== 'off', sample: locked(r) }));
+    .map((r) => ({ ...r, courses: JSON.parse(r.courses || '[]'), canEdit: below(req.user, r.role) || r.id === req.user.id, canManage: below(req.user, r.role) && !locked(r), canSwitchOff: peer(req.user, r) && !locked(r) && r.status !== 'off', sample: locked(r) }));
   // Working days so far this month, Monday to Saturday. A Sunday counts only when it is today and someone is in.
   const inToday = rows.some((r) => r.inAt);
   let workdays = 0;
@@ -65,23 +66,27 @@ on('POST', '/api/staff', { roles: ADMINS }, (req) => {
   return { id, password }; // shown once; only its hash is stored
 });
 
-// In the public demo the three sign-in accounts stay as they are, so one reviewer cannot lock the next one out.
+// In the public demo the three sign-in accounts keep their role, password and status, so one reviewer cannot lock the
+// next one out. Their name, team, desk and courses can still be edited.
 const SAMPLE_LOGINS = new Set(['manager', 'lead', 'counsellor'].map((r) => `${r}@educrm.test`));
 const locked = (u: { id: string; email: string }) => config.demo && SAMPLE_LOGINS.has(u.email) && STAFF.some((s) => s[0] === u.id);
 /** Another manager's account: it can be switched off by a fellow manager, and that is all. */
 const peer = (actor: User, u: { id: string; role: string }) => u.role === 'manager' && actor.role === 'manager' && u.id !== actor.id;
-const target = (req: { params: Record<string, string>; user: User; body?: any }, peerOff = false) => {
+const DETAILS = ['name', 'team', 'desk', 'courses'];
+/** The account a request is about. `details` is true when it only touches the name, team, desk or courses. */
+const target = (req: { params: Record<string, string>; user: User; body?: any }, details: boolean, peerOff = false) => {
   const u = get<User>('SELECT * FROM users WHERE id=?', req.params.id);
   if (!u) throw new HttpError(404, 'not_found');
   const onlyOff = peerOff && peer(req.user, u) && Object.keys(req.body || {}).every((k) => k === 'status') && req.body?.status === 'off';
-  if (!below(req.user, u.role) && !onlyOff) throw new HttpError(403, 'rank');
-  if (locked(u)) throw new HttpError(409, 'demo_account');
+  const self = u.id === req.user.id;
+  if (self ? !details : !below(req.user, u.role) && !onlyOff) throw new HttpError(403, self ? 'own_account' : 'rank');
+  if (locked(u) && !details) throw new HttpError(409, 'demo_account');
   return u;
 };
 
 on('PATCH', '/api/staff/:id', { roles: ADMINS }, (req) => {
-  const u = target(req, true);
-  const b = req.body;
+  const b = req.body || {};
+  const u = target(req, Object.keys(b).every((k) => DETAILS.includes(k) || (k === 'role' && b.role === get<User>('SELECT role FROM users WHERE id=?', req.params.id)?.role)), true);
   const changed: string[] = [];
   const set = (col: string, value: string | null, label: string) => { if (value !== ((u as any)[col] ?? null)) { run(`UPDATE users SET ${col}=? WHERE id=?`, value, u.id); changed.push(label); } };
   // Refusals come before the first write, so a request that is turned away changes nothing.
@@ -123,7 +128,7 @@ on('PATCH', '/api/staff/:id', { roles: ADMINS }, (req) => {
 });
 
 on('POST', '/api/staff/:id/password', { roles: ADMINS }, (req) => {
-  const u = target(req);
+  const u = target(req, false);
   const password = tempPassword();
   run('UPDATE users SET pass_hash=? WHERE id=?', hashPassword(password), u.id);
   run('DELETE FROM sessions WHERE user_id=?', u.id);
@@ -161,10 +166,28 @@ on('GET', '/api/admin/setup', { roles: ADMINS }, (req) => {
       { id: 'channels', label: 'Channels connected', done: channels.every((c) => c.ready), detail: `${channels.filter((c) => c.ready).length} of ${channels.length} ready`, go: '' },
       { id: 'site', label: 'Website links shared', done: setting('site_linked', '') === '1', detail: 'Web chat and booking page', go: '' },
     ],
-    channels, colleges: collegeList().length, courses: courseList().length,
+    channels, colleges: collegeList(), offered: offeredColleges(), courses: courseList().length,
     links: { chat: `${origin}/chat.html`, book: `${origin}/book.html` },
     siteLinked: setting('site_linked', '') === '1', canConfirm: true,
   };
+});
+// Colleges the office counsels for. Any role adds one by typing it on a form; here a manager adds them ahead of time,
+// or takes one of those back. A college that is already on a student's record stays in the list.
+on('POST', '/api/admin/colleges', { roles: ADMINS }, (req) => {
+  const name = str(req.body.name, 60).replace(/\s+/g, ' ').trim();
+  if (name.length < 2) throw new HttpError(400, 'name_required');
+  const now = offeredColleges();
+  const same = (c: string) => c.toLowerCase() === name.toLowerCase();
+  if (req.body.remove) {
+    if (!now.some(same)) throw new HttpError(404, 'not_found');
+    setOfferedColleges(now.filter((c) => !same(c)));
+  } else {
+    if (collegeList().some(same)) throw new HttpError(409, 'college_exists');
+    if (now.length >= 200) throw new HttpError(400, 'bad_limit');
+    setOfferedColleges([...now, name]);
+  }
+  audit(req.ctx, 'settings.change', { detail: `College ${req.body.remove ? 'removed from' : 'added to'} the list: ${name}` });
+  return { colleges: collegeList(), offered: offeredColleges() };
 });
 on('POST', '/api/admin/setup/site', { roles: ADMINS }, (req) => {
   setSetting('site_linked', req.body.done ? '1' : '0');

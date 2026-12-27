@@ -29,7 +29,7 @@ About 400 spoken words. Record the screen at 1920×1080 with the browser at 100%
 
 Sign in as **Manager** in window B, open a student, click the lock beside the phone number and give a reason. The number shows for 20 seconds and the reveal appears in the access log. Then open **Settings** and press **Revoke** on `Desk 03`: window A is locked out on its next click.
 
-Still as **Manager**: in **Settings**, change how many records a counsellor may open (the limits that bind managers are marked fixed at install). In **Team**, open the **Staff** tab to add a counsellor. As **Counsellor**, open **Today**, then the **Walk-ins** tab, to register a visitor and mark a booked one as arrived.
+Still as **Manager**: in **Settings**, change how many records a counsellor may open, or how many contacts a team lead may reveal in a day; each change lands in the access log. In **Team**, open the **Staff** tab to add a counsellor. As **Counsellor**, open **Today**, then the **Walk-ins** tab, to register a visitor and mark a booked one as arrived.
 
 ## What to say if asked
 

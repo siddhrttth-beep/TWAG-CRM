@@ -6,8 +6,8 @@ import { newId, redactDeep, sameSecret, sha256, token, unseal } from './crypto.t
 import { all, get, run, setSetting, setting } from './db.ts';
 import { adapters, channelHealth, receive } from './gateway.ts';
 import { on, STREAM, type Req } from './http.ts';
-import { FIXED_LIMITS, LIMIT_BOUNDS, LIMIT_KEYS, limits, setLimit, type LimitKey } from './limits.ts';
-import { clientIp, forgetCidrs, inCidr, officeCidrs } from './net.ts';
+import { LIMIT_BOUNDS, LIMIT_KEYS, limits, setLimit, type LimitKey } from './limits.ts';
+import { clientIp, forgetCidrs, inCidr, networkOf, officeCidrs, tooWide, validCidr } from './net.ts';
 import { forgetDeviceKey } from './perimeter.ts';
 import { openAlerts, rateLimit, resumeUser } from './policy.ts';
 import { auditOnce, DAY, dayStart, load } from './routes-core.ts';
@@ -227,14 +227,13 @@ const rules = () => {
   const l = limits();
   return {
     viewLimit: { counsellor: l.viewLimit, lead: l.leadViewLimit, manager: l.managerViewLimit }, viewWindowMinutes: config.viewWindowMs / 60_000,
-    pageSize: l.pageSize, revealPerDay: l.revealPerDay, idleMinutes: l.idleMinutes,
-    adjustable: LIMIT_KEYS.map((key) => ({ key, ...LIMIT_BOUNDS[key], value: l[key] })), fixed: FIXED_LIMITS(),
+    pageSize: l.pageSize, leadRevealPerDay: l.leadRevealPerDay, idleMinutes: l.idleMinutes,
+    adjustable: LIMIT_KEYS.map((key) => ({ key, ...LIMIT_BOUNDS[key], value: l[key] })),
   };
 };
 
-// A manager moves only the limits on counsellors and team leads, inside fixed bounds. Whatever also binds the manager
-// (contact reveals, rows per page, idle sign-out, office networks) is fixed at install, so nobody sets a limit on
-// themselves. Every change is written to the access log with the old and new value, where team leads can read it.
+// The manager sets every working limit, inside bounds that no screen can move. Every change is written to the access
+// log with the old and new value, where team leads can read it.
 on('POST', '/api/admin/limits', { roles: [...ADMINS] }, (req) => {
   const now = limits();
   const next: [LimitKey, number][] = [];
@@ -254,13 +253,14 @@ on('POST', '/api/admin/limits', { roles: [...ADMINS] }, (req) => {
 /** True when this network is the only one that lets the caller in, so taking it away would lock them out. */
 const onlyCover = (ip: string, cidr: string) => inCidr(ip, cidr) && !officeCidrs().some((c) => c !== cidr && inCidr(ip, c));
 
-// ── Security settings. Managers run the devices day to day; the office networks are fixed at install. ──
+// ── Security settings. The manager runs the office perimeter: its devices, its networks and the limits inside it. ──
 on('GET', '/api/admin/security', { roles: [...ADMINS] }, (req) => ({
   devices: all<any>('SELECT id,label,status,enrolled_at enrolledAt,last_seen_at lastSeenAt,user_agent userAgent FROM devices ORDER BY enrolled_at DESC'),
   networks: [...config.officeCidrs.map((cidr) => ({ cidr, label: 'Set in configuration', fixed: true })), ...all<any>('SELECT cidr,label,added_at addedAt FROM networks ORDER BY added_at').map((n) => ({ ...n, yours: onlyCover(req.ctx.ip, n.cidr) }))],
   codes: all<any>('SELECT label,created_at createdAt,expires_at expiresAt,uses_left usesLeft,adds_network addsNetwork FROM enrol_codes ORDER BY created_at DESC'),
   rules: rules(),
   thisDevice: req.ctx.device!.id,
+  thisNetwork: networkOf(req.ctx.ip),
 }));
 
 on('POST', '/api/admin/codes', { roles: [...ADMINS] }, (req) => {
@@ -284,8 +284,21 @@ on('POST', '/api/admin/devices/:id/revoke', { roles: [...ADMINS] }, (req) => {
   audit(req.ctx, 'device.revoke', { type: 'device', id: d.id, name: d.label });
 });
 
-// Office networks are set where the server is installed (EDUCRM_OFFICE_CIDRS, or the first device's code). No screen
-// adds one: a manager is bound by the network like everyone else. A manager can only take one away, which tightens it.
+// Office networks. The first ones are set where the server is installed (EDUCRM_OFFICE_CIDRS, or the first device's
+// code). After that the manager adds a network when the office gets a new line or a second site, and removes one that
+// is no longer used. A range wider than an office (more than a /16) is refused, and every change is in the access log.
+on('POST', '/api/admin/networks', { roles: [...ADMINS] }, (req) => {
+  const cidr = str(req.body.cidr, 50).replace(/\s/g, '');
+  const label = str(req.body.label, 40) || 'Added by a manager';
+  if (!validCidr(cidr)) throw new HttpError(400, 'bad_network');
+  if (tooWide(cidr)) throw new HttpError(400, 'network_too_wide');
+  if (officeCidrs().includes(cidr)) throw new HttpError(409, 'network_exists');
+  rateLimit(`net:${req.user.id}`, 10, 3_600_000);
+  run('INSERT INTO networks(cidr,label,added_by,added_at) VALUES(?,?,?,?)', cidr, label, req.user.id, Date.now());
+  forgetCidrs();
+  audit(req.ctx, 'network.add', { detail: `${cidr} · ${label}` });
+});
+
 on('POST', '/api/admin/networks/remove', { roles: [...ADMINS] }, (req) => {
   const cidr = str(req.body.cidr, 50);
   if (!get('SELECT 1 FROM networks WHERE cidr=?', cidr)) throw new HttpError(404, 'not_found');

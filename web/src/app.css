@@ -274,7 +274,98 @@ a.plain:hover b{text-decoration:underline}
 .tbl.wide .cell-id b,.tbl.wide .cell-id small,.tbl td.next{overflow:hidden;text-overflow:ellipsis}
 .tbl td.next{max-width:190px}
 @media(min-width:1500px){.tbl.wide .cell-id>span{max-width:340px}.tbl td.next{max-width:260px}}
-.row.office{grid-template-columns:28px minmax(0,190px) minmax(0,1fr) 120px 76px}
+.row.office{grid-template-columns:28px minmax(0,190px) minmax(0,1fr) 120px minmax(76px,auto)}
 .row.office .when{text-align:right}
 .row .by{font-size:13px;color:var(--text-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .row .by.none{color:var(--peach-ink)}
+
+/* Overview: a few numbers and four small charts. Colour follows what the chart is about: stage colours for the pipeline,
+   channel colours for channels, the Students blue for enquiries and the Team green for workload. Every mark is labelled,
+   so colour is never the only way to tell two apart. */
+.figures>a{display:flex;flex-direction:column;gap:2px;padding:14px 16px;color:inherit;text-decoration:none;min-width:0}
+.figures>a+a{border-left:1px solid var(--line)}
+.figures>a:hover{background:var(--hover)}.card.figures{overflow:hidden}
+.figures small.soon{color:var(--peach-ink)}.figures small.late{color:var(--coral-ink)}
+.figures.three{grid-template-columns:repeat(3,minmax(0,1fr))}
+.cols2.one{grid-template-columns:minmax(0,1fr)}
+[data-tip]{position:relative}
+[data-tip]:hover::after,[data-tip]:focus-visible::after{content:attr(data-tip);position:absolute;left:50%;bottom:calc(100% + 6px);transform:translateX(-50%);z-index:5;white-space:nowrap;padding:5px 8px;border-radius:6px;
+  background:var(--text);color:#fff;font:500 12px/16px var(--body);pointer-events:none}
+.hbar[data-tip]:hover::after{left:auto;right:0;transform:none;bottom:calc(100% + 2px)}
+.colchart{display:flex;align-items:flex-end;gap:2px;height:132px}
+.colchart .col{flex:1 1 0;min-width:0;height:100%;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;color:inherit;text-decoration:none}
+.colchart .col b{font:600 12px/16px var(--body);font-variant-numeric:tabular-nums;color:var(--text-2);margin-bottom:3px}
+.colchart .col i{display:block;width:100%;max-width:30px;min-height:2px;border-radius:4px 4px 0 0;background:var(--blue-mid)}
+.colchart .col:hover i{filter:brightness(.92)}
+.colchart.stages{gap:10px}.colchart.stages .col i{max-width:64px;background:var(--st-mid)}.colchart.stages .col b{color:var(--text)}
+.colchart .col:first-child[data-tip]:hover::after{left:0;transform:none}.colchart .col:last-child[data-tip]:hover::after{left:auto;right:0;transform:none}
+.colaxis{display:flex;justify-content:space-between;gap:10px;border-top:1px solid var(--line);padding-top:6px;font-size:12px;line-height:16px;color:var(--text-3)}
+.colaxis.stages span{flex:1 1 0;min-width:0;text-align:center;color:var(--text-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hbars{display:flex;flex-direction:column;gap:9px}
+.hbar{display:grid;grid-template-columns:118px minmax(0,1fr) 30px;align-items:center;gap:10px;font-size:13px;line-height:20px;color:inherit;text-decoration:none}
+.hbars.people .hbar{grid-template-columns:118px minmax(0,1fr) 30px 70px}
+.hbar .name{display:flex;align-items:center;gap:8px;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--text-2)}
+.hbar .track{height:8px;border-radius:4px;background:var(--fill);overflow:hidden}
+.hbar .track i{display:block;height:100%;min-width:2px;border-radius:0 4px 4px 0;background:var(--mint-mid)}
+.hbar b{font-weight:600;font-variant-numeric:tabular-nums;text-align:right}
+.hbar small{font-size:12px;color:var(--text-3);white-space:nowrap}.hbar small.soon{color:var(--peach-ink)}
+a.hbar:hover .name{color:var(--text)}
+.rules dd small{margin-left:8px;font-size:12px;font-weight:400;color:var(--text-3)}
+.tags{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}
+.tag{display:inline-flex;align-items:center;gap:4px;min-height:26px;padding:2px 10px;border-radius:7px;background:var(--fill);font-size:13px;color:var(--text-2)}
+.tag button{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;margin-right:-6px;border:0;border-radius:5px;background:none;color:var(--text-3);cursor:pointer}
+.tag button:hover{background:var(--line-2);color:var(--text)}.tag button .ic{width:13px;height:13px}
+.add-row{display:flex;gap:8px}.add-row .input{flex:1;min-width:0;height:30px}
+@media(max-width:1020px){.figures>a:nth-child(3){border-left:0}.figures>a:nth-child(n+3){border-top:1px solid var(--line)}.figures.three{grid-template-columns:minmax(0,1fr)}.figures.three>a+a{border-left:0;border-top:1px solid var(--line)}}
+.overview .cols2{align-items:stretch}
+.overview .cols2>.card{display:flex;flex-direction:column}.overview .cols2>.card>.card-b{flex:1;display:flex;flex-direction:column;justify-content:flex-end}
+.overview .colchart{flex:1;min-height:132px;height:auto}
+.overview .hbars{flex:1;justify-content:space-between}
+.card-h>span{white-space:nowrap;flex:none}
+.colaxis.stages em{font-style:normal}
+@media(max-width:640px){
+  .colaxis.stages em{display:none}.colaxis.stages span::before{content:attr(data-short)}
+  .colchart.stages{gap:6px}
+  .hbar,.hbars.people .hbar{grid-template-columns:96px minmax(0,1fr) 28px}.hbars.people .hbar small{display:none}
+}
+
+/* Tablets and phones. Below 1020px the page scrolls as one document and the menu rail stays in view; below 640px every
+   row is rebuilt for a narrow column instead of being squeezed. */
+.li>div{min-width:0}
+.checklist .li small,.li.link-row small{white-space:normal;display:block}
+@media(max-width:1020px){
+  .side{position:sticky;top:0;height:100vh;height:100dvh;align-self:start}
+  .split.wide{grid-template-columns:minmax(0,1fr)}
+  .head{flex-wrap:wrap;row-gap:10px}
+  .tabs{overflow-x:auto}
+}
+@media(max-width:640px){
+  .view{padding:14px 12px 20px;gap:12px}
+  .main>.tabs{padding:0 12px;gap:18px}
+  .head h1{min-width:0}
+  .card-h{flex-wrap:wrap;row-gap:2px}
+  .li small{white-space:normal}
+  /* queue and follow-up rows: name and time on the first line, the message and its owner underneath */
+  .row,.row.office{grid-template-columns:28px minmax(0,1fr) auto;gap:2px 10px;padding:10px 12px}
+  .row>.avatar{grid-column:1;grid-row:1 / span 3;align-self:start;margin-top:2px}
+  .row .who{grid-column:2;grid-row:1}
+  .row .when{grid-column:3;grid-row:1;align-self:start}
+  .row .what{grid-column:2 / -1;grid-row:2}
+  .row .by{grid-column:2 / -1;grid-row:3;font-size:12px}
+  /* number tiles: two to a line, whatever the count */
+  .figures,.figures.five,.figures.three{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .figures>*,.figures.five>*{border-left:0!important;border-top:0!important;padding:12px}
+  .figures>*:nth-child(even){border-left:1px solid var(--line)!important}
+  .figures>*:nth-child(n+3){border-top:1px solid var(--line)!important}
+  .figures b{font-size:20px;line-height:28px}
+  /* calendar: six day columns still fit when the weekday sits above the date */
+  .week-h,.grid{grid-template-columns:38px repeat(6,minmax(0,1fr))}
+  .week-h div{display:flex;flex-direction:column;align-items:center;gap:2px;padding:8px 0;font-size:11px;line-height:14px}
+  .week-h b{margin-left:0;font-size:13px;line-height:18px}
+  .hours div{padding-right:5px;font-size:10px}.hours .t{padding-right:5px}
+  .evt{left:1px;right:2px;padding:0 3px;border-left-width:2px}.evt .ic{display:none}
+  /* student record: the reply bar wraps instead of pushing its last button off the card */
+  .composer .bar{flex-wrap:wrap;row-gap:4px}
+  .dialog{max-height:calc(100dvh - 24px)}
+  .colchart.stages{gap:4px}.colaxis.stages{gap:4px;font-size:11px}
+}

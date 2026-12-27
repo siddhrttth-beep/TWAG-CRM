@@ -1,18 +1,22 @@
-import { ArrowUpRight, Check, Copy } from 'lucide-react';
+import { ArrowUpRight, Check, Copy, Plus, X } from 'lucide-react';
+import { useState, type FormEvent } from 'react';
 import { api, explain, useData } from '../lib/api';
 import { ChannelIcon, cx, toast } from '../lib/ui';
 
 type Step = { id: string; label: string; done: boolean; detail: string; go: string };
 type Channel = { channel: string; label: string; provider: string; mode: string; today: number; ready: boolean; needs: string };
-type Data = { steps: Step[]; channels: Channel[]; links: { chat: string; book: string }; siteLinked: boolean };
+type Data = { steps: Step[]; channels: Channel[]; colleges: string[]; offered: string[]; links: { chat: string; book: string }; siteLinked: boolean };
 
 /** What is in place and what is still to do before the office goes live. Every line is read from the system's real state. */
 export function Setup() {
   const { data, reload } = useData<Data>('/api/admin/setup');
+  const [college, setCollege] = useState('');
   if (!data) return <section className="view" />;
   const done = data.steps.filter((s) => s.done).length;
   const copy = (text: string) => navigator.clipboard?.writeText(text).then(() => toast('Link copied.'), () => toast('Select the link and copy it.'));
   const confirmSite = () => api('POST', '/api/admin/setup/site', { done: !data.siteLinked }).then(reload, (e) => toast(explain(e)));
+  const addCollege = (e: FormEvent) => { e.preventDefault(); api('POST', '/api/admin/colleges', { name: college }).then(() => { setCollege(''); toast('College added.'); reload(); }, (err) => toast(explain(err))); };
+  const removeCollege = (name: string) => api('POST', '/api/admin/colleges', { name, remove: true }).then(reload, (err) => toast(explain(err)));
   const links: [string, string, string][] = [['Web chat', 'Visitors message a counsellor from the website', data.links.chat], ['Booking page', 'Visitors pick a free time for a call, video session or campus visit', data.links.book]];
 
   return (
@@ -41,6 +45,7 @@ export function Setup() {
             ))}</div>
           </div>
         </div>
+        <div className="stack">
         <div className="card">
           <div className="card-h">Channels</div>
           <div className="list">{data.channels.map((c) => (
@@ -50,6 +55,19 @@ export function Setup() {
               <span className={cx('state', !c.ready && 'soon')}><span className={cx('dot', c.ready ? 'mint' : 'peach')} />{c.ready ? 'Ready' : c.channel === 'video' ? 'Public server' : 'Test mode'}</span>
             </div>
           ))}</div>
+        </div>
+        <div className="card">
+          <div className="card-h">Colleges <span>{data.colleges.length}</span></div>
+          <div className="card-b">
+            {data.colleges.length > 0 && <div className="tags">{data.colleges.map((c) => (
+              <span className="tag" key={c}>{c}{data.offered.includes(c) && <button type="button" aria-label={`Remove ${c}`} title="Remove" onClick={() => removeCollege(c)}><X className="ic" /></button>}</span>
+            ))}</div>}
+            <form className="add-row" onSubmit={addCollege}>
+              <input className="input" value={college} onChange={(e) => setCollege(e.target.value)} placeholder="Add a college" aria-label="College name" minLength={2} maxLength={60} required />
+              <button className="btn sm"><Plus className="ic" />Add</button>
+            </form>
+          </div>
+        </div>
         </div>
       </div>
     </section>

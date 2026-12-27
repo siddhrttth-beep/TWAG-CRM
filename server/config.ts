@@ -47,7 +47,7 @@ export const config = {
   pageSize: bounded('EDUCRM_PAGE_SIZE', 25, 10, 100),
   viewLimit: { counsellor: 40, lead: 120, manager: bounded('EDUCRM_MANAGER_VIEW_LIMIT', 120, 20, 300) } as Record<string, number>,
   viewWindowMs: 10 * 60_000,
-  revealPerDay: bounded('EDUCRM_REVEAL_PER_DAY', 5, 0, 20),
+  revealPerDay: bounded('EDUCRM_REVEAL_PER_DAY', 5, 0, 50), // where a team lead's daily reveal limit starts
   sessionMs: 12 * 3_600_000,
   idleMs: bounded('EDUCRM_IDLE_MINUTES', 60, 5, 240) * 60_000,
 };

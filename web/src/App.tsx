@@ -1,4 +1,4 @@
-import { Calendar as CalendarIcon, Columns3, FlaskConical, GraduationCap, LogOut, Search, Settings, ShieldCheck, Sun, Users } from 'lucide-react';
+import { Calendar as CalendarIcon, Columns3, FlaskConical, GraduationCap, LayoutDashboard, LogOut, Search, Settings, ShieldCheck, Sun, Users } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, ApiError, getDevice, onLockout, openStream, syncClock, useData } from './lib/api';
 import { ROLE } from './lib/fmt';
@@ -7,6 +7,7 @@ import { AccessLog } from './pages/AccessLog';
 import { Calendar } from './pages/Calendar';
 import { Devices } from './pages/Devices';
 import { Gate, Paused, SignIn, type GateInfo } from './pages/Gate';
+import { Overview } from './pages/Overview';
 import { Palette } from './pages/Palette';
 import { Pipeline } from './pages/Pipeline';
 import { Setup } from './pages/Setup';
@@ -21,12 +22,14 @@ import { WalkIns } from './pages/WalkIns';
 export type Me = { id: string; name: string; email: string; role: 'counsellor' | 'lead' | 'manager'; team: string | null; desk: string | null; presence: string; device: string; demo: boolean; counts?: { today: number; alerts: number } };
 type Phase = { at: 'boot' } | { at: 'gate'; gate: GateInfo } | { at: 'signin'; gate: GateInfo } | { at: 'paused' } | { at: 'app'; me: Me };
 
-// Three roles, each a superset of the one below: a counsellor's four screens, plus Team and the Access log for a team
-// lead, plus Settings for a manager. A screen with more than one page shows them as tabs, so the menu stays short.
+// Three roles, each a superset of the one below: Overview and a counsellor's four working screens, plus Team and the
+// Access log for a team lead, plus Settings for a manager. A screen with more than one page shows them as tabs, so the
+// menu stays short. Everyone lands on Overview, which shows the same few charts in that role's own scope.
 type Role = Me['role'];
 type Page = { id: string; label: string; roles?: Role[]; labels?: Partial<Record<Role, string>> };
 const ALL: Role[] = ['counsellor', 'lead', 'manager'];
 const NAV: { id: string; label: string; icon: typeof Sun; group: string; roles: Role[]; tabs?: Page[] }[] = [
+  { id: 'overview', label: 'Overview', icon: LayoutDashboard, group: 'work', roles: ALL },
   { id: 'today', label: 'Today', icon: Sun, group: 'work', roles: ALL, tabs: [{ id: 'today', label: 'My day', labels: { manager: 'Office queue' } }, { id: 'walk-ins', label: 'Walk-ins' }] },
   { id: 'students', label: 'Students', icon: GraduationCap, group: 'work', roles: ALL },
   { id: 'pipeline', label: 'Pipeline', icon: Columns3, group: 'work', roles: ALL },
@@ -36,7 +39,7 @@ const NAV: { id: string; label: string; icon: typeof Sun; group: string; roles: 
   { id: 'devices', label: 'Settings', icon: Settings, group: 'admin', roles: ['manager'], tabs: [{ id: 'devices', label: 'Devices and limits' }, { id: 'setup', label: 'Setup' }] },
 ];
 const pagesOf = (n: (typeof NAV)[number], role: Role) => (n.tabs || [{ id: n.id, label: n.label } as Page]).filter((t) => !t.roles || t.roles.includes(role)).map((t) => ({ id: t.id, label: t.labels?.[role] || t.label }));
-const home = (role: string) => (role === 'manager' ? 'team' : 'today');
+const home = (_role: string) => 'overview';
 /** New leads are handed to counsellors and team leads, so only they set themselves available or away. */
 const takesLeads = (role: string) => role === 'counsellor' || role === 'lead';
 
@@ -159,6 +162,7 @@ function Shell({ me: first, onSignOut }: { me: Me; onSignOut: () => void }) {
       <main className={cx('main', tabs.length > 1 && 'tabbed')} key={view + route.param}>
         {tabs.length > 1 && <nav className="tabs" aria-label={section!.label}>{tabs.map((t) => <a key={t.id} href={`#/${t.id}`} aria-current={view === t.id ? 'page' : undefined}>{t.label}</a>)}</nav>}
         {(view === 'students' || view === 'student') && <div className="wm" aria-hidden="true" style={{ backgroundImage: watermark(`${me.name} · ${me.device}`) }} />}
+        {view === 'overview' && <Overview me={me} />}
         {view === 'today' && <Today me={me} />}
         {view === 'students' && <Students me={me} query={route.query} />}
         {view === 'student' && <Student me={me} id={route.param} />}

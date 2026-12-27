@@ -14,6 +14,7 @@ It also covers lead capture and allocation, the counselling pipeline, a session 
 | ![Blocked device](docs/screens/blocked.png) | ![Student record](docs/screens/record.png) |
 | ![Access log](docs/screens/access-log.png) | ![Team](docs/screens/team.png) |
 | ![Walk-ins](docs/screens/walk-ins.png) | ![Staff](docs/screens/staff.png) |
+| ![Overview](docs/screens/overview.png) | ![Devices and limits](docs/screens/settings.png) |
 
 ![Architecture](docs/architecture.png)
 
@@ -33,10 +34,10 @@ These are test accounts on synthetic data. The code and password appear on scree
 
 Things worth trying:
 
-- **Counsellor** (Today, Students, Pipeline, Calendar): open **Today**, press **Start queue**, reply on WhatsApp, place a call, set the next step. Use **Channel simulator** in the sidebar to fire an inbound message on each channel and watch it land on the timeline. On the **Walk-ins** tab of Today, register a visitor, correct the entry with the pencil, and mark a booked visitor as arrived.
+- **Counsellor** (Overview, Today, Students, Pipeline, Calendar): sign-in lands on **Overview**, a few numbers and charts in that person's own scope. Open **Today**, press **Start queue**, reply on WhatsApp, place a call, set the next step. Use **Channel simulator** in the sidebar to fire an inbound message on each channel and watch it land on the timeline. On the **Walk-ins** tab of Today, register a visitor, correct the entry with the pencil, and mark a booked visitor as arrived.
 - **Web chat and booking:** open `/chat.html` in a private window, start a chat, and answer it from the student's record. Open `/book.html` and book a free half-hour slot; it appears as a new lead with a session on a counsellor's calendar. Both pages switch between English and Hindi.
 - **Team lead** (the same, plus Team and Access log): open **Team** to assign new leads (the arrow beside each one lists the whole team) and review the paused account. In **Students**, click an owner's name to hand a student to someone else. Open **Access log** and choose **Blocked**.
-- **Manager** (the same, plus Settings): **Today** shows the office-wide queue. Open a student and reveal the phone number (a reason is required, and it is logged). In **Team**, the **Staff** tab adds a counsellor or team lead, or switches an account off. In **Settings**, issue a one-time device code or revoke a device (the revoked browser is locked out on its next click), and change how many records a counsellor or a team lead may open in ten minutes. The limits that bind managers themselves are shown there as fixed at install.
+- **Manager** (the same, plus Settings): **Today** shows the office-wide queue. Open a student and reveal the phone number (a reason is required, and it is logged). In **Team**, the **Staff** tab adds a counsellor or team lead, edits anyone's details including the manager's own, or switches an account off. In **Settings**, issue a one-time device code or revoke a device (the revoked browser is locked out on its next click), add an office network, and edit every limit, including how many contacts a team lead may reveal in a day. The **Setup** tab holds the college list.
 - **On a record:** edit the enquiry (course, college of interest, college advised, fee quoted), record a payment, close the student as lost with a reason, then reopen.
 - **Try to get data out:** select a list and copy it, open the link in another browser, or open more than 40 student records in ten minutes as a counsellor.
 
@@ -46,13 +47,13 @@ Things worth trying:
 |---|---|---|
 | Only registered office devices | Each browser makes a signing key that cannot be exported and signs every request with it. The server checks the signature, a timestamp and a one-time number, so a copied cookie or a replayed request is refused. | `server/perimeter.ts`, `web/src/lib/api.ts` |
 | Only on the office network | Requests must come from a listed office network (IPv4 or IPv6 ranges). | `server/net.ts` |
-| Contacts stay masked | Phone numbers and emails are encrypted in the database (AES-256-GCM). The server sends only `52••• ••545`. Staff call and message by student ID; the number is filled in on the server. A manager can reveal one for 20 seconds with a reason, five times a day. | `server/crypto.ts`, `server/students.ts`, `server/gateway.ts` |
-| Bulk export is blocked | There is no export or download route. Lists come 25 rows at a time. A counsellor who opens more than 40 records in ten minutes is paused and the team lead is alerted. Nobody sets a limit that binds themselves: a manager can move the limits on counsellors and team leads, inside fixed ranges, and each change is logged where team leads can read it; the limits on managers (reveals per day, records per ten minutes, page size, idle sign-out) and the office networks are fixed when the server is installed. Copying more than a few lines and printing are blocked and logged. Screens with student details carry a faint name-and-device watermark. | `server/policy.ts`, `server/limits.ts`, `web/src/App.tsx` |
+| Contacts stay masked | Phone numbers and emails are encrypted in the database (AES-256-GCM). The server sends only `52••• ••545`. Staff call and message by student ID; the number is filled in on the server. A team lead can reveal one for 20 seconds with a reason, for a student in their own team, up to a daily number the manager sets; a manager can reveal when needed, with a reason. A counsellor never can. Each reveal is logged and counts as opening the record. | `server/crypto.ts`, `server/students.ts`, `server/gateway.ts` |
+| Bulk export is blocked | There is no export or download route. Lists come 25 rows at a time. A counsellor who opens more than 40 records in ten minutes is paused and the team lead is alerted. The manager sets every limit, each inside a range fixed in the server, so a limit can be loosened but never switched off, and each change is logged where team leads can read it. A manager can also add an office network (no wider than a /16), which is logged the same way. Copying more than a few lines and printing are blocked and logged. Screens with student details carry a faint name-and-device watermark. | `server/policy.ts`, `server/limits.ts`, `web/src/App.tsx` |
 | Every view is logged | Every view, send, reveal, sign-in and refusal is written to an access log. Each entry carries the hash of the previous one, and the database rejects edits and deletes, so tampering is detectable. | `server/audit.ts`, `server/db.ts` |
 | Every channel in one timeline | One `receive()` and one `send()` for all seven channels, with an adapter per provider. An inbound event finds its student by phone or email, or creates and assigns a new lead. | `server/gateway.ts` |
 | Lead capture and allocation | New leads go to the least-loaded counsellor on shift, with preference for one who handles the course. A team lead or manager can assign or reassign by hand, to anyone on the team, or assign all at once. | `server/allocate.ts` |
 | Pipeline and roles | Six stages from New to Enrolled; drag cards between stages. Three roles, each seeing everything the one below sees plus more: counsellors work their own students (Today, Students, Pipeline, Calendar); team leads see their team and the unassigned, and add Team and the Access log; managers see everything and add Staff and Settings. | `server/routes-team.ts`, `server/policy.ts` |
-| Colleges, fees and lost reasons | Each record holds the college the student asked about and the college the counsellor advised, the fee quoted, and payments received (never edited; a manager voids one with a reason). A student who drops out is closed as lost with a reason and leaves the working lists; Team shows fees received, fees due from offers and the top reason for losses. | `server/catalog.ts`, `server/routes-core.ts` |
+| Colleges, fees and lost reasons | No college is built in: the list is whatever is on student records plus what a manager adds in Settings, and anyone can type a new one on a form. Each record holds the college the student asked about and the college the counsellor advised, the fee quoted, and payments received (never edited; a manager voids one with a reason). A student who drops out is closed as lost with a reason and leaves the working lists; Team shows fees received, fees due from offers and the top reason for losses. | `server/catalog.ts`, `server/routes-core.ts` |
 | Staff and attendance | A manager adds, changes or switches off the accounts of team leads and counsellors. A manager account is created only at the server, and one manager can switch a fellow manager's account off but nothing else. Switching an account off ends its sessions and returns its open students for reassignment. Attendance is the first and last activity from an office device each day. | `server/routes-admin.ts`, `server/perimeter.ts` |
 | Consent | Messages go only on channels the student agreed to. Consent can be changed, and a student's personal data can be erased on request. | `server/gateway.ts`, `server/routes-core.ts` |
 
@@ -74,7 +75,7 @@ Needs Node.js 22.18 or newer. The server has no third-party packages; only the w
 ```bash
 cd web && npm ci && npm run build && cd ..
 npm start                # demo mode with sample data, http://localhost:8080
-npm test                 # 42 server tests
+npm test                 # 44 server tests
 
 # a real office: no sample data; the first start prints one manager sign-in and one device code
 EDUCRM_MANAGER_EMAIL=you@office.example npm run serve
@@ -101,9 +102,9 @@ docker build -t educrm . && docker run -p 8080:8080 -v educrm-data:/data -e EDUC
 | `EDUCRM_TRUSTED_HOPS` | How many proxies add to `x-forwarded-for` | `1` |
 | `EDUCRM_DEMO` | `1` loads sample data and shows the reviewer code, test accounts and channel simulator. Leave unset for a real office. | off |
 | `EDUCRM_MANAGER_EMAIL`, `EDUCRM_MANAGER_NAME` | A manager account, created at start when no account has that address. This is the only way a manager account is made. | none |
-| `EDUCRM_REVEAL_PER_DAY` | Contact reveals a manager can make per day (0 to 20) | `5` |
-| `EDUCRM_MANAGER_VIEW_LIMIT` | Records a manager can open in ten minutes (20 to 300) | `120` |
-| `EDUCRM_PAGE_SIZE` | Rows per list page (10 to 100) | `25` |
+| `EDUCRM_REVEAL_PER_DAY` | Starting value for the contact reveals a team lead can make per day (0 to 50). A manager changes it in Settings. | `5` |
+| `EDUCRM_MANAGER_VIEW_LIMIT` | Starting value for the records a manager can open in ten minutes (20 to 300) | `120` |
+| `EDUCRM_PAGE_SIZE` | Starting value for rows per list page (10 to 100) | `25` |
 | `EDUCRM_IDLE_MINUTES` | Sign-out after no activity (5 to 240) | `60` |
 | `EDUCRM_AUDIT_KEY` | Base64 32-byte key for the access log's chain. Generated into the data folder if unset. | generated |
 | `EDUCRM_DATA_KEY`, `EDUCRM_INDEX_KEY` | Base64 32-byte keys for contact encryption and look-up. Generated into the data folder if unset. | generated |

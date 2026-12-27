@@ -86,7 +86,7 @@ kbd{font:500 11px/16px var(--body);color:var(--text-3);border:1px solid var(--li
 .pill .ic{width:12px;height:12px}
 .ic[data-ch="whatsapp"]{color:var(--ch-whatsapp)}.ic[data-ch="call"]{color:var(--ch-call)}.ic[data-ch="sms"]{color:var(--ch-sms)}.ic[data-ch="email"]{color:var(--ch-email)}
 .ic[data-ch="chat"]{color:var(--ch-chat)}.ic[data-ch="video"]{color:var(--ch-video)}.ic[data-ch="walkin"],.ic[data-ch="visit"]{color:var(--ch-walkin)}
-.nav a[data-nav="today"] .ic{color:var(--yellow-mid)}.nav a[data-nav="students"] .ic{color:var(--blue-mid)}.nav a[data-nav="pipeline"] .ic{color:var(--purple-mid)}.nav a[data-nav="calendar"] .ic{color:var(--teal-mid)}
+.nav a[data-nav="overview"] .ic{color:var(--peach-mid)}.nav a[data-nav="today"] .ic{color:var(--yellow-mid)}.nav a[data-nav="students"] .ic{color:var(--blue-mid)}.nav a[data-nav="pipeline"] .ic{color:var(--purple-mid)}.nav a[data-nav="calendar"] .ic{color:var(--teal-mid)}
 .nav a.gap{margin-top:10px}
 .nav a[data-nav="team"] .ic{color:var(--mint-mid)}.nav a[data-nav="access-log"] .ic{color:var(--slate-mid)}.nav a[data-nav="devices"] .ic{color:var(--slate-mid)}
 [data-stage="New"]{--st:var(--slate);--st-mid:var(--slate-mid);--st-ink:var(--slate-ink)}

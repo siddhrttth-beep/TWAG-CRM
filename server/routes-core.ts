@@ -164,6 +164,57 @@ on('GET', '/api/today', (req) => {
   return { office, waiting: waiting.map(row), due: due.map(row), fresh: fresh.map(row), schedule };
 });
 
+/**
+ * The overview: a few counts for the first screen, in the caller's own scope (a counsellor's students, a team lead's
+ * team, the whole office for a manager). Counts only: no names, no contact details.
+ */
+on('GET', '/api/overview', (req) => {
+  const u = req.user;
+  const sc = scope(u);
+  const now = Date.now();
+  const today = dayStart();
+  const monthStart = new Date(new Date().getFullYear(), new Date().getMonth(), 1).getTime();
+  const one = <T = { n: number }>(select: string, where: string, ...p: (string | number)[]) => get<T>(`SELECT ${select} FROM students s WHERE ${sc.sql} AND ${where}`, ...sc.params, ...p)!;
+  const count = (where: string, ...p: (string | number)[]) => one('COUNT(*) n', where, ...p).n;
+  const wait = one<{ n: number; oldest: number | null }>('COUNT(*) n, MIN(s.waiting_since) oldest', 's.waiting_since IS NOT NULL AND s.lost_at IS NULL');
+  const due = "s.waiting_since IS NULL AND s.next_due_at<? AND s.stage<>'Enrolled' AND s.lost_at IS NULL";
+  const sessions = all<{ startAt: number }>(
+    `SELECT a.start_at startAt FROM appointments a JOIN students s ON s.id=a.student_id WHERE ${sc.sql} AND ${u.role === 'counsellor' ? 'a.owner_id=? AND' : ''} a.start_at>=? AND a.start_at<? AND a.status<>'cancelled' ORDER BY a.start_at`,
+    ...sc.params, ...(u.role === 'counsellor' ? [u.id] : []), today, today + DAY);
+  const created = all<{ at: number }>(`SELECT s.created_at at FROM students s WHERE ${sc.sql} AND s.created_at>=?`, ...sc.params, today - 13 * DAY);
+  const days = Array.from({ length: 14 }, (_, i) => { const day = today - (13 - i) * DAY; return { day, n: created.filter((c) => c.at >= day && c.at < day + DAY).length }; });
+  const byStage = new Map(all<{ stage: string; n: number }>(`SELECT s.stage, COUNT(*) n FROM students s WHERE ${sc.sql} AND s.lost_at IS NULL GROUP BY s.stage`, ...sc.params).map((r) => [r.stage, r.n]));
+  const byChannel = new Map(all<{ channel: string; n: number }>(
+    `SELECT i.channel, COUNT(*) n FROM interactions i JOIN students s ON s.id=i.student_id WHERE ${sc.sql} AND i.at>=? AND i.direction<>'internal' AND i.kind<>'system' GROUP BY i.channel`, ...sc.params, now - 7 * DAY).map((r) => [r.channel, r.n]));
+  const out: Record<string, unknown> = {
+    role: u.role,
+    waiting: wait.n, oldestWaitMs: wait.oldest ? now - wait.oldest : null,
+    dueToday: count(due, today + DAY), overdue: count(due, today),
+    sessionsToday: sessions.length, nextSessionAt: sessions.find((s) => s.startAt >= now)?.startAt || null,
+    open: count("s.stage<>'Enrolled' AND s.lost_at IS NULL"), enrolled: count('s.enrolled_at>=?', monthStart),
+    new7: count('s.created_at>=?', now - 7 * DAY), prev7: count('s.created_at>=? AND s.created_at<?', now - 14 * DAY, now - 7 * DAY),
+    stages: STAGES.map((stage) => ({ stage, n: byStage.get(stage) || 0 })),
+    days,
+    channels: CHANNELS.map((channel) => ({ channel, n: byChannel.get(channel) || 0 })),
+  };
+  if (u.role !== 'counsellor') {
+    const team = u.role === 'lead' ? [u.team || ''] : [];
+    out.unassigned = count('s.owner_id IS NULL AND s.lost_at IS NULL');
+    out.fees = get<{ n: number | null }>(`SELECT SUM(p.amount) n FROM payments p JOIN students s ON s.id=p.student_id WHERE ${sc.sql} AND p.voided_at IS NULL AND p.at>=?`, ...sc.params, monthStart)!.n || 0;
+    out.people = all<{ id: string; name: string; open: number; waiting: number }>(
+      `SELECT p.id, p.name, COALESCE(SUM(s.stage<>'Enrolled' AND s.lost_at IS NULL), 0) open, COALESCE(SUM(s.waiting_since IS NOT NULL AND s.lost_at IS NULL), 0) waiting
+         FROM users p LEFT JOIN students s ON s.owner_id=p.id WHERE p.role IN('counsellor','lead') AND p.status<>'off' ${team.length ? 'AND p.team=?' : ''} GROUP BY p.id ORDER BY open DESC, p.name LIMIT 8`, ...team);
+    // What the access log shows for today, in the same scope the caller reads that log in.
+    const who = u.role === 'lead' ? "AND (a.actor_id IS NULL OR a.role='manager' OR a.actor_id IN (SELECT id FROM users WHERE team=?))" : '';
+    const logged = (where: string) => get<{ n: number }>(`SELECT COUNT(*) n FROM audit a WHERE a.at>=? AND ${where} ${who}`, today, ...team)!.n;
+    out.security = {
+      blocked: logged("a.result='blocked'"), reveals: logged("a.action='contact.reveal' AND a.result='allowed'"), paused: openAlerts(u).length,
+      devices: u.role === 'manager' ? get<{ n: number }>("SELECT COUNT(*) n FROM devices WHERE status='active'")!.n : null,
+    };
+  }
+  return out;
+});
+
 // ── Students ─────────────────────────────────────────────────────────────────────────────────────────────────────
 on('GET', '/api/students', (req) => {
   const u = req.user;
@@ -301,6 +352,7 @@ on('GET', '/api/students/:id', (req) => {
     student: record(s), timeline: timeline(s.id), upcoming, viewers, chatLive, assignees: assignable(req.user),
     fees: { quoted: s.fee_quoted, received, payments, kinds: PAYMENT_KINDS, modes: PAYMENT_MODES, canVoid: req.user.role === 'manager' },
     courses: courseList(), colleges: collegeList(), lostReasons: LOST_REASONS,
+    reveal: req.user.role === 'manager' ? { can: true, left: null } : req.user.role === 'lead' ? { can: true, left: Math.max(0, limits().leadRevealPerDay - revealsToday(req.user.id)) } : { can: false, left: 0 },
   };
 });
 
@@ -425,26 +477,33 @@ on('POST', '/api/students/:id/visit', (req) => {
   return { id };
 });
 
-/** Managers can see a full number or address for a stated reason, a few times a day. Each reveal is logged with the reason. */
+/**
+ * Seeing a full number or address. A counsellor never can. A team lead can, for a student in their team, up to the daily
+ * limit the manager sets. A manager can whenever it is needed. Every reveal needs a stated reason, is written to the
+ * access log with that reason, and counts as opening the record, so revealing one record after another pauses the account.
+ */
 on('POST', '/api/students/:id/reveal', (req) => {
   const s = load(req);
   const field = req.body.field === 'email' ? 'email' : 'phone';
   const reason = str(req.body.reason, 200);
   const target = { type: 'student', id: s.id, name: s.name };
-  if (req.user.role !== 'manager') {
+  const role = req.user.role;
+  if (role !== 'manager' && role !== 'lead') {
     audit(req.ctx, 'contact.reveal', { ...target, detail: `Tried to reveal the ${field}`, blocked: true });
     throw new HttpError(403, 'forbidden');
   }
   if (reason.length < 8) throw new HttpError(400, 'reason_required');
-  const perDay = limits().revealPerDay;
-  if (revealsToday(req.user.id) >= perDay) {
+  const perDay = limits().leadRevealPerDay;
+  const used = role === 'lead' ? revealsToday(req.user.id) : 0;
+  if (role === 'lead' && used >= perDay) {
     audit(req.ctx, 'contact.reveal', { ...target, detail: `Daily limit of ${perDay} reached`, blocked: true });
     throw new HttpError(429, 'reveal_limit');
   }
   const enc = field === 'email' ? s.email_enc : s.phone_enc;
   if (!enc) throw new HttpError(409, 'no_address');
+  guardStudentView(req.ctx, s);
   audit(req.ctx, 'contact.reveal', { ...target, detail: `Revealed ${field} · Reason: ${reason}` });
-  return { value: unseal(enc), hideAfterMs: 20_000 };
+  return { value: unseal(enc), hideAfterMs: 20_000, left: role === 'lead' ? perDay - used - 1 : null };
 });
 
 on('POST', '/api/students/:id/consent', (req) => {

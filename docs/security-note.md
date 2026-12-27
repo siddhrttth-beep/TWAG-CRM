@@ -17,15 +17,15 @@ A device is enrolled with a one-time code and revoked in one click.
 ## 2. What a signed-in person can see
 
 - **Roles.** Three, as the case asks: counsellors open their own students, team leads their team and the unassigned, managers all. Walk-ins are registered by whoever meets the visitor, and that list follows the same rule; if the number belongs to a record the person cannot open, they are told only that it is already on file: no name, no owner, and no live update or log entry that names it.
-- **Nobody sets a limit that binds themselves.** A manager can move the limits on counsellors and team leads. The limits on managers (reveals per day, records per ten minutes, page size, idle sign-out) and the office networks are fixed when the server is installed; no screen changes them, and a manager can only remove a network. Manager accounts are created at the server, not in the app.
+- **The manager runs the limits; the log watches the manager.** With three roles, one person has to hold the controls. A manager sets every working limit (records per ten minutes for each role, contact reveals a team lead may make in a day, rows per page, idle sign-out), each inside a range fixed in the server, so a limit can be loosened but never switched off. A manager can add an office network, no wider than a /16, and register devices. Every one of these changes is written to the tamper-evident access log, which team leads read. Manager accounts are created at the server, not in the app, and a manager cannot change their own role.
 - **Masked contacts.** Phones and emails are encrypted at rest (AES-256-GCM). The API returns a mask such as `52••• ••545`. Calls and messages are placed by student ID on the server, so the number never reaches the browser.
-- **Reveal.** A manager can see one contact for 20 seconds after typing a reason. Five a day, each logged.
+- **Reveal.** A counsellor never sees a full number. A team lead can reveal a contact for a student in their own team, up to a daily number the manager sets (5 to start, 0 turns it off). A manager can reveal when needed. Every reveal needs a typed reason, shows for 20 seconds, is logged, and counts as opening the record, so revealing one record after another pauses the account at the record limit.
 
 ## 3. Stopping bulk removal
 
 - No export, download or print route exists. Lists arrive 25 rows at a time.
 - A counsellor who opens more than 40 records in 10 minutes is paused, and the team lead is alerted.
-- A manager can change the two record limits for counsellors and team leads, inside ranges fixed in the server, so a limit can be loosened but never removed. Each change is logged with the old and new value, where team leads can read it.
+- A manager can change each limit inside a range fixed in the server, so a limit can be loosened but never removed. Each change is logged with the old and new value, where team leads can read it.
 - Copying more than three lines, and printing, are blocked and logged. Student screens carry a watermark of the account, device and date.
 - A strict Content Security Policy allows scripts and connections from the app's own origin only.
 

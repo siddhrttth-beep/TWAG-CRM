@@ -1,22 +1,29 @@
-// Working limits. One rule decides who sets what: nobody sets a limit that binds themselves.
-//  - Limits on counsellors and team leads are the manager's to adjust from the Settings screen, inside fixed bounds.
-//  - Limits that also bind the manager (contact reveals, rows per page, idle sign-out, the manager's own record
-//    limit) and the office networks are fixed when the server is installed, from its environment. No screen moves them.
+// Working limits. The manager runs the office, so every limit is the manager's to set from the Settings screen. Three
+// things keep that honest: each limit has fixed bounds that no screen can move, every change is written to the
+// tamper-evident access log with the old and new value, and team leads read that log.
 import { config } from './config.ts';
 import { setSetting, setting } from './db.ts';
 
 export const LIMIT_BOUNDS = {
-  viewLimit: { min: 10, max: 200, label: 'Records a counsellor can open in 10 minutes' },
-  leadViewLimit: { min: 20, max: 300, label: 'Records a team lead can open in 10 minutes' },
+  viewLimit: { min: 10, max: 200, group: 'Counsellors', label: 'Records a counsellor can open in 10 minutes' },
+  leadViewLimit: { min: 20, max: 300, group: 'Team leads', label: 'Records a team lead can open in 10 minutes' },
+  leadRevealPerDay: { min: 0, max: 50, group: 'Team leads', label: 'Contacts a team lead can reveal in a day' },
+  managerViewLimit: { min: 20, max: 300, group: 'Managers', label: 'Records a manager can open in 10 minutes' },
+  pageSize: { min: 10, max: 100, group: 'Everyone', label: 'Rows on a list page' },
+  idleMinutes: { min: 5, max: 240, group: 'Everyone', label: 'Minutes without activity before sign-out' },
 } as const;
 export type LimitKey = keyof typeof LIMIT_BOUNDS;
 export const LIMIT_KEYS = Object.keys(LIMIT_BOUNDS) as LimitKey[];
 
-const defaults = (): Record<LimitKey, number> => ({ viewLimit: config.viewLimit.counsellor, leadViewLimit: config.viewLimit.lead });
+/** Where each limit starts: the values the server was installed with. */
+const defaults = (): Record<LimitKey, number> => ({
+  viewLimit: config.viewLimit.counsellor, leadViewLimit: config.viewLimit.lead, leadRevealPerDay: config.revealPerDay,
+  managerViewLimit: config.viewLimit.manager, pageSize: config.pageSize, idleMinutes: config.idleMs / 60_000,
+});
 let cache: Record<LimitKey, number> | null = null;
 
-/** The adjustable limits in force right now. A stored value outside its bounds is ignored in favour of the default. */
-function adjustable(): Record<LimitKey, number> {
+/** The limits in force right now. A stored value outside its bounds is ignored in favour of the default. */
+export function limits(): Record<LimitKey, number> {
   if (cache) return cache;
   const out = defaults();
   for (const k of LIMIT_KEYS) {
@@ -26,21 +33,8 @@ function adjustable(): Record<LimitKey, number> {
   }
   return (cache = out);
 }
-
-/** Every limit in force: the two a manager can adjust, and the ones fixed at install. */
-export const limits = () => ({
-  ...adjustable(), managerViewLimit: config.viewLimit.manager, pageSize: config.pageSize, revealPerDay: config.revealPerDay, idleMinutes: config.idleMs / 60_000,
-});
 /** Records someone of this role can open in ten minutes before their account pauses. */
-export const viewLimitFor = (role: string) => (role === 'manager' ? config.viewLimit.manager : role === 'lead' ? adjustable().leadViewLimit : adjustable().viewLimit);
-
-/** What is fixed at install, for display: the manager can read these and cannot change them. */
-export const FIXED_LIMITS = () => [
-  { label: 'Contact reveals a manager can make per day', value: config.revealPerDay },
-  { label: 'Records a manager can open in 10 minutes', value: config.viewLimit.manager },
-  { label: 'Rows per list page', value: config.pageSize },
-  { label: 'Sign-out after no activity (minutes)', value: config.idleMs / 60_000 },
-];
+export const viewLimitFor = (role: string) => (role === 'manager' ? limits().managerViewLimit : role === 'lead' ? limits().leadViewLimit : limits().viewLimit);
 
 export function setLimit(key: LimitKey, value: number) {
   setSetting(`limit_${key}`, String(value));

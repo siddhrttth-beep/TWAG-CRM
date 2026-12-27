@@ -30,9 +30,9 @@ export function AccessLog({ me, query }: { me: Me; query: URLSearchParams }) {
   const [q, setQ] = useState(query.get('q') || '');
   const [term, setTerm] = useState(q);
   const [person, setPerson] = useState('');
-  const [action, setAction] = useState('');
+  const [action, setAction] = useState(query.get('action') || '');
   const [days, setDays] = useState(query.get('q') ? '7' : '1');
-  const [blocked, setBlocked] = useState(false);
+  const [blocked, setBlocked] = useState(query.get('result') === 'blocked');
   const [page, setPage] = useState(1);
   useEffect(() => { const t = setTimeout(() => { setTerm(q.trim()); setPage(1); }, 300); return () => clearTimeout(t); }, [q]);
   const params = new URLSearchParams({ page: String(page), days });

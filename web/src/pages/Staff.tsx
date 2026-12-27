@@ -7,7 +7,7 @@ import { Avatar, ChoiceField, cx, Dialog, Field, Menu, SelectField, toast } from
 
 type Row = {
   id: string; name: string; email: string; role: string; team: string | null; desk: string | null; courses: string[]; status: string; presence: string;
-  open: number; inAt: number | null; lastAt: number | null; days: number; canManage: boolean; canSwitchOff: boolean; sample: boolean;
+  open: number; inAt: number | null; lastAt: number | null; days: number; canEdit: boolean; canManage: boolean; canSwitchOff: boolean; sample: boolean;
 };
 type Data = { rows: Row[]; workdays: number; roles: string[]; teams: string[]; courses: string[] };
 
@@ -45,7 +45,7 @@ export function Staff({ me }: { me: Me }) {
               <td className="r num">{r.role === 'counsellor' || r.role === 'lead' ? r.open : '–'}</td>
               <td><span className="state"><span className={cx('dot', dot)} />{r.inAt && r.status !== 'off' ? <span className="num">{clock(r.inAt)} – {clock(r.lastAt || r.inAt)}</span> : label}</span></td>
               <td className="r num">{r.days}<span className="of"> / {data.workdays}</span></td>
-              <td className="r">{r.canSwitchOff && !r.canManage && <button className="btn sm" onClick={() => setDialog({ kind: 'off', row: r })}>Switch off</button>}{r.canManage && (
+              <td className="r">{r.canSwitchOff && !r.canManage && <button className="btn sm" onClick={() => setDialog({ kind: 'off', row: r })}>Switch off</button>}{r.canEdit && !r.canManage && <button className="btn sm" onClick={() => setDialog({ kind: 'edit', row: r })}>Edit</button>}{r.canManage && (
                 <Menu float align="right" button={(open, isOpen) => <button className="btn ghost sm icon" aria-haspopup="menu" aria-expanded={isOpen} aria-label={`Manage ${r.name}`} onClick={open}><Ellipsis className="ic" /></button>}>
                   {(close) => (<>
                     <button role="menuitem" onClick={() => { close(); setDialog({ kind: 'edit', row: r }); }}>Edit details</button>
@@ -97,7 +97,9 @@ function PersonDialog({ data, row, onClose, onDone }: { data: Data; row?: Row; o
           <Field label="Full name"><input value={f.name} onChange={set('name')} required minLength={2} maxLength={60} autoFocus /></Field>
           {!row && <Field label="Work email"><input type="email" value={f.email} onChange={set('email')} placeholder="name@institute.example" required /></Field>}
           <div className="two">
-            <SelectField label="Role" value={f.role} onChange={(role) => setF((x) => ({ ...x, role }))} options={(data.roles.includes(f.role) ? data.roles : [f.role, ...data.roles]).map((r) => [r, ROLE[r] || r] as const)} />
+            {row && !row.canManage
+              ? <Field label="Role"><input value={ROLE[f.role] || f.role} readOnly disabled title={row.sample ? 'The sample sign-in accounts keep their role in demo mode' : 'Your own role is changed where the server is installed'} /></Field>
+              : <SelectField label="Role" value={f.role} onChange={(role) => setF((x) => ({ ...x, role }))} options={(data.roles.includes(f.role) ? data.roles : [f.role, ...data.roles]).map((r) => [r, ROLE[r] || r] as const)} />}
             <ChoiceField label="Team" options={data.teams} value={f.team} onChange={(v) => setF((x) => ({ ...x, team: v }))} none="No team" other="Type the team name" />
           </div>
           <div className="two">
