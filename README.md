@@ -39,6 +39,7 @@ Things worth trying:
 - **Team lead** (the same, plus Team and Access log): open **Team** to assign new leads (the arrow beside each one lists the whole team) and review the paused account. In **Students**, click an owner's name to hand a student to someone else. Open **Access log** and choose **Blocked**.
 - **Manager** (the same, plus Settings): **Today** shows the office-wide queue. Open a student and reveal the phone number (a reason is required, and it is logged). In **Team**, the **Staff** tab adds a counsellor or team lead, edits anyone's details including the manager's own, or switches an account off. In **Settings**, issue a one-time device code or revoke a device (the revoked browser is locked out on its next click), add an office network, and edit every limit, including how many contacts a team lead may reveal in a day. The **Setup** tab holds the college list.
 - **On a record:** edit the enquiry (course, college of interest, college advised, fee quoted), record a payment, close the student as lost with a reason, then reopen.
+- **Finding your way by colour:** each section has one pastel (its menu item, the tile beside the page title, the top of the page and its table headings), each pipeline stage and each channel has one too, and a person's avatar keeps the same colour on every screen. The small arrow on the edge of the menu folds it to icons.
 - **Try to get data out:** select a list and copy it, open the link in another browser, or open more than 40 student records in ten minutes as a counsellor.
 
 ## How each requirement is met

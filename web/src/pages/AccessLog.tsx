@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import type { Me } from '../App';
 import { api, useData } from '../lib/api';
 import { ago, ROLE } from '../lib/fmt';
-import { cx, Pages, Pick, toast } from '../lib/ui';
+import { cx, Pages, Pick, Tile, toast } from '../lib/ui';
 import { AlertCard, type Alert } from './Team';
 
 type Row = { seq: number; at: number; actorId: string | null; actor: string; role: string | null; device: string | null; network: string; action: string; targetId: string | null; target: string | null; detail: string | null; result: string };
@@ -48,7 +48,7 @@ export function AccessLog({ me, query }: { me: Me; query: URLSearchParams }) {
   return (
     <section className="view">
       <div className="head">
-        <h1>Access log</h1>
+        <h1><Tile />Access log</h1>
         {data && <button className={cx('state', !data.chain.ok && 'late')} onClick={verify} title="Check every entry again">
           <span className={cx('dot', data.chain.ok ? 'mint' : 'coral')} />{data.chain.ok ? `Log verified ${ago(data.chain.checkedAt) === 'Just now' ? 'just now' : `${ago(data.chain.checkedAt)} ago`}` : `Log altered at entry ${data.chain.brokenAt}`}
         </button>}

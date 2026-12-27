@@ -3,7 +3,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import type { Me } from '../App';
 import { api, explain, useData } from '../lib/api';
 import { ago, due, sourceChannel, STAGES, waitTone } from '../lib/fmt';
-import { Avatar, ChannelIcon, CollegeField, CourseField, cx, Dialog, Field, go, OwnerPick, Pages, Pick, SelectField, toast, Stage, type Person } from '../lib/ui';
+import { Avatar, ChannelIcon, CollegeField, CourseField, cx, Dialog, Field, go, OwnerPick, Pages, type Person, Pick, SelectField, Stage, Tile, toast } from '../lib/ui';
 import { openFrom } from './Today';
 
 type Row = { id: string; name: string; course: string | null; college: string | null; lostAt: number | null; phone: string | null; stage: string; ownerName: string | null; ownerId: string | null; source: string | null; lastContactAt: number | null; createdAt: number; nextStep: string | null; nextDueAt: number | null; waitingSince: number | null };
@@ -45,7 +45,7 @@ export function Students({ me, query }: { me: Me; query: URLSearchParams }) {
   return (
     <section className="view">
       <div className="head">
-        <h1>Students {data && <span className="num">{data.total.toLocaleString('en-IN')}</span>}</h1>
+        <h1><Tile />Students {data && <span className="num">{data.total.toLocaleString('en-IN')}</span>}</h1>
         <div className="acts"><button className="btn primary" onClick={() => setAdding(true)}><Plus className="ic" />Add student</button></div>
       </div>
       <div className="filters">

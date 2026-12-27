@@ -18,6 +18,9 @@
   --pink:#F9E2EB;   --pink-mid:#C25A8A;   --pink-ink:#832E53;
   --teal:#D6EFEB;   --teal-mid:#37938A;   --teal-ink:#1C5A54;
   --yellow:#FAEEBF; --yellow-mid:#CB952B; --yellow-ink:#6B4F0C;
+  /* Overview's own shade, kept apart from peach so it can change without touching "waiting". */
+  --home:var(--peach); --home-mid:var(--peach-mid); --home-ink:var(--peach-ink);
+  --side:#FBFAF8; --wash:190px;
   /* Channels: one hue each, carried by the icon. In person is teal, our own website chat is sky, plain SMS is slate. */
   --ch-whatsapp:var(--mint-mid); --ch-call:var(--blue-mid); --ch-email:var(--purple-mid); --ch-video:var(--pink-mid);
   --ch-walkin:var(--teal-mid); --ch-chat:var(--sky-mid); --ch-sms:var(--slate-mid);
@@ -42,14 +45,15 @@ kbd{font:500 11px/16px var(--body);color:var(--text-3);border:1px solid var(--li
 
 /* shell */
 .shell{display:grid;grid-template-columns:216px minmax(0,1fr);height:100%}
-.side{display:flex;flex-direction:column;padding:16px 10px 10px;border-right:1px solid var(--line);min-height:0}
+.side{position:relative;display:flex;flex-direction:column;padding:16px 10px 10px;border-right:1px solid var(--line);min-height:0;background:var(--side)}
 .brand{display:flex;align-items:center;gap:8px;padding:0 8px 16px}
 .brand .m{height:19px}.brand .w{height:13px}
 .find{display:flex;align-items:center;gap:8px;width:100%;height:32px;padding:0 10px;margin-bottom:12px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--text-3);font-size:13px}
 .nav{display:flex;flex-direction:column;gap:2px}
 .nav a{display:flex;align-items:center;gap:10px;height:32px;padding:0 10px;border-radius:8px;color:var(--text-2);font-size:13px;font-weight:500}
 .nav a:hover{background:var(--hover)}
-.nav a[aria-current="page"]{background:var(--surface);box-shadow:0 0 0 1px var(--line);color:var(--text)}
+.nav a[aria-current="page"]{background:var(--sec,var(--surface));color:var(--sec-ink,var(--text))}
+.nav a[aria-current="page"] .ic{color:var(--sec-ink)}.nav a[aria-current="page"] .n{color:inherit}
 .nav .n{margin-left:auto;font-size:12px;color:var(--text-3);font-variant-numeric:tabular-nums}
 .side-foot{margin-top:auto;display:flex;flex-direction:column}
 .device{display:flex;align-items:center;gap:9px;height:32px;padding:0 12px;font-size:12px;color:var(--text-2);border-radius:8px}
@@ -60,6 +64,9 @@ kbd{font:500 11px/16px var(--body);color:var(--text-3);border:1px solid var(--li
 .me b{font-weight:600;display:block}.me span{color:var(--text-3);font-size:12px}
 .avatar{width:28px;height:28px;border-radius:50%;background:var(--line);display:grid;place-items:center;font-size:11px;font-weight:600;color:var(--text-2);flex:none}
 .avatar.lg{width:40px;height:40px;font-size:14px}
+/* A person keeps one pastel everywhere, picked from their name. */
+.avatar[data-hue="0"]{background:var(--sky);color:var(--sky-ink)}.avatar[data-hue="1"]{background:var(--mint);color:var(--mint-ink)}.avatar[data-hue="2"]{background:var(--peach);color:var(--peach-ink)}
+.avatar[data-hue="3"]{background:var(--purple);color:var(--purple-ink)}.avatar[data-hue="4"]{background:var(--yellow);color:var(--yellow-ink)}.avatar[data-hue="5"]{background:var(--pink);color:var(--pink-ink)}
 .avatar.xs{width:20px;height:20px;font-size:9px}
 .owner{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--text-2)}
 .main{min-width:0;min-height:0;overflow:auto}
@@ -86,9 +93,17 @@ kbd{font:500 11px/16px var(--body);color:var(--text-3);border:1px solid var(--li
 .pill .ic{width:12px;height:12px}
 .ic[data-ch="whatsapp"]{color:var(--ch-whatsapp)}.ic[data-ch="call"]{color:var(--ch-call)}.ic[data-ch="sms"]{color:var(--ch-sms)}.ic[data-ch="email"]{color:var(--ch-email)}
 .ic[data-ch="chat"]{color:var(--ch-chat)}.ic[data-ch="video"]{color:var(--ch-video)}.ic[data-ch="walkin"],.ic[data-ch="visit"]{color:var(--ch-walkin)}
-.nav a[data-nav="overview"] .ic{color:var(--peach-mid)}.nav a[data-nav="today"] .ic{color:var(--yellow-mid)}.nav a[data-nav="students"] .ic{color:var(--blue-mid)}.nav a[data-nav="pipeline"] .ic{color:var(--purple-mid)}.nav a[data-nav="calendar"] .ic{color:var(--teal-mid)}
+/* Sections: each owns one pastel. Its menu item, the tile beside the page title, the active tab, table headings and the wash behind
+   the top of the page all read these three values, so a section is recognisable before its name is read. */
+.nav a[data-nav="overview"],.main[data-section="overview"]{--sec:var(--home);--sec-mid:var(--home-mid);--sec-ink:var(--home-ink)}
+.nav a[data-nav="today"],.main[data-section="today"]{--sec:var(--yellow);--sec-mid:var(--yellow-mid);--sec-ink:var(--yellow-ink)}
+.nav a[data-nav="students"],.main[data-section="students"]{--sec:var(--blue);--sec-mid:var(--blue-mid);--sec-ink:var(--blue-ink)}
+.nav a[data-nav="pipeline"],.main[data-section="pipeline"]{--sec:var(--purple);--sec-mid:var(--purple-mid);--sec-ink:var(--purple-ink)}
+.nav a[data-nav="calendar"],.main[data-section="calendar"]{--sec:var(--teal);--sec-mid:var(--teal-mid);--sec-ink:var(--teal-ink)}
+.nav a[data-nav="team"],.main[data-section="team"]{--sec:var(--mint);--sec-mid:var(--mint-mid);--sec-ink:var(--mint-ink)}
+.nav a[data-nav="access-log"],.main[data-section="access-log"],.nav a[data-nav="devices"],.main[data-section="devices"]{--sec:var(--slate);--sec-mid:var(--slate-mid);--sec-ink:var(--slate-ink)}
+.nav a .ic{color:var(--sec-mid)}
 .nav a.gap{margin-top:10px}
-.nav a[data-nav="team"] .ic{color:var(--mint-mid)}.nav a[data-nav="access-log"] .ic{color:var(--slate-mid)}.nav a[data-nav="devices"] .ic{color:var(--slate-mid)}
 [data-stage="New"]{--st:var(--slate);--st-mid:var(--slate-mid);--st-ink:var(--slate-ink)}
 [data-stage="Contacted"]{--st:var(--blue);--st-mid:var(--blue-mid);--st-ink:var(--blue-ink)}
 [data-stage="Counselled"]{--st:var(--purple);--st-mid:var(--purple-mid);--st-ink:var(--purple-ink)}
@@ -195,9 +210,10 @@ kbd{font:500 11px/16px var(--body);color:var(--text-3);border:1px solid var(--li
 .slot b{font-weight:500;display:block}.slot small{font-size:12px;color:var(--text-2)}
 
 /* pipeline */
-.board{display:grid;grid-template-columns:repeat(6,minmax(150px,1fr));gap:12px;flex:1;min-height:0;overflow:auto;align-items:start}
+.board{--board-y:68px;display:grid;grid-template-columns:repeat(6,minmax(150px,1fr));gap:12px;flex:1;min-height:0;overflow:auto;align-items:start}
 .lane{display:flex;flex-direction:column;gap:8px;min-width:0}
-.lane-h{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;padding:0 4px 8px;margin-bottom:-4px;position:sticky;top:0;z-index:1;background:var(--bg)}
+.lane-h{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;padding:0 4px 8px;margin-bottom:-4px;position:sticky;top:0;z-index:1;
+  background:linear-gradient(180deg,color-mix(in srgb,var(--sec,var(--bg)) 62%,var(--bg)) calc(0px - var(--board-y)),var(--bg) calc(var(--wash) - var(--board-y)))}
 .lane-h span.num{color:var(--text-3);font-weight:500}
 .deal{display:flex;flex-direction:column;gap:2px;padding:10px 12px;border-radius:10px}
 .deal:hover{border-color:var(--line-2)}
@@ -257,7 +273,8 @@ kbd{font:500 11px/16px var(--body);color:var(--text-3);border:1px solid var(--li
 .filters{display:flex;gap:8px;flex-wrap:wrap}
 .scroll{overflow-x:auto}
 .tbl{width:100%;border-collapse:collapse;font-size:13px}
-.tbl th{text-align:left;font-size:12px;font-weight:500;color:var(--text-2);padding:8px 16px;border-bottom:1px solid var(--line);white-space:nowrap}
+.tbl th{text-align:left;font-size:12px;font-weight:500;color:var(--sec-ink,var(--text-2));background:color-mix(in srgb,var(--sec,var(--fill)) 38%,var(--surface));padding:8px 16px;border-bottom:1px solid var(--line);white-space:nowrap}
+.tbl thead th:first-child{border-top-left-radius:11px}.tbl thead th:last-child{border-top-right-radius:11px}
 .tbl td{padding:6px 16px;border-bottom:1px solid var(--line);white-space:nowrap;height:48px}
 .tbl tr:last-child td{border-bottom:0}
 .tbl td.t{color:var(--text-2)}
@@ -305,6 +322,23 @@ kbd{font:500 11px/16px var(--body);color:var(--text-3);border:1px solid var(--li
 .gate-acts{display:flex;flex-direction:column;gap:8px}
 .gate footer{font-size:12px;color:var(--text-3);text-align:center}
 
+/* The menu folds to icons with the small arrow on its edge. Narrow windows fold it on their own (below). */
+.fold{position:absolute;top:15px;right:-11px;z-index:6;width:22px;height:22px;display:grid;place-items:center;border:1px solid var(--line);border-radius:50%;background:var(--surface);color:var(--text-3);box-shadow:0 1px 2px rgba(20,20,30,.06)}
+.fold::before{content:"";position:absolute;inset:-6px}
+.fold:hover{color:var(--text);border-color:var(--line-2)}
+.fold svg{width:13px;height:13px}
+.rail .fold svg{transform:rotate(180deg)}
+@media(min-width:1181px){
+  .shell.rail{grid-template-columns:56px minmax(0,1fr)}
+  .rail .side{padding:16px 8px 10px;align-items:center}
+  .rail .brand{order:-1;padding:0 0 10px}.rail .brand .w,.rail .find span,.rail .find kbd,.rail .nav a span,.rail .device span:not(.dot),.rail .me div{display:none}
+  .rail .fold{position:relative;top:auto;right:auto;flex:none;margin-bottom:10px} /* folded, the arrow sits under the logo, clear of the page */
+  .rail .find{width:32px;padding:0;justify-content:center}
+  .rail .nav a{width:36px;padding:0;justify-content:center}
+  .rail .device{padding:0;width:36px;justify-content:center}.rail .me{padding:10px 0 4px}
+}
+@media(prefers-reduced-motion:no-preference){.shell{transition:grid-template-columns .16s ease}.fold svg{transition:transform .16s ease}}
+
 /* narrower windows */
 @media(max-width:1399px){
   .shell{grid-template-columns:200px minmax(0,1fr)}
@@ -315,7 +349,7 @@ kbd{font:500 11px/16px var(--body);color:var(--text-3);border:1px solid var(--li
 @media(max-width:1180px){
   .shell{grid-template-columns:56px minmax(0,1fr)}
   .side{padding:16px 8px 10px;align-items:center}
-  .brand{padding:0 0 16px}.brand .w,.find span,.find kbd,.nav a span,.device span:not(.dot),.me div{display:none}
+  .brand{padding:0 0 16px}.brand .w,.find span,.find kbd,.nav a span,.device span:not(.dot),.me div,.fold{display:none}
   .find{width:32px;padding:0;justify-content:center}
   .nav a{width:36px;padding:0;justify-content:center}
   .device{padding:0;width:36px;justify-content:center}.me{padding:10px 0 4px}
@@ -325,6 +359,7 @@ kbd{font:500 11px/16px var(--body);color:var(--text-3);border:1px solid var(--li
   html,body{height:auto}
   .shell{height:auto;min-height:100vh}
   .main{overflow:visible}
+  .lane-h{background:none}
   .view.fit{height:auto}
   .record,.split,.cal{grid-template-columns:minmax(0,1fr)}
   .col{overflow:visible}

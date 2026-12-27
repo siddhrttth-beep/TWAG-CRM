@@ -1,8 +1,8 @@
-import { Calendar as CalendarIcon, Columns3, FlaskConical, GraduationCap, LayoutDashboard, LogOut, Search, Settings, ShieldCheck, Sun, Users } from 'lucide-react';
+import { Calendar as CalendarIcon, ChevronLeft, Columns3, FlaskConical, GraduationCap, LayoutDashboard, LogOut, Search, Settings, ShieldCheck, Sun, Users } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, ApiError, getDevice, onLockout, openStream, syncClock, useData } from './lib/api';
 import { ROLE } from './lib/fmt';
-import { Avatar, cx, go, Menu, toast, Toasts } from './lib/ui';
+import { Avatar, cx, go, Menu, SectionIcon, toast, Toasts } from './lib/ui';
 import { AccessLog } from './pages/AccessLog';
 import { Calendar } from './pages/Calendar';
 import { Devices } from './pages/Devices';
@@ -110,6 +110,8 @@ function Shell({ me: first, onSignOut }: { me: Me; onSignOut: () => void }) {
   const me = fresh || first;
   const [palette, setPalette] = useState(false);
   const [simulator, setSimulator] = useState(false);
+  const [rail, setRail] = useState(() => { try { return localStorage.getItem('educrm.menu') === 'icons'; } catch { return false; } }); // a display preference, nothing about students
+  const fold = () => setRail((was) => { try { localStorage.setItem('educrm.menu', was ? 'full' : 'icons'); } catch { /* private window: the choice lasts for this visit */ } return !was; });
   const allowed = useMemo(() => NAV.filter((n) => n.roles.includes(me.role)), [me.role]);
   const sectionOf = (v: string) => allowed.find((n) => pagesOf(n, me.role).some((p) => p.id === v));
   const view = route.view === 'student' || sectionOf(route.view) ? route.view : home(me.role);
@@ -128,8 +130,9 @@ function Shell({ me: first, onSignOut }: { me: Me; onSignOut: () => void }) {
   const current = view === 'student' ? 'students' : section?.id || view;
 
   return (
-    <div className="shell">
+    <div className={cx('shell', rail && 'rail')}>
       <aside className="side">
+        <button className="fold" onClick={fold} aria-label={rail ? 'Show the full menu' : 'Fold the menu to icons'} aria-expanded={!rail} title={rail ? 'Show the full menu' : 'Fold the menu to icons'}><ChevronLeft /></button>
         <a className="brand" onClick={() => go(`/${home(me.role)}`)}><img className="m" src="/mark.png" alt="" /><img className="w" src="/wordmark.png" alt="EduCRM" /></a>
         <button className="find" onClick={() => setPalette(true)}><Search className="ic" /><span>Search</span><kbd>Ctrl K</kbd></button>
         <nav className="nav" aria-label="Main">
@@ -159,7 +162,8 @@ function Shell({ me: first, onSignOut }: { me: Me; onSignOut: () => void }) {
           </>)}</Menu>
         </div>
       </aside>
-      <main className={cx('main', tabs.length > 1 && 'tabbed')} key={view + route.param}>
+      <main className={cx('main', tabs.length > 1 && 'tabbed')} key={view + route.param} data-section={current}>
+        <SectionIcon.Provider value={section?.icon || (view === 'student' ? GraduationCap : null)}>
         {tabs.length > 1 && <nav className="tabs" aria-label={section!.label}>{tabs.map((t) => <a key={t.id} href={`#/${t.id}`} aria-current={view === t.id ? 'page' : undefined}>{t.label}</a>)}</nav>}
         {(view === 'students' || view === 'student') && <div className="wm" aria-hidden="true" style={{ backgroundImage: watermark(`${me.name} · ${me.device}`) }} />}
         {view === 'overview' && <Overview me={me} />}
@@ -174,6 +178,7 @@ function Shell({ me: first, onSignOut }: { me: Me; onSignOut: () => void }) {
         {view === 'staff' && <Staff me={me} />}
         {view === 'setup' && <Setup />}
         {view === 'walk-ins' && <WalkIns me={me} />}
+        </SectionIcon.Provider>
       </main>
       {palette && <Palette onClose={() => setPalette(false)} />}
       {simulator && <Simulator studentId={view === 'student' ? route.param : undefined} onClose={() => setSimulator(false)} />}

@@ -3,7 +3,7 @@ import { useState, type FormEvent } from 'react';
 import type { Me } from '../App';
 import { api, explain, useData } from '../lib/api';
 import { clock, ROLE } from '../lib/fmt';
-import { Avatar, ChoiceField, cx, Dialog, Field, Menu, SelectField, toast } from '../lib/ui';
+import { Avatar, ChoiceField, cx, Dialog, Field, Menu, SelectField, Tile, toast } from '../lib/ui';
 
 type Row = {
   id: string; name: string; email: string; role: string; team: string | null; desk: string | null; courses: string[]; status: string; presence: string;
@@ -30,7 +30,7 @@ export function Staff({ me }: { me: Me }) {
   return (
     <section className="view">
       <div className="head">
-        <h1>Staff <span className="count">{inToday} of {active} in today</span></h1>
+        <h1><Tile />Staff <span className="count">{inToday} of {active} in today</span></h1>
         {data.roles.length > 0 && <button className="btn primary" onClick={() => setDialog({ kind: 'add' })}><Plus className="ic" />Add a person</button>}
       </div>
       <div className="card scroll">

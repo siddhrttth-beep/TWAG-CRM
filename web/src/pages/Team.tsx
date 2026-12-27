@@ -3,7 +3,7 @@ import { useState } from 'react';
 import type { Me } from '../App';
 import { api, explain, useData } from '../lib/api';
 import { ago, clock, rupeesShort, span } from '../lib/fmt';
-import { Avatar, ChannelIcon, cx, Dialog, PeopleMenu, toast } from '../lib/ui';
+import { Avatar, ChannelIcon, cx, Dialog, PeopleMenu, Tile, toast } from '../lib/ui';
 
 export type Alert = { id: string; kind: string; userId: string | null; title: string; detail: string; at: number };
 type Person = { id: string; name: string; role: string; status: string; presence: string; open: number; waiting: number; oldestWaitMs: number | null; overdue: number; firstReplyMs: number | null; enrolled: number; fees: number };
@@ -47,7 +47,7 @@ export function Team({ me }: { me: Me }) {
   return (
     <section className="view">
       <div className="head">
-        <h1>Team</h1>
+        <h1><Tile />Team</h1>
         {data.canToggleAuto && <label className="check" style={{ alignItems: 'center' }}><input type="checkbox" checked={data.autoAssign} onChange={toggleAuto} style={{ marginTop: 0 }} />Assign new leads automatically</label>}
       </div>
       {data.alerts.map((a) => <AlertCard key={a.id} alert={a} onDone={reload} />)}

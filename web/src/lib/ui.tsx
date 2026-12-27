@@ -1,5 +1,5 @@
 import { ChevronDown, FileText, Globe, Mail, MapPin, MessageSquare, PenLine, Phone, Video, X } from 'lucide-react';
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ComponentType, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { initials } from './fmt';
 
 export const cx = (...xs: (string | false | null | undefined)[]) => xs.filter(Boolean).join(' ');
@@ -20,7 +20,13 @@ export function ChannelIcon({ channel }: { channel?: string | null }) {
   return <I className="ic" data-ch={channel || undefined} aria-hidden="true" />;
 }
 
-export const Avatar = ({ name, size }: { name: string; size?: 'lg' | 'xs' }) => <span className={cx('avatar', size)} aria-hidden="true">{initials(name)}</span>;
+const hue = (name: string) => { let h = 0; for (const c of name) h = (h * 31 + c.charCodeAt(0)) % 997; return h % 6; };
+/** Initials on one of six pastels. The colour comes from the name, so a person looks the same on every screen. */
+export const Avatar = ({ name, size }: { name: string; size?: 'lg' | 'xs' }) => <span className={cx('avatar', size)} data-hue={hue(name)} aria-hidden="true">{initials(name)}</span>;
+
+/** The icon of the section on screen, set once by the shell so every page title can show it. */
+export const SectionIcon = createContext<ComponentType | null>(null);
+export function Tile() { const Icon = useContext(SectionIcon); return Icon ? <span className="sec-tile" aria-hidden="true"><Icon /></span> : null; }
 
 export function Dialog({ title, onClose, children, footer, wide }: { title: string; onClose: () => void; children: ReactNode; footer?: ReactNode; wide?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);

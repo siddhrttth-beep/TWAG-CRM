@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import type { Me } from '../App';
 import { api, explain, useData } from '../lib/api';
 import { clock, dayStart, KIND } from '../lib/fmt';
-import { ChannelIcon, cx, go, toast } from '../lib/ui';
+import { ChannelIcon, cx, go, Tile, toast } from '../lib/ui';
 import { SessionDialog } from './Session';
 
 type Evt = { id: string; kind: string; startAt: number; minutes: number; status: string; place: string | null; studentId: string; name: string; course: string | null };
@@ -45,7 +45,7 @@ export function Calendar({ me }: { me: Me }) {
   return (
     <section className="view fit">
       <div className="head">
-        <h1>{title.toLocaleDateString('en-IN', { month: 'long' })} <span>{title.getFullYear()}</span></h1>
+        <h1><Tile />{title.toLocaleDateString('en-IN', { month: 'long' })} <span>{title.getFullYear()}</span></h1>
         <div className="acts">
           <button className="btn" onClick={() => setWeek(workWeek(Date.now()))}>This week</button>
           <button className="btn icon" aria-label="Previous week" onClick={() => setWeek(addDays(week, -7))}><ChevronLeft className="ic" /></button>

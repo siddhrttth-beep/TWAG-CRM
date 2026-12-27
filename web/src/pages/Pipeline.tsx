@@ -2,7 +2,7 @@ import { useState } from 'react';
 import type { Me } from '../App';
 import { api, explain, useData } from '../lib/api';
 import { ago } from '../lib/fmt';
-import { ChannelIcon, cx, toast, Stage } from '../lib/ui';
+import { ChannelIcon, cx, Stage, Tile, toast } from '../lib/ui';
 import { nextLabel } from './Students';
 import { openFrom } from './Today';
 
@@ -29,7 +29,7 @@ export function Pipeline({ me }: { me: Me }) {
   return (
     <section className="view fit">
       <div className="head">
-        <h1>Pipeline {total != null && <span className="num">{total}</span>}</h1>
+        <h1><Tile />Pipeline {total != null && <span className="num">{total}</span>}</h1>
         {me.role === 'lead' && <div className="seg"><button aria-pressed={!mine} onClick={() => setMine(false)}>Team</button><button aria-pressed={mine} onClick={() => setMine(true)}>Mine</button></div>}
       </div>
       <div className="board">

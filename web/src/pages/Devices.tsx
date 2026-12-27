@@ -2,7 +2,7 @@ import { PenLine, Plus } from 'lucide-react';
 import { Fragment, useState, type FormEvent } from 'react';
 import { api, explain, useData } from '../lib/api';
 import { ago } from '../lib/fmt';
-import { cx, Dialog, Field, toast } from '../lib/ui';
+import { cx, Dialog, Field, Tile, toast } from '../lib/ui';
 
 type Data = {
   devices: { id: string; label: string; status: string; enrolledAt: number; lastSeenAt: number | null; userAgent: string | null }[];
@@ -25,7 +25,7 @@ export function Devices() {
 
   return (
     <section className="view">
-      <div className="head"><h1>Devices and limits</h1><button className="btn primary" onClick={() => setAdding(true)}><Plus className="ic" />Register a device</button></div>
+      <div className="head"><h1><Tile />Devices and limits</h1><button className="btn primary" onClick={() => setAdding(true)}><Plus className="ic" />Register a device</button></div>
       <div className="cols2">
         <div className="card scroll">
           <div className="card-h">Registered devices <span>{data.devices.filter((d) => d.status === 'active').length}</span></div>

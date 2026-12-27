@@ -1,8 +1,9 @@
 import { ArrowRight } from 'lucide-react';
+import type { CSSProperties } from 'react';
 import type { Me } from '../App';
 import { useData } from '../lib/api';
 import { CHANNEL, clock, dateShort, rupeesShort, span } from '../lib/fmt';
-import { ChannelIcon, cx } from '../lib/ui';
+import { ChannelIcon, cx, Tile } from '../lib/ui';
 
 type Data = {
   role: Me['role'];
@@ -14,6 +15,7 @@ type Data = {
 };
 type Figure = { label: string; value: string | number; note: string; tone?: 'soon' | 'late' | ''; go: string };
 
+const nth = (i: number) => ({ '--i': i }) as CSSProperties; // its place in the row, read by the opening animation
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const SHORT: Record<string, string> = { Contacted: 'Cont.', Counselled: 'Couns.', Applied: 'Appl.', Enrolled: 'Enrol.' }; // on a phone the six stage names do not fit under their bars
 const WHOSE: Record<Me['role'], string> = { counsellor: 'Your students', lead: 'Your team', manager: 'The whole office' };
@@ -53,7 +55,7 @@ export function Overview({ me }: { me: Me }) {
   return (
     <section className="view overview">
       <div className="head">
-        <h1>Overview <span className="count">{WHOSE[data.role]}</span></h1>
+        <h1><Tile />Overview <span className="count">{WHOSE[data.role]}</span></h1>
         <a className="btn" href={`#/${data.role === 'lead' ? 'team' : 'today'}`}>{data.role === 'counsellor' ? 'Open my day' : data.role === 'lead' ? 'Open the team' : 'Open the office queue'}<ArrowRight className="ic" /></a>
       </div>
 
@@ -66,8 +68,8 @@ export function Overview({ me }: { me: Me }) {
           <div className="card-h">Pipeline <span>{plural(inPipeline, 'student')}</span></div>
           <div className="card-b">
             <div className="colchart stages" role="img" aria-label={`Students by stage: ${data.stages.map((s) => `${s.stage} ${s.n}`).join(', ')}`}>
-              {data.stages.map((s) => (
-                <a className="col" key={s.stage} href="#/pipeline" data-stage={s.stage} data-tip={`${s.stage}: ${plural(s.n, 'student')}${inPipeline ? ` · ${Math.round((s.n / inPipeline) * 100)}%` : ''}`}>
+              {data.stages.map((s, i) => (
+                <a className="col" key={s.stage} href="#/pipeline" style={nth(i)} data-stage={s.stage} data-tip={`${s.stage}: ${plural(s.n, 'student')}${inPipeline ? ` · ${Math.round((s.n / inPipeline) * 100)}%` : ''}`}>
                   <b>{s.n}</b><i style={{ height: `${(s.n / stageMax) * 100}%` }} />
                 </a>
               ))}
@@ -78,8 +80,8 @@ export function Overview({ me }: { me: Me }) {
         <div className="card">
           <div className="card-h">Conversations by channel <span>Last 7 days · {talks}</span></div>
           <div className="card-b">
-            <div className="hbars">{channels.map((c) => (
-              <div className="hbar" key={c.channel} data-tip={`${CHANNEL[c.channel]}: ${plural(c.n, 'conversation')}`}>
+            <div className="hbars">{channels.map((c, i) => (
+              <div className="hbar" key={c.channel} style={nth(i)} data-tip={`${CHANNEL[c.channel]}: ${plural(c.n, 'conversation')}`}>
                 <span className="name"><ChannelIcon channel={c.channel} />{CHANNEL[c.channel]}</span>
                 <span className="track"><i style={{ width: `${(c.n / chMax) * 100}%`, background: `var(--ch-${c.channel})` }} /></span>
                 <b>{c.n}</b>
@@ -95,7 +97,7 @@ export function Overview({ me }: { me: Me }) {
           <div className="card-b">
             <div className="colchart days" role="img" aria-label={`New enquiries a day for the last 14 days: ${data.days.map((d) => `${dateShort(d.day)} ${d.n}`).join(', ')}`}>
               {data.days.map((d, i) => (
-                <span className="col" key={d.day} data-tip={`${i === 13 ? 'Today' : dateShort(d.day)}: ${plural(d.n, 'enquiry', 'enquiries')}`}>
+                <span className="col" key={d.day} style={nth(i)} data-tip={`${i === 13 ? 'Today' : dateShort(d.day)}: ${plural(d.n, 'enquiry', 'enquiries')}`}>
                   {(i === peak || i === 13) && d.n > 0 && <b>{d.n}</b>}<i style={{ height: `${(d.n / dayMax) * 100}%` }} />
                 </span>
               ))}
@@ -107,8 +109,8 @@ export function Overview({ me }: { me: Me }) {
           <div className="card">
             <div className="card-h">Workload <span>Open students</span></div>
             <div className="card-b">
-              <div className="hbars people">{people.map((p) => (
-                <a className="hbar" key={p.id} href="#/team" data-tip={`${p.name}: ${p.open} open, ${p.waiting} waiting for a reply`}>
+              <div className="hbars people">{people.map((p, i) => (
+                <a className="hbar" key={p.id} href="#/team" style={nth(i)} data-tip={`${p.name}: ${p.open} open, ${p.waiting} waiting for a reply`}>
                   <span className="name">{p.name}</span>
                   <span className="track"><i style={{ width: `${(p.open / openMax) * 100}%` }} /></span>
                   <b>{p.open}</b>

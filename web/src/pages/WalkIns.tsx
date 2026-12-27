@@ -3,7 +3,7 @@ import { useState, type FormEvent } from 'react';
 import type { Me } from '../App';
 import { api, explain, useData } from '../lib/api';
 import { clock } from '../lib/fmt';
-import { Avatar, CollegeField, CourseField, Dialog, Field, toast } from '../lib/ui';
+import { Avatar, CollegeField, CourseField, Dialog, Field, Tile, toast } from '../lib/ui';
 
 const EMPTY = { name: '', phone: '', course: '', college: '', purpose: '', consent: false };
 type Visit = { id: string; at: number; reason: string | null; studentId: string | null; name: string | null; course: string | null; college: string | null; ownerName: string | null; editable: boolean; fresh: boolean };
@@ -43,7 +43,7 @@ export function WalkIns({ me }: { me: Me }) {
   const mine = me.role === 'counsellor'; // a counsellor's list is their own students, so naming the counsellor on each row adds nothing
   return (
     <section className="view">
-      <div className="head"><h1>Walk-ins</h1></div>
+      <div className="head"><h1><Tile />Walk-ins</h1></div>
       <div className="card figures">
         <div><span>Walk-ins today</span><b>{visits.length}</b></div>
         <div><span>Booked visits still to come</span><b>{toCome}</b></div>

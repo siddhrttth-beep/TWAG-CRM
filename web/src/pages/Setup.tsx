@@ -1,7 +1,7 @@
 import { ArrowUpRight, Check, Copy, Plus, X } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { api, explain, useData } from '../lib/api';
-import { ChannelIcon, cx, toast } from '../lib/ui';
+import { ChannelIcon, cx, Tile, toast } from '../lib/ui';
 
 type Step = { id: string; label: string; done: boolean; detail: string; go: string };
 type Channel = { channel: string; label: string; provider: string; mode: string; today: number; ready: boolean; needs: string };
@@ -21,7 +21,7 @@ export function Setup() {
 
   return (
     <section className="view">
-      <div className="head"><h1>Setup <span className="count">{done} of {data.steps.length} done</span></h1></div>
+      <div className="head"><h1><Tile />Setup <span className="count">{done} of {data.steps.length} done</span></h1></div>
       <div className="cols2 even">
         <div className="stack">
           <div className="card">

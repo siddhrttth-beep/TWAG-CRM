@@ -1,7 +1,7 @@
 import type { Me } from '../App';
 import { useData } from '../lib/api';
 import { ago, clock, due, KIND, longDate, sourceChannel, waitTone } from '../lib/fmt';
-import { Avatar, ChannelIcon, cx, go, Stage } from '../lib/ui';
+import { Avatar, ChannelIcon, cx, go, Stage, Tile } from '../lib/ui';
 
 type Row = { id: string; name: string; stage?: string; course: string | null; source: string | null; lastChannel: string | null; nextStep: string | null; nextDueAt: number | null; waitingSince: number | null; waitingChannel: string | null; waitingText: string | null; createdAt: number; ownerName?: string | null };
 type Data = { office?: boolean; waiting: Row[]; due: Row[]; fresh: Row[]; schedule: { id: string; kind: string; startAt: number; minutes: number; status: string; studentId: string; name: string; ownerName?: string | null }[] };
@@ -27,7 +27,7 @@ export function Today({ me }: { me: Me }) {
   return (
     <section className="view">
       <div className="head">
-        <h1>Today <span className="count">{longDate(now)}</span></h1>
+        <h1><Tile />Today <span className="count">{longDate(now)}</span></h1>
         {ids.length > 0 && !data.office && <button className="btn primary" onClick={() => openFrom(ids, ids[0], 'today')}>Start queue</button>}
       </div>
       <div className="split">
