@@ -34,7 +34,7 @@ These are test accounts on synthetic data. The code and password appear on scree
 Things worth trying:
 
 - **Counsellor:** open **Today**, press **Start queue**, reply on WhatsApp, place a call, set the next step. Use **Channel simulator** in the sidebar to fire an inbound message on each channel and watch it land on the timeline.
-- **Website chat:** open `/chat.html` in a private window, start a chat, and answer it from the student's record.
+- **Web chat:** open `/chat.html` in a private window, start a chat, and answer it from the student's record.
 - **Team lead:** open **Team** to assign new leads and review the paused account. Open **Access log** and choose **Blocked**.
 - **Manager:** open a student and reveal the phone number (a reason is required, and it is logged). Open **Devices** to issue a one-time code or revoke a device; the revoked browser is locked out on its next click.
 - **Try to get data out:** select a list and copy it, open the link in another browser, or open more than 40 student records in ten minutes as a counsellor.
@@ -115,7 +115,7 @@ Each provider posts its own webhook format to `POST /gateway/in/<channel>` with 
 | `video` | Jitsi Meet room per session | Live link, sent to the student on WhatsApp or SMS |
 | `walkin` | Front desk form | Live |
 
-Website chat, video and walk-ins work fully with no provider. WhatsApp, SMS, calls and email run in **test mode**: messages are stored, shown on the timeline and given delivery receipts by a timer, but nothing is sent to a real phone. The Team screen shows which channels are in test mode. Only WhatsApp has a live send path so far, switched on by its two variables; it is written to Meta's documented format but has not been run against a real WhatsApp Business account. SMS, calls and email accept real provider webhooks, and their outbound side needs a provider call added before they send for real.
+Web chat, video and walk-ins work fully with no provider. WhatsApp, SMS, calls and email run in **test mode**: messages are stored, shown on the timeline and given delivery receipts by a timer, but nothing is sent to a real phone. The Team screen shows which channels are in test mode. Only WhatsApp has a live send path so far, switched on by its two variables; it is written to Meta's documented format but has not been run against a real WhatsApp Business account. SMS, calls and email accept real provider webhooks, and their outbound side needs a provider call added before they send for real.
 
 ## Layout
 

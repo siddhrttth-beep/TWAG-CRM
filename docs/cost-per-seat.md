@@ -29,7 +29,7 @@ There is no licence fee. The server uses no paid software, and the code belongs 
 | WhatsApp re-engagement templates (marketing) | 50 messages | ₹0.8631 | ₹43.16 |
 | SMS | 100 messages | ₹0.2000 | ₹20.00 |
 | Email (Amazon SES, $0.10 per 1,000) | 500 emails | ₹0.0093 | ₹4.65 |
-| Website chat, video sessions, walk-ins | | no provider fee | ₹0 |
+| Web chat, video sessions, walk-ins | | no provider fee | ₹0 |
 | **Provider fees per seat** | | | **₹884** |
 
 These fees go to Meta, the telephony company and the SMS company, and are the same whichever CRM an office uses. The volumes are assumptions; change them in the workbook. A masked call has two legs, the office line and the student, so each minute of talk is billed twice.
