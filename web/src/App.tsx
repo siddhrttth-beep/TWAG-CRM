@@ -30,7 +30,7 @@ type Role = Me['role'];
 type Page = { id: string; label: string; roles?: Role[]; labels?: Partial<Record<Role, string>> };
 const ALL: Role[] = ['counsellor', 'lead', 'manager'];
 const NAV: { id: string; label: string; icon: typeof Sun; group: string; roles: Role[]; tabs?: Page[] }[] = [
-  { id: 'overview', label: 'Overview', icon: LayoutDashboard, group: 'work', roles: ['lead', 'manager'], tabs: [{ id: 'overview', label: 'Overview' }, { id: 'reports', label: 'Reports' }] },
+  { id: 'overview', label: 'Overview', icon: LayoutDashboard, group: 'work', roles: ['lead', 'manager'] },
   { id: 'today', label: 'Today', icon: Sun, group: 'work', roles: ALL, tabs: [{ id: 'today', label: 'My day', labels: { manager: 'Office queue' } }, { id: 'walk-ins', label: 'Walk-ins' }] },
   { id: 'students', label: 'Students', icon: GraduationCap, group: 'work', roles: ALL },
   { id: 'pipeline', label: 'Pipeline', icon: Columns3, group: 'work', roles: ALL },
@@ -178,7 +178,7 @@ function Shell({ me: first, onSignOut }: { me: Me; onSignOut: () => void }) {
         <SectionIcon.Provider value={section?.icon || (view === 'student' ? GraduationCap : null)}>
         {tabs.length > 1 && <nav className="tabs" aria-label={section!.label}>{tabs.map((t) => <a key={t.id} href={`#/${t.id}`} aria-current={view === t.id ? 'page' : undefined}>{t.label}</a>)}</nav>}
         {(view === 'students' || view === 'student') && <div className="wm" aria-hidden="true" style={{ backgroundImage: watermark(`${me.name} · ${me.device}`, night) }} />}
-        {(view === 'overview' || view === 'reports') && <Overview me={me} reports={view === 'reports'} />}
+        {view === 'overview' && <Overview me={me} />}
         {view === 'today' && <Today me={me} />}
         {view === 'students' && <Students me={me} query={route.query} />}
         {view === 'student' && <Student me={me} id={route.param} />}

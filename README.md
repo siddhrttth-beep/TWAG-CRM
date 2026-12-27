@@ -176,7 +176,7 @@ All data is synthetic. Names are generated from common first and last names, pho
 - Fees are a record of what was quoted and received, for counsellors and managers. It is not an accounting system and issues no receipts.
 - Attendance is the first and last activity from an office device each day, not a leave or payroll system.
 - WhatsApp, SMS, calls and email run in test mode until a manager pastes the provider's keys in **Settings › Setup › Channels › Connect**. Keys are sealed with AES-256-GCM before they are stored, are used only by the server, and are never sent back to a browser (the screen shows the last four characters). The live requests follow the published formats of the WhatsApp Cloud API, Twilio (SMS), SendGrid (email) and Exotel (calls). No provider keys were available during the event, so these four live paths have not been run against real accounts; the server test covers storing, hiding and removing keys.
-- The menu: Search and the notifications bell share the top row; night mode and, in demo mode, the message simulator are in the account menu. Team leads and managers have a **Reports** tab beside Overview (lead sources, conversations by channel, lost reasons).
+- The menu: Search and the notifications bell share the top row; night mode and, in demo mode, the message simulator are in the account menu. Overview shows the pipeline, conversations by channel, new enquiries and workload to team leads; managers also see lead sources and lost reasons there.
 
 ## Credits
 
