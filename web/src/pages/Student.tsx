@@ -241,7 +241,7 @@ function Conversation({ data, id, reload, onVisit }: { data: Data; id: string; r
     rows.push(<Entry key={i.id} i={i} />);
   }
   const placeholder = channel === 'note' ? 'Add a note for your team' : channel === 'email' ? 'Write an email' : channel === 'sms' ? 'Write an SMS' : channel === 'chat' ? 'Reply in the website chat' : 'Reply on WhatsApp';
-  const options: [string, string][] = [['whatsapp', 'WhatsApp'], ['sms', 'SMS'], ['email', 'Email'], ...(data.chatLive ? [['chat', 'Chat'] as [string, string]] : []), ['note', 'Note']];
+  const options: [string, string][] = [['whatsapp', 'WhatsApp'], ['sms', 'SMS'], ['email', 'Email'], ...(data.chatLive ? [['chat', 'Web chat'] as [string, string]] : []), ['note', 'Note']];
 
   return (
     <div className="card thread-card">

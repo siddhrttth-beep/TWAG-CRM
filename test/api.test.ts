@@ -202,7 +202,7 @@ test('the website chat can add an enquiry but cannot read anything', async () =>
   const { token } = (await start.json()) as { token: string };
   assert.ok(token.length > 20);
   assert.equal((await fetch(`${base}/api/students`)).status, 403);
-  assert.equal(db.get<any>("SELECT source FROM students WHERE name='Web Visitor'").source, 'Website chat');
+  assert.equal(db.get<any>("SELECT source FROM students WHERE name='Web Visitor'").source, 'Web chat');
 });
 
 test('the access log cannot be edited, and its hash chain verifies', async () => {

@@ -81,7 +81,7 @@ button.pill{cursor:pointer}
 .bubble{white-space:pre-wrap;overflow-wrap:anywhere}
 .event p{white-space:pre-wrap}
 .event a{color:var(--sky-ink);font-weight:500}
-.note-out .bubble{background:#FFF7E0}
+.note-out .bubble{background:color-mix(in srgb,var(--yellow) 45%,var(--surface))}
 .danger-link{color:var(--coral-ink)}
 
 /* calendar */
@@ -119,7 +119,7 @@ button.pill{cursor:pointer}
 /* settings */
 .cols2{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:16px;align-items:start}
 .rules{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 16px;font-size:13px}
-.rules dt{color:var(--text-2)}.rules dd{font-variant-numeric:tabular-nums;font-weight:500}
+.rules dt{color:var(--text-2)}.rules dd{font-variant-numeric:tabular-nums;font-weight:500;text-align:right}
 .inline{display:flex;gap:8px;padding:12px 16px;border-top:1px solid var(--line)}
 .inline .input{height:32px;font-size:13px}
 .frontdesk{max-width:560px}

@@ -52,9 +52,9 @@ export function Team({ me }: { me: Me }) {
       </div>
       {data.alerts.map((a) => <AlertCard key={a.id} alert={a} onDone={reload} />)}
       <div className="card figures">
-        <div><span>Waiting for a reply</span><b>{f.waiting}</b><small className={cx(f.waitingOverHour > 0 && 'late')}>{f.waitingOverHour} over 1 hour</small></div>
+        <div><span>Waiting for a reply</span><b>{f.waiting}</b><small className={cx(f.waitingOverHour > 0 && 'soon')}>{f.waitingOverHour} over 1 hour</small></div>
         <div><span>First reply, median</span><b>{span(f.firstReplyMs)}</b><small>Target {span(f.firstReplyTargetMs)}</small></div>
-        <div><span>Unassigned leads</span><b>{f.unassigned}</b><small className={cx(f.unassigned > 0 && 'soon')}>{f.unassigned ? `Oldest ${span(f.oldestUnassignedMs)}` : 'None waiting'}</small></div>
+        <div><span>Unassigned leads</span><b>{f.unassigned}</b><small className={cx(f.unassigned > 0 && ((f.oldestUnassignedMs || 0) > 7_200_000 ? 'late' : (f.oldestUnassignedMs || 0) > 3_600_000 && 'soon'))}>{f.unassigned ? `Oldest ${span(f.oldestUnassignedMs)}` : 'None waiting'}</small></div>
         <div><span>Enrolled this month</span><b>{f.enrolled}</b><small>Across the team</small></div>
       </div>
       <div className="split">
@@ -68,7 +68,7 @@ export function Team({ me }: { me: Me }) {
                 <td className="num">{p.open}<span className="load"><i style={{ width: `${Math.round((p.open / max) * 100)}%` }} /></span></td>
                 <td className="r num">{p.waiting}</td>
                 <td className={cx('r num', p.oldestWaitMs != null && (p.oldestWaitMs > 7_200_000 ? 'late' : p.oldestWaitMs > 3_600_000 && 'soon'))}>{span(p.oldestWaitMs)}</td>
-                <td className={cx('r num', p.overdue > 3 && 'late')}>{p.overdue}</td>
+                <td className={cx('r num', p.overdue > 3 && 'late')}>{p.overdue > 3 && <span className="dot coral" />}{p.overdue}</td>
                 <td className="r num">{span(p.firstReplyMs)}</td>
                 <td className="r num">{p.enrolled}</td>
               </tr>
@@ -88,7 +88,7 @@ export function Team({ me }: { me: Me }) {
           <div className="card">
             <div className="card-h">Channels<span>Today</span></div>
             <div className="list">{data.channels.map((c) => (
-              <div className="li chn" key={c.channel} title={`${c.provider}${c.mode === 'live' ? '' : ' · test mode'}`}><ChannelIcon channel={c.channel} /><b>{c.label}</b><small>{c.mode === 'live' || c.mode === 'built-in' ? '' : 'Test mode'}</small><span className="num">{c.today}</span><span className="dot mint" /></div>
+              <div className="li chn" key={c.channel} title={`${c.provider}${c.mode === 'live' ? '' : ' · test mode'}`}><ChannelIcon channel={c.channel} /><b>{c.label}</b><small>{c.mode === 'live' || c.mode === 'built-in' ? '' : 'Test mode'}</small><span className="num">{c.today}</span></div>
             ))}</div>
           </div>
         </div>

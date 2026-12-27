@@ -45,7 +45,7 @@ export function Devices() {
           <div className="card">
             <div className="card-h">Office networks</div>
             <div className="list">{data.networks.map((n) => (
-              <div className="li" key={n.cidr} style={{ gridTemplateColumns: 'minmax(0,1fr) auto' }}><div><b className="mono">{n.cidr}</b><small>{n.label}</small></div>{!n.fixed && <button className="btn sm ghost" onClick={() => removeNetwork(n.cidr)}>Remove</button>}</div>
+              <div className="li" key={n.cidr} style={{ gridTemplateColumns: 'minmax(0,1fr) auto' }}><div><b className="mono">{n.cidr}</b><small>{n.label}</small></div>{!n.fixed && <button className="btn sm" onClick={() => removeNetwork(n.cidr)}>Remove</button>}</div>
             ))}</div>
             <form className="inline" onSubmit={addNetwork}><input className="input" value={cidr} onChange={(e) => setCidr(e.target.value)} placeholder="203.0.113.0/24" aria-label="Network to add" required /><button className="btn sm">Add</button></form>
           </div>

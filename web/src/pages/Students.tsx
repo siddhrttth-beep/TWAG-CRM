@@ -2,7 +2,7 @@ import { Plus, Search } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
 import type { Me } from '../App';
 import { api, explain, useData } from '../lib/api';
-import { ago, due, sourceChannel, STAGES } from '../lib/fmt';
+import { ago, due, sourceChannel, STAGES, waitTone } from '../lib/fmt';
 import { Avatar, ChannelIcon, cx, Dialog, Field, go, Pages, toast, Stage } from '../lib/ui';
 import { openFrom } from './Today';
 
@@ -11,9 +11,9 @@ type Data = { total: number; page: number; pages: number; rows: Row[]; courses: 
 
 /** What a student needs next, in three words. */
 export function nextLabel(r: { stage: string; ownerId?: string | null; waitingSince: number | null; nextDueAt: number | null }) {
-  if (r.stage === 'Enrolled') return { text: 'Enrolled', tone: 'ok' };
+  if (r.stage === 'Enrolled') return { text: 'Enrolled', tone: 'quiet' };
   if (r.ownerId === null) return { text: 'Unassigned', tone: 'soon' };
-  if (r.waitingSince) return { text: 'Reply due', tone: Date.now() - r.waitingSince > 7_200_000 ? 'late' : 'soon' };
+  if (r.waitingSince) return { text: 'Reply due', tone: waitTone(r.waitingSince) };
   return due(r.nextDueAt);
 }
 

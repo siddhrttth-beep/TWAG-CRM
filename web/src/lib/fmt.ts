@@ -26,13 +26,13 @@ export function dayLabel(t: number, now = Date.now()) {
   return shortDate(t);
 }
 
-export type Tone = '' | 'soon' | 'late' | 'ok';
+export type Tone = '' | 'soon' | 'late' | 'ok' | 'quiet';
 /** How a next step reads in a list: what is due and how urgent it is. */
 export function due(t: number | null | undefined, now = Date.now()): { text: string; tone: Tone } {
   if (!t) return { text: 'No next step', tone: 'late' };
   const diff = Math.round((dayStart(t) - dayStart(now)) / DAY);
   if (diff < 0) return { text: `Overdue ${-diff} day${diff === -1 ? '' : 's'}`, tone: 'late' };
-  if (diff === 0) return { text: `Due ${clock(t)}`, tone: t < now ? 'soon' : '' };
+  if (diff === 0) return t < now ? { text: `Overdue since ${clock(t)}`, tone: 'late' } : { text: `Due ${clock(t)}`, tone: t - now < HOUR ? 'soon' : '' };
   if (diff === 1) return { text: `Due tomorrow`, tone: '' };
   if (diff < 7) return { text: `Due ${new Date(t).toLocaleDateString('en-IN', { weekday: 'short' })}`, tone: '' };
   return { text: `Due ${new Date(t).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}`, tone: '' };

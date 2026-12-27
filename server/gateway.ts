@@ -90,7 +90,7 @@ export const adapters: Record<Channel, Adapter> = {
     sample: (w, text) => ({ from: `${w.name} <${w.email}>`, to: 'admissions@college.example', subject: 'Admission enquiry', text }),
   },
   chat: {
-    label: 'Website chat', provider: 'Built in', source: 'Website chat',
+    label: 'Web chat', provider: 'Built in', source: 'Web chat',
     parse: (p) => (p?.text ? [{ type: 'event', studentId: p.studentId, phone: p.phone, name: p.name, course: p.course, kind: 'message', body: String(p.text) }] : []),
     live: () => true,
     sample: (w, text) => ({ studentId: w.studentId, name: w.name, phone: w.phone, text }),

@@ -90,7 +90,7 @@ function seedData() {
     email: (c) => `Admission enquiry\n\nHello, please share the eligibility and the last date to apply for ${c}.`,
     sms: (c) => `Pls call me regarding ${c} admission`,
   };
-  const sourceOf: Record<string, string> = { whatsapp: 'WhatsApp', chat: 'Website chat', email: 'Email', sms: 'SMS', call: 'Phone call', walkin: 'Walk-in' };
+  const sourceOf: Record<string, string> = { whatsapp: 'WhatsApp', chat: 'Web chat', email: 'Email', sms: 'SMS', call: 'Phone call', walkin: 'Walk-in' };
 
   for (let n = 0; n < 240; n++) {
     let name = '';

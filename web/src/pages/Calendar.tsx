@@ -67,6 +67,7 @@ export function Calendar({ me }: { me: Me }) {
               )}
             </div>
           </div>
+          <div className="key"><span><i />Call</span><span><i data-kind="video" />Video</span><span><i data-kind="visit" />Campus visit</span><span><i className="maybe" />Tentative</span></div>
         </div>
         <div className="card week">
           <div className="week-h"><div />{days.map((d) => <div key={d} className={cx(d === today && 'now')}>{new Date(d).toLocaleDateString('en-IN', { weekday: 'short' })}<b>{new Date(d).getDate()}</b></div>)}</div>
@@ -121,8 +122,8 @@ function MiniMonth({ week, today, onPick }: { week: number; today: number; onPic
   return (
     <div className="mini-g">
       {['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((d, i) => <span className="dow" key={i}>{d}</span>)}
-      {cells.map((t) => { const d = new Date(t); const inWeek = t >= week && t < addDays(week, 7); return (
-        <button key={t} className={cx(d.getMonth() !== anchor.getMonth() && 'off', inWeek && 'wk', t === week && 'a', t === addDays(week, 6) && 'z', t === today && 'now')} onClick={() => onPick(t)} aria-label={d.toDateString()}>
+      {cells.map((t) => { const d = new Date(t); const inWeek = t >= week && t < addDays(week, 6); return (
+        <button key={t} className={cx(d.getMonth() !== anchor.getMonth() && 'off', inWeek && 'wk', t === week && 'a', t === addDays(week, 5) && 'z', t === today && 'now')} onClick={() => onPick(t)} aria-label={d.toDateString()}>
           {t === today ? <b>{d.getDate()}</b> : d.getDate()}
         </button>
       ); })}

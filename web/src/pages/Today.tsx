@@ -39,7 +39,7 @@ export function Today({ me }: { me: Me }) {
               <div className="rows">{rows.map((r) => { const v = view(r); return (
                 <button className="row" key={r.id} onClick={() => openFrom(ids, r.id, 'today')}>
                   <Avatar name={r.name} />
-                  <span className="who"><b>{r.name}</b><span>{r.stage && <Stage stage={r.stage} dot />}{r.course || 'Course not set'}</span></span>
+                  <span className="who"><b>{r.name}</b><span>{r.stage && <><Stage stage={r.stage} dot />{r.stage} · </>}{r.course || 'Course not set'}</span></span>
                   <span className="what"><ChannelIcon channel={v.icon} /><span>{v.text}</span></span>
                   <span className={cx('when', v.tone)}>{v.when}</span>
                 </button>
