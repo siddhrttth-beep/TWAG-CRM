@@ -100,9 +100,9 @@ export function App() {
 }
 
 /** A faint, repeating name-and-device mark on screens that show student details, so a photo of the screen names its source. */
-const watermark = (text: string) => {
+const watermark = (text: string, night: boolean) => {
   const safe = text.replace(/[<>&"']/g, '');
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="420" height="260"><text x="20" y="150" transform="rotate(-22 210 130)" font-family="Inter,Arial,sans-serif" font-size="13" fill="#000" fill-opacity=".04">${safe} · ${new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}</text></svg>`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="420" height="260"><text x="20" y="150" transform="rotate(-22 210 130)" font-family="Inter,Arial,sans-serif" font-size="13" fill="${night ? '#fff' : '#000'}" fill-opacity="${night ? '.055' : '.04'}">${safe} · ${new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}</text></svg>`;
   return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
 };
 
@@ -174,7 +174,7 @@ function Shell({ me: first, onSignOut }: { me: Me; onSignOut: () => void }) {
       <main className={cx('main', tabs.length > 1 && 'tabbed')} key={view + route.param} data-section={current}>
         <SectionIcon.Provider value={section?.icon || (view === 'student' ? GraduationCap : null)}>
         {tabs.length > 1 && <nav className="tabs" aria-label={section!.label}>{tabs.map((t) => <a key={t.id} href={`#/${t.id}`} aria-current={view === t.id ? 'page' : undefined}>{t.label}</a>)}</nav>}
-        {(view === 'students' || view === 'student') && <div className="wm" aria-hidden="true" style={{ backgroundImage: watermark(`${me.name} · ${me.device}`) }} />}
+        {(view === 'students' || view === 'student') && <div className="wm" aria-hidden="true" style={{ backgroundImage: watermark(`${me.name} · ${me.device}`, night) }} />}
         {view === 'overview' && <Overview me={me} />}
         {view === 'today' && <Today me={me} />}
         {view === 'students' && <Students me={me} query={route.query} />}

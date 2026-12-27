@@ -27,7 +27,7 @@ A device is enrolled with a one-time code and revoked in one click.
 - Messages between staff stay inside EduCRM. A phone number or email address typed into one is removed on the server before it is stored, and the attempt is logged. A student is shared as a link, which opens only for someone already allowed to see that record.
 - A counsellor who opens more than 40 records in 10 minutes is paused, and the team lead is alerted.
 - A manager can change each limit inside a range fixed in the server, so a limit can be loosened but never removed. Each change is logged with the old and new value, where team leads can read it.
-- Copying more than three lines, and printing, are blocked and logged. Student screens carry a watermark of the account, device and date.
+- Copying more than three lines, and printing, are blocked and logged. Student screens carry a watermark of the account, device and date, in day and night mode alike.
 - A strict Content Security Policy allows scripts and connections from the app's own origin only.
 
 ## 4. The record of who saw what

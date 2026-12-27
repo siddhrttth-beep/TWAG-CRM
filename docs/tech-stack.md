@@ -11,7 +11,7 @@
 | Device identity | Web Crypto ECDSA P-256, non-extractable key in IndexedDB | Works in every current browser with no software to install on office computers |
 | Encryption | AES-256-GCM for contacts, HMAC-SHA-256 look-up index, scrypt for passwords, keyed HMAC-SHA-256 chain for the log | All from Node's standard library |
 | Channels | One gateway with seven adapters: WhatsApp Cloud API, SMS, cloud telephony, inbound email, website chat, Jitsi Meet video, walk-in form | Adding or swapping a provider is one adapter |
-| Icons and fonts | Lucide, Simple Icons, Inter, Plus Jakarta Sans, JetBrains Mono | Open licences, served from the app itself |
+| Icons and fonts | Lucide, Simple Icons, Sora, Inter, Plus Jakarta Sans, JetBrains Mono | Open licences, served from the app itself |
 | Hosting | One small container or virtual server | Dockerfile and Render blueprint included |
 | Tests | Node's built-in test runner; Playwright for browser journeys | No test dependencies in the repository |
 

@@ -58,3 +58,20 @@
 .book .chip[aria-pressed="true"]{background:var(--text);border-color:var(--text);color:#fff}
 .book .num{font-variant-numeric:tabular-nums}
 .site .sp{flex:1}
+
+/* TAWG look for the two public pages: the same navy, green and Sora as the staff app, set on the page itself. */
+@font-face{font-family:"Sora";font-style:normal;font-display:swap;font-weight:100 800;src:url(./fonts/sora-latin-wght-normal.woff2) format("woff2-variations"),url(./fonts/sora-latin-wght-normal.woff2) format("woff2");
+  unicode-range:U+0,U+D,U+20-7E,U+A0-FF,U+131,U+152-153,U+1FA,U+2C6,U+2DA,U+2DC,U+300-301,U+303-304,U+308,U+30A,U+2013-2014,U+2018-201A,U+201C-201E,U+2022,U+2026,U+2032-2033,U+2039-203A,U+2044,U+20AC,U+2122,U+2212,U+2215}
+.site{
+  --bg:#F3F6FA; --surface:#FFFFFF; --hover:#EAEFF5; --fill:#EEF2F7; --line:#E1E7EF; --line-2:#C9D3DF;
+  --text:#0F2A47; --text-2:#3A4D66; --text-3:#56677C;
+  --sky:#DDF3E4; --sky-mid:#15803D; --sky-ink:#166534; --mint:#D3F2DC; --mint-mid:#16A34A; --mint-ink:#166534;
+  --coral:#FBDEDB; --coral-mid:#D24A40; --coral-ink:#A3271F;
+  --display:"Sora","Inter",system-ui,sans-serif; --body:"Sora","Inter",system-ui,-apple-system,"Segoe UI",sans-serif;
+  font-family:var(--body);color:var(--text);
+}
+.site .btn{border-radius:10px;font-weight:600}
+.site .btn.primary{background:#15803D;border-color:#126B33;color:#fff}
+.site .btn.primary:hover{background:#126B33}
+.site input,.site select,.site textarea{border-radius:10px;caret-color:#15803D}
+.site :focus-visible{outline-color:#15803D}

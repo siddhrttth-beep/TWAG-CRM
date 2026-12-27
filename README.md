@@ -15,6 +15,7 @@ It also covers lead capture and allocation, the counselling pipeline, a session 
 | ![Access log](docs/screens/access-log.png) | ![Team](docs/screens/team.png) |
 | ![Walk-ins](docs/screens/walk-ins.png) | ![Staff](docs/screens/staff.png) |
 | ![Overview](docs/screens/overview.png) | ![Devices and limits](docs/screens/settings.png) |
+| ![Messages](docs/screens/messages.png) | ![Overview at night](docs/screens/overview-night.png) |
 
 ![Architecture](docs/architecture.png)
 
@@ -150,7 +151,7 @@ server/      Node.js server (TypeScript, run directly by Node)
   boot.ts        first start of a real office (manager account, device code)
   routes-*.ts    API
   seed.ts        synthetic data
-web/         React app (Vite) and the public chat and booking pages
+web/         React app (Vite) and the public chat and booking pages; src/tawg.css is the TAWG theme, day and night
 test/        end-to-end server tests
 docs/        architecture diagram, security note, cost sheet, stack brief, slides, screenshots
 ```
@@ -169,7 +170,7 @@ All data is synthetic. Names are generated from common first and last names, pho
 
 - A channel a manager adds in Setup (Instagram, Telegram and so on) receives messages at once through its own webhook address and shows on the same timeline. Replies on that channel need the provider's send call written into an adapter in `server/gateway.ts`.
 - Lists of students cannot be downloaded at any setting. The one download a manager can switch on is a summary of counts (per stage, per counsellor, per channel) with no student in it.
-- Night mode is a display preference kept in the browser; it changes colours only.
+- The look follows TAWG Edu's own palette (navy, green, white) in `web/src/tawg.css`, loaded after the base styles; removing that one import returns the neutral base theme. Day and night are a display preference kept in the browser (the switch is at the foot of the menu); the screen watermark shows in both.
 - Staff screens are in English. The language switch (English and Hindi) is on the two public pages only.
 - The consent box on the public pages asks a visitor to confirm they are 18 or have a parent's agreement. It does not verify a parent's identity, which the DPDP Act will require for under-18s.
 - Fees are a record of what was quoted and received, for counsellors and managers. It is not an accounting system and issues no receipts.
@@ -183,7 +184,7 @@ All data is synthetic. Names are generated from common first and last names, pho
 - **Runtime:** [Node.js](https://nodejs.org) 22, including its built-in SQLite, HTTP and crypto modules.
 - **Web app:** [React](https://react.dev) 18 (MIT), [Vite](https://vitejs.dev) 5 (MIT), [TypeScript](https://www.typescriptlang.org) (Apache-2.0).
 - **Icons:** [Lucide](https://lucide.dev) (ISC). The WhatsApp glyph is from [Simple Icons](https://simpleicons.org) (CC0).
-- **Fonts:** [Inter](https://rsms.me/inter/), [Plus Jakarta Sans](https://github.com/tokotype/PlusJakartaSans) and [JetBrains Mono](https://www.jetbrains.com/lp/mono/), all under the SIL Open Font License, bundled through [Fontsource](https://fontsource.org).
+- **Fonts:** [Sora](https://github.com/sora-xor/sora-font), [Inter](https://rsms.me/inter/), [Plus Jakarta Sans](https://github.com/tokotype/PlusJakartaSans) and [JetBrains Mono](https://www.jetbrains.com/lp/mono/), all under the SIL Open Font License, bundled through [Fontsource](https://fontsource.org).
 - **Video sessions:** [Jitsi Meet](https://jitsi.org) (Apache-2.0).
 - **Logo:** supplied by the entrant.
 
