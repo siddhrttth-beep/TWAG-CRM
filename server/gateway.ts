@@ -6,7 +6,7 @@
 import { audit } from './audit.ts';
 import { autoAssign } from './allocate.ts';
 import { maskEmail, maskPhone, newId, redact, token, unseal } from './crypto.ts';
-import { all, get, run } from './db.ts';
+import { all, get, run, setting } from './db.ts';
 import { publish, tellVisitor } from './sse.ts';
 import { tellStudent, addInteraction, createStudent, findByContact } from './students.ts';
 import { HttpError, type Channel, type Ctx, type Student } from './types.ts';
@@ -109,11 +109,28 @@ export const adapters: Record<Channel, Adapter> = {
   },
 };
 
+// Channels a manager adds from Setup. Each gets its own webhook address on the same gateway and a plain message shape
+// ({ from, name, text, id }); what arrives lands on the same timeline as every other channel. Replies still go out on
+// the built-in channels until the provider's send call is written into an adapter above.
+export type Extra = { id: string; label: string; provider: string };
+export const extraChannels = (): Extra[] => { try { return JSON.parse(setting('extra_channels', '[]')) as Extra[]; } catch { return []; } };
+const custom = (x: Extra): Adapter => ({
+  label: x.label, provider: x.provider || 'Webhook', source: x.label,
+  parse: (p) => (p?.text || p?.body ? [{ type: 'event', phone: p.phone || p.from, email: p.email, name: p.name, kind: 'message', body: String(p.text || p.body).slice(0, 2000), ref: p.id ? String(p.id) : undefined }] : []),
+  sample: (w, text) => ({ id: `msg_${token().slice(0, 12)}`, from: w.phone, name: w.name, text }),
+});
+export function adapterFor(channel: string): Adapter | undefined {
+  if (Object.hasOwn(adapters, channel)) return adapters[channel as Channel];
+  const x = extraChannels().find((c) => c.id === channel);
+  return x && custom(x);
+}
+
 export const channelMode = (c: Channel) => (adapters[c].live?.() ? 'live' : 'simulated');
 
 /** Inbound: provider webhook or simulator → normalise → find or create the student → one timeline. */
-export function receive(channel: Channel, payload: unknown): { studentId: string; created: boolean }[] {
-  const a = adapters[channel];
+export function receive(name: string, payload: unknown): { studentId: string; created: boolean }[] {
+  const a = adapterFor(name);
+  const channel = name as Channel;
   if (!a) throw new HttpError(404, 'unknown_channel');
   const out: { studentId: string; created: boolean }[] = [];
   for (const item of a.parse(payload)) {
@@ -230,5 +247,8 @@ export function channelHealth() {
   const start = new Date();
   start.setHours(0, 0, 0, 0);
   const counts = new Map(all<{ channel: string; n: number }>('SELECT channel, COUNT(*) n FROM interactions WHERE at>? GROUP BY channel', start.getTime()).map((r) => [r.channel, r.n]));
-  return (Object.keys(adapters) as Channel[]).map((c) => ({ channel: c, label: adapters[c].label, provider: adapters[c].provider, mode: channelMode(c), today: counts.get(c) || 0 }));
+  return [
+    ...(Object.keys(adapters) as Channel[]).map((c) => ({ channel: c as string, label: adapters[c].label, provider: adapters[c].provider, mode: channelMode(c), today: counts.get(c) || 0, custom: false })),
+    ...extraChannels().map((x) => ({ channel: x.id, label: x.label, provider: x.provider || 'Webhook', mode: 'simulated', today: counts.get(x.id) || 0, custom: true })),
+  ];
 }

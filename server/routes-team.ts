@@ -1,10 +1,10 @@
 // Pipeline, calendar, team view, access log, security settings, the channel gateway and the public website chat.
 import { audit, verifyChain } from './audit.ts';
-import { assign, assignable, suggest } from './allocate.ts';
+import { assign, assignable, assignWaiting, suggest } from './allocate.ts';
 import { config } from './config.ts';
 import { newId, redactDeep, sameSecret, sha256, token, unseal } from './crypto.ts';
 import { all, get, run, setSetting, setting } from './db.ts';
-import { adapters, channelHealth, receive } from './gateway.ts';
+import { adapterFor, channelHealth, receive } from './gateway.ts';
 import { on, STREAM, type Req } from './http.ts';
 import { LIMIT_BOUNDS, LIMIT_KEYS, limits, setLimit, type LimitKey } from './limits.ts';
 import { clientIp, forgetCidrs, inCidr, networkOf, officeCidrs, tooWide, validCidr } from './net.ts';
@@ -111,7 +111,7 @@ on('GET', '/api/team', { roles: [...LEADS] }, (req) => {
   const inTeam = `owner_id IN (${[...ids].map(() => '?').join(',') || "''"})`;
   const unassigned = all<Student>('SELECT * FROM students WHERE owner_id IS NULL AND lost_at IS NULL ORDER BY created_at LIMIT 20').map((s) => {
     const to = suggest(s.course, u.role === 'lead' ? u.team : null);
-    return { ...row(s), suggest: to ? { id: to.id, name: to.name } : null };
+    return { ...row(s), suggest: to ? { id: to.id, name: to.name, open: to.load } : null };
   });
   const waiting = all<{ owner_id: string; waiting_since: number }>('SELECT owner_id, waiting_since FROM students WHERE waiting_since IS NOT NULL AND lost_at IS NULL').filter((w) => ids.has(w.owner_id));
   // Money: what came in this month, and what is still to come from students who hold an offer.
@@ -154,6 +154,8 @@ on('POST', '/api/assign', { roles: [...LEADS] }, (req) => {
 on('POST', '/api/team/auto-assign', { roles: [...ADMINS] }, (req) => {
   setSetting('auto_assign', req.body.on ? '1' : '0');
   audit(req.ctx, 'settings.change', { detail: `Automatic assignment ${req.body.on ? 'on' : 'off'}` });
+  // Switching it on also clears the queue: everyone already waiting goes to the counsellor with the fewest open students.
+  return { on: !!req.body.on, assigned: req.body.on ? assignWaiting(req.ctx) : 0 };
 });
 
 on('POST', '/api/alerts/:id/resolve', { roles: [...LEADS] }, (req) => {
@@ -319,8 +321,8 @@ on('GET', '/gateway/in/whatsapp', { gate: 'public' }, (req) => {
   return STREAM; // the reply is written above, as plain text
 });
 on('POST', '/gateway/in/:channel', { gate: 'gateway' }, (req) => {
-  if (!CHANNELS.includes(req.params.channel as Channel)) throw new HttpError(404, 'unknown_channel');
-  return { received: receive(req.params.channel as Channel, req.body).length };
+  if (!adapterFor(req.params.channel)) throw new HttpError(404, 'unknown_channel');
+  return { received: receive(req.params.channel, req.body).length };
 });
 
 const FIRST = ['Aarav', 'Diya', 'Kunal', 'Ishita', 'Nikhil', 'Tara', 'Yash', 'Anaya', 'Rohit', 'Mira'];
@@ -334,8 +336,9 @@ const SAY: Record<string, string> = {
 /** Fires a provider-shaped webhook through the same code path a real provider would use. For demos and tests. */
 on('POST', '/api/simulate/:channel', (req) => {
   if (!config.demo && RANK[req.user.role] < RANK.manager) throw new HttpError(403, 'forbidden');
-  const channel = req.params.channel as Channel;
-  if (!CHANNELS.includes(channel)) throw new HttpError(404, 'unknown_channel');
+  const channel = req.params.channel;
+  const adapter = adapterFor(channel);
+  if (!adapter) throw new HttpError(404, 'unknown_channel');
   let who: { phone: string; email: string; name: string; studentId?: string };
   if (req.body.studentId) {
     req.params.id = str(req.body.studentId, 40);
@@ -346,10 +349,10 @@ on('POST', '/api/simulate/:channel', (req) => {
     // Synthetic numbers start with 5, a prefix Indian mobiles do not use, so no real person can be reached.
     who = { name, phone: `5${String(Math.floor(Math.random() * 1e9)).padStart(9, '0')}`, email: `${name.toLowerCase().replace(' ', '.')}@example.com` };
   }
-  const payload = adapters[channel].sample(who, str(req.body.text, 500) || SAY[channel] || '');
+  const payload = adapter.sample(who, str(req.body.text, 500) || SAY[channel] || 'Hello, I would like to know about admissions.');
   const result = receive(channel, payload);
-  audit(req.ctx, 'gateway.simulate', { detail: `${adapters[channel].label} webhook`, id: result[0]?.studentId, type: 'student' });
-  return { provider: adapters[channel].provider, payload: redactDeep(payload), result };
+  audit(req.ctx, 'gateway.simulate', { detail: `${adapter.label} webhook`, id: result[0]?.studentId, type: 'student' });
+  return { provider: adapter.provider, payload: redactDeep(payload), result };
 });
 
 on('GET', '/api/events', (req: Req) => {

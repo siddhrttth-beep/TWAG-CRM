@@ -52,7 +52,7 @@ export function seedIfEmpty() {
 export function refreshDemoData() {
   if (!config.demo || get<{ value: string }>("SELECT value FROM settings WHERE key='seeded_day'")?.value === today()) return false;
   tx(() => {
-    for (const t of ['chats', 'outbox', 'appointments', 'interactions', 'alerts', 'payments', 'students']) run(`DELETE FROM ${t}`);
+    for (const t of ['chats', 'outbox', 'appointments', 'interactions', 'alerts', 'payments', 'escalations', 'notices', 'staff_messages', 'staff_seen', 'students']) run(`DELETE FROM ${t}`);
     seedStaff(); // the sample accounts go back to how they started; accounts a reviewer added are left alone
     seedData();
   });
@@ -268,8 +268,42 @@ function seedData() {
       run('INSERT INTO attendance(user_id,day,first_at,last_at) VALUES(?,?,?,?)', id, d, inAt, isToday ? Math.max(inAt, now - Math.floor(r() * 25) * MIN) : d + 17.5 * HOUR + Math.floor(r() * 60) * MIN);
     }
   }
-  run("INSERT OR REPLACE INTO settings(key,value) VALUES('auto_assign','1')");
+  seedDesk(now);
+  // The demo opens with three leads waiting and automatic assignment off, so both ways of handing out leads can be shown.
+  // An office that never touches the switch has it on (the default wherever the setting is read).
+  run("INSERT OR REPLACE INTO settings(key,value) VALUES('auto_assign','0')");
   run("INSERT OR REPLACE INTO settings(key,value) VALUES('seeded_day',?)", today());
+}
+
+/** A little of the office's own back-and-forth, so Messages, the bell and Escalations open with something in them. */
+function seedDesk(now: number) {
+  const msg = (from: string, to: string | null, minsAgo: number, body: string, student: string | null = null) =>
+    run('INSERT INTO staff_messages(id,from_id,to_id,body,student_id,at) VALUES(?,?,?,?,?,?)', newId('msg'), from, to, body, student, now - minsAgo * MIN);
+  const mine = (owner: string, n: number) => all<{ id: string; name: string; course: string | null }>("SELECT id, name, course FROM students WHERE owner_id=? AND stage IN('Counselled','Applied') AND lost_at IS NULL ORDER BY created_at LIMIT ?", owner, n);
+  const [a, b] = mine('u_c2', 2);
+  const [c] = mine('u_c1', 1);
+  msg('u_manager', null, 26 * 60, 'Scholarship forms close on the 31st. Please remind every Offer-stage student this week.');
+  msg('u_lead', null, 25 * 60, 'Noted. North team will finish the calls by Wednesday.');
+  msg('u_c3', null, 95, 'Saturday campus tour is full. Next open slots are on Monday.');
+  msg('u_lead', 'u_c1', 70, 'Can you take the B.Tech walk-ins after lunch? Imran is away today.');
+  msg('u_c1', 'u_lead', 64, 'Yes, I am free from 2.');
+  if (c) msg('u_lead', 'u_c1', 18, 'Please call this one back before 5. The family is deciding today.', c.id);
+  msg('u_manager', 'u_lead', 140, 'Good first-reply times this week. Keep the queue under 15 minutes.');
+  const note = (user: string, minsAgo: number, kind: string, title: string, detail: string, link: string) =>
+    run('INSERT INTO notices(id,user_id,kind,title,detail,link,at) VALUES(?,?,?,?,?,?,?)', newId('ntc'), user, kind, title, detail, link, now - minsAgo * MIN);
+  if (c) note('u_c1', 42, 'assign', `New student: ${c.name}`, `${c.course || 'Course not set'} · By Anita Kapoor`, `/student/${c.id}`);
+  if (a) {
+    run("INSERT INTO escalations(id,student_id,raised_by,team,level,reason,note,at) VALUES(?,?,?,?,?,?,?,?)", newId('esc'), a.id, 'u_c2', 'North', 'lead', 'Fee waiver or discount',
+      'Father asks for a 10% sibling discount. The elder brother enrolled here last year.', now - 55 * MIN);
+    note('u_lead', 55, 'escalation', `Escalated to you: ${a.name}`, 'Fee waiver or discount · from Rahul Bose', `/student/${a.id}`);
+  }
+  if (b) {
+    run("INSERT INTO escalations(id,student_id,raised_by,team,level,reason,note,status,at,moved_at,moved_how,resolved_at,resolved_by,resolution) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)", newId('esc'), b.id, 'u_c2', 'North', 'manager',
+      'Eligibility exception', 'Scored 58% in class 12; the course asks for 60%. Strong entrance test result.', 'resolved', now - 9 * HOUR, now - 5 * HOUR, 'Not settled within 4 hours', now - 3 * HOUR, 'u_manager',
+      'Approved as an exception on the entrance score. Note it on the application.');
+    note('u_manager', 5 * 60, 'escalation', `Escalated to you: ${b.name}`, 'Eligibility exception · Not settled within 4 hours', `/student/${b.id}`);
+    run('UPDATE notices SET read_at=? WHERE user_id=?', now - 3 * HOUR, 'u_manager');
+  }
 }
 
 function startOfDay(t: number) {

@@ -78,6 +78,21 @@ CREATE INDEX IF NOT EXISTS payments_student ON payments(student_id, at);
 
 CREATE TABLE IF NOT EXISTS attendance(user_id TEXT NOT NULL, day INTEGER NOT NULL, first_at INTEGER NOT NULL, last_at INTEGER NOT NULL, PRIMARY KEY(user_id, day));
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+
+CREATE TABLE IF NOT EXISTS notices(
+  id TEXT PRIMARY KEY, user_id TEXT NOT NULL, kind TEXT NOT NULL, title TEXT NOT NULL, detail TEXT, link TEXT, at INTEGER NOT NULL, read_at INTEGER);
+CREATE INDEX IF NOT EXISTS notices_user ON notices(user_id, at);
+
+CREATE TABLE IF NOT EXISTS staff_messages(
+  id TEXT PRIMARY KEY, from_id TEXT NOT NULL, to_id TEXT, body TEXT NOT NULL, student_id TEXT, at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS staff_messages_pair ON staff_messages(to_id, from_id, at);
+CREATE TABLE IF NOT EXISTS staff_seen(user_id TEXT NOT NULL, peer TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY(user_id, peer));
+
+CREATE TABLE IF NOT EXISTS escalations(
+  id TEXT PRIMARY KEY, student_id TEXT NOT NULL, raised_by TEXT NOT NULL, team TEXT, level TEXT NOT NULL CHECK(level IN('lead','manager')),
+  reason TEXT NOT NULL, note TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'open', at INTEGER NOT NULL,
+  moved_at INTEGER, moved_how TEXT, resolved_at INTEGER, resolved_by TEXT, resolution TEXT);
+CREATE INDEX IF NOT EXISTS escalations_open ON escalations(status, level);
 `);
 
 // Databases made by an earlier version are brought up to date here. Each step checks before it changes anything, so it is safe to run on every start.

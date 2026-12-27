@@ -31,6 +31,8 @@ Sign in as **Manager** in window B, open a student, click the lock beside the ph
 
 Still as **Manager**: in **Settings**, change how many records a counsellor may open, or how many contacts a team lead may reveal in a day; each change lands in the access log. In **Team**, open the **Staff** tab to add a counsellor. As **Counsellor**, open **Today**, then the **Walk-ins** tab, to register a visitor and mark a booked one as arrived.
 
+As **Counsellor**, open a student and press **Escalate**; sign in as **Team lead** and the bell shows it, with **Decide** on the Team page; pass it to the manager, or leave it and it moves up by itself after the hours the manager set. In **Messages**, type a phone number into a message: it is sent as `[number removed]`. As **Manager**, in **Team**, tick **Assign new leads automatically**: the three waiting leads go to the counsellor with the fewest open students. **Night mode** is at the bottom of the menu.
+
 ## What to say if asked
 
 - WhatsApp, SMS, calls and email run in test mode in the demo. Messages are stored and shown, and nothing reaches a real phone.

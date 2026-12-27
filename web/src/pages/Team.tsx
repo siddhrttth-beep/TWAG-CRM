@@ -4,10 +4,11 @@ import type { Me } from '../App';
 import { api, explain, useData } from '../lib/api';
 import { ago, clock, rupeesShort, span } from '../lib/fmt';
 import { Avatar, ChannelIcon, cx, Dialog, PeopleMenu, Tile, toast } from '../lib/ui';
+import { EscalationsCard } from './Escalations';
 
 export type Alert = { id: string; kind: string; userId: string | null; title: string; detail: string; at: number };
 type Person = { id: string; name: string; role: string; status: string; presence: string; open: number; waiting: number; oldestWaitMs: number | null; overdue: number; firstReplyMs: number | null; enrolled: number; fees: number };
-type Lead = { id: string; name: string; course: string | null; source: string | null; lastChannel: string | null; createdAt: number; suggest: { id: string; name: string } | null };
+type Lead = { id: string; name: string; course: string | null; source: string | null; lastChannel: string | null; createdAt: number; suggest: { id: string; name: string; open: number } | null };
 type Data = {
   figures: { waiting: number; waitingOverHour: number; firstReplyMs: number | null; firstReplyTargetMs: number; unassigned: number; oldestUnassignedMs: number | null; enrolled: number; fees: number; feesDue: number; lost: number; lostTop: string | null };
   counsellors: Person[]; unassigned: Lead[]; channels: { channel: string; label: string; provider: string; mode: string; today: number }[]; autoAssign: boolean; canToggleAuto: boolean; alerts: Alert[];
@@ -41,7 +42,7 @@ export function Team({ me }: { me: Me }) {
   const f = data.figures;
   const max = Math.max(40, ...data.counsellors.map((c) => c.open));
   const assign = async (body: object) => { try { const r = await api('POST', '/api/assign', body); toast(r.assigned === 1 ? 'Assigned.' : `${r.assigned} leads assigned.`); reload(); } catch (e) { toast(explain(e)); } };
-  const toggleAuto = async () => { await api('POST', '/api/team/auto-assign', { on: !data.autoAssign }).catch((e) => toast(explain(e))); reload(); };
+  const toggleAuto = async () => { try { const r = await api('POST', '/api/team/auto-assign', { on: !data.autoAssign }); toast(!r.on ? 'Automatic assignment is off. New leads wait here for you.' : r.assigned ? `Automatic assignment is on. ${r.assigned} waiting lead${r.assigned === 1 ? '' : 's'} assigned.` : 'Automatic assignment is on.'); } catch (e) { toast(explain(e)); } reload(); };
   const presence = (p: Person) => (p.status === 'paused' ? ['coral', 'Paused'] : p.presence === 'away' ? ['', 'Away'] : ['mint', 'Available']);
 
   return (
@@ -78,13 +79,14 @@ export function Team({ me }: { me: Me }) {
           </table>
         </div>
         <div className="stack">
+          <EscalationsCard />
           <div className="card">
             <div className="card-h">Unassigned <span>{data.unassigned.length}</span><span className="sp" />{data.unassigned.length > 1 && <button className="link" onClick={() => assign({ all: true })}>Assign all</button>}</div>
-            {data.unassigned.length === 0 ? <div className="card-b"><p className="sub">Every lead has an owner.</p></div> : (
+            {data.unassigned.length === 0 ? <div className="card-b"><p className="sub">{data.autoAssign ? 'Every lead has an owner. New leads go straight to the counsellor with the fewest open students.' : 'Every lead has an owner.'}</p></div> : (
               <div className="list">{data.unassigned.map((s) => (
                 <div className="li" key={s.id}><Avatar name={s.name} /><div><b>{s.name}</b><small><ChannelIcon channel={s.lastChannel || 'form'} />{s.course || 'Course not set'} · {ago(s.createdAt)}</small></div>
                   <span className="btn-group">
-                    <button className="btn sm" disabled={!s.suggest} onClick={() => assign({ studentId: s.id, userId: s.suggest?.id })}>{s.suggest ? `Assign to ${s.suggest.name.split(' ')[0]}` : 'No one free'}</button>
+                    <button className="btn sm" disabled={!s.suggest} title={s.suggest ? `${s.suggest.name} has the fewest open students (${s.suggest.open})` : undefined} onClick={() => assign({ studentId: s.id, userId: s.suggest?.id })}>{s.suggest ? `Assign to ${s.suggest.name.split(' ')[0]}` : 'No one free'}</button>
                     <PeopleMenu align="right" people={data.counsellors.filter((c) => c.status === 'active')} current={null} onPick={(p) => assign({ studentId: s.id, userId: p.id })}
                       button={(open, isOpen) => <button className="btn sm icon" aria-haspopup="menu" aria-expanded={isOpen} aria-label={`Assign ${s.name} to someone else`} title="Assign to someone else" onClick={open}><ChevronDown className="ic" /></button>} />
                   </span></div>

@@ -10,7 +10,7 @@ type Data = {
   rules: Rules;
   thisDevice: string;
 };
-type Rules = { adjustable: { key: string; label: string; group: string; min: number; max: number; value: number }[] };
+type Rules = { adjustable: { key: string; label: string; group: string; min: number; max: number; value: number; choices?: string[] }[] };
 const browser = (ua: string | null) => { const u = ua || ''; const b = /Edg\//.test(u) ? 'Edge' : /Chrome\//.test(u) ? 'Chrome' : /Firefox\//.test(u) ? 'Firefox' : /Safari\//.test(u) ? 'Safari' : 'Browser'; const os = /Windows/.test(u) ? 'Windows' : /Mac OS/.test(u) ? 'macOS' : /Android/.test(u) ? 'Android' : /iPhone|iPad/.test(u) ? 'iOS' : /Linux/.test(u) ? 'Linux' : ''; return os ? `${b} on ${os}` : b; };
 
 /** The office perimeter, run by the manager: which devices and networks may open student data, and the limits that apply inside it. */
@@ -78,13 +78,12 @@ function Limits({ rules, onSaved }: { rules: Rules; onSaved: () => void }) {
             <p className="grp">{g}</p>
             {rules.adjustable.filter((l) => l.group === g).map((l) => (
               <div key={l.key}><dt>{f ? <label htmlFor={`limit-${l.key}`}>{l.label}</label> : l.label}</dt>
-                <dd>{f ? <input id={`limit-${l.key}`} className="input num" type="text" inputMode="numeric" pattern="[0-9]{1,4}" title={`${l.min} to ${l.max}`} aria-describedby={`range-${l.key}`} value={f[l.key]} onChange={(e) => setF({ ...f, [l.key]: e.target.value })} required /> : l.value}{f && <small id={`range-${l.key}`}>{l.min}–{l.max}</small>}</dd></div>
+                <dd>{!f ? (l.choices ? l.choices[l.value] : l.value)
+                  : l.choices ? <select id={`limit-${l.key}`} className="input" value={f[l.key]} onChange={(e) => setF({ ...f, [l.key]: e.target.value })}>{l.choices.map((c, i) => <option key={c} value={i}>{c}</option>)}</select>
+                  : <><input id={`limit-${l.key}`} className="input num" type="text" inputMode="numeric" pattern="[0-9]{1,4}" title={`${l.min} to ${l.max}`} aria-describedby={`range-${l.key}`} value={f[l.key]} onChange={(e) => setF({ ...f, [l.key]: e.target.value })} required /><small id={`range-${l.key}`}>{l.min}–{l.max}</small></>}</dd></div>
             ))}
           </Fragment>
         ))}
-        <p className="grp">Always</p>
-        <div><dt>Contact reveals by a manager</dt><dd>Reason required, logged</dd></div>
-        <div><dt>Export or download of lists</dt><dd>Off</dd></div>
       </dl>
       {f && <div className="btn-row" style={{ justifyContent: 'flex-end', marginTop: 14 }}><button type="button" className="btn sm" onClick={() => setF(null)}>Cancel</button><button className="btn sm primary">Save</button></div>}
       </div>
@@ -92,7 +91,7 @@ function Limits({ rules, onSaved }: { rules: Rules; onSaved: () => void }) {
   );
 }
 
-function NewNetwork({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
+export function NewNetwork({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
   const [f, setF] = useState({ cidr: '', label: '' });
   const [error, setError] = useState('');
   const submit = async (e: FormEvent) => {
@@ -113,7 +112,7 @@ function NewNetwork({ onClose, onDone }: { onClose: () => void; onDone: () => vo
   );
 }
 
-function NewCode({ onClose }: { onClose: () => void }) {
+export function NewCode({ onClose }: { onClose: () => void }) {
   const [label, setLabel] = useState('');
   const [made, setMade] = useState<{ code: string; hours: number } | null>(null);
   const submit = async (e: FormEvent) => { e.preventDefault(); try { setMade(await api('POST', '/api/admin/codes', { label, hours: 24 })); } catch (err) { toast(explain(err)); } };

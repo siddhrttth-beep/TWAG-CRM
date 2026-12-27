@@ -39,6 +39,9 @@ export function due(t: number | null | undefined, now = Date.now()): { text: str
 }
 export const waitTone = (since: number, now = Date.now()): Tone => (now - since > 2 * HOUR ? 'late' : now - since > HOUR ? 'soon' : '');
 
+/** Channels the manager has added in Setup, with the built-in ones. Filled when the signed-in user loads. */
+export const EXTRA_CHANNELS: { id: string; label: string }[] = [];
+export function setExtraChannels(list: { id: string; label: string }[] = []) { EXTRA_CHANNELS.splice(0, EXTRA_CHANNELS.length, ...list); for (const c of list) CHANNEL[c.id] = c.label; }
 export const CHANNEL: Record<string, string> = { whatsapp: 'WhatsApp', sms: 'SMS', email: 'Email', call: 'Call', chat: 'Web chat', video: 'Video', walkin: 'Walk-in', note: 'Note' };
 export const KIND: Record<string, string> = { call: 'Call', video: 'Video session', visit: 'Campus visit' };
 export const ROLE: Record<string, string> = { counsellor: 'Counsellor', lead: 'Team lead', manager: 'Manager' };

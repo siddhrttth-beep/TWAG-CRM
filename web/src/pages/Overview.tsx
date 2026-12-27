@@ -1,11 +1,12 @@
-import { ArrowRight } from 'lucide-react';
+import { ArrowRight, Download, TrendingDown, TrendingUp } from 'lucide-react';
 import type { CSSProperties } from 'react';
 import type { Me } from '../App';
-import { useData } from '../lib/api';
+import { api, explain, useData } from '../lib/api';
 import { CHANNEL, clock, dateShort, rupeesShort, span } from '../lib/fmt';
-import { ChannelIcon, cx, Tile } from '../lib/ui';
+import { ChannelIcon, cx, Tile, toast } from '../lib/ui';
 
 type Data = {
+  summaryDownload?: boolean;
   role: Me['role'];
   waiting: number; oldestWaitMs: number | null; dueToday: number; overdue: number; sessionsToday: number; nextSessionAt: number | null;
   open: number; enrolled: number; new7: number; prev7: number; unassigned?: number; fees?: number;
@@ -18,14 +19,20 @@ type Figure = { label: string; value: string | number; note: string; tone?: 'soo
 const nth = (i: number) => ({ '--i': i }) as CSSProperties; // its place in the row, read by the opening animation
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const SHORT: Record<string, string> = { Contacted: 'Cont.', Counselled: 'Couns.', Applied: 'Appl.', Enrolled: 'Enrol.' }; // on a phone the six stage names do not fit under their bars
+const dayLetter = (t: number) => new Date(t).toLocaleDateString('en-IN', { weekday: 'narrow' });
+const dayLong = (t: number) => new Date(t).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' });
+/** "14–20 Dec", or "28 Dec – 3 Jan" when the seven days cross a month. */
+const rangeOf = (a: { day: number }[]) => (new Date(a[0].day).getMonth() === new Date(a[6].day).getMonth() ? `${new Date(a[0].day).getDate()}–${dateShort(a[6].day)}` : `${dateShort(a[0].day)} – ${dateShort(a[6].day)}`);
 const WHOSE: Record<Me['role'], string> = { counsellor: 'Your students', lead: 'Your team', manager: 'The whole office' };
 
 /** The four numbers each role needs first. Each one opens the screen where it is acted on. */
 function figures(d: Data): Figure[] {
   const waiting: Figure = { label: d.role === 'counsellor' ? 'Waiting for your reply' : 'Waiting for a reply', value: d.waiting, note: d.waiting ? `Oldest ${span(d.oldestWaitMs)}` : 'None waiting', tone: (d.oldestWaitMs || 0) > 7_200_000 ? 'late' : (d.oldestWaitMs || 0) > 3_600_000 ? 'soon' : '', go: d.role === 'lead' ? 'team' : 'today' };
   const enrolled: Figure = { label: 'Enrolled this month', value: d.enrolled, note: `${plural(d.open, 'open student')}`, go: 'pipeline' };
-  const change = d.prev7 ? Math.round(((d.new7 - d.prev7) / d.prev7) * 100) : null;
-  const fresh: Figure = { label: 'New enquiries, 7 days', value: d.new7, note: change == null ? 'None the week before' : change === 0 ? 'Same as the week before' : `${change > 0 ? 'Up' : 'Down'} ${Math.abs(change)}% on the week before`, go: 'students' };
+  // Counted by calendar day, the same way as the chart below it, so the two always agree.
+  const [before, fresh7] = [d.days.slice(0, 7), d.days.slice(7)].map((a) => a.reduce((n, x) => n + x.n, 0));
+  const change = before ? Math.round(((fresh7 - before) / before) * 100) : null;
+  const fresh: Figure = { label: 'New enquiries, 7 days', value: fresh7, note: change == null ? 'None the week before' : change === 0 ? 'Same as the week before' : `${change > 0 ? 'Up' : 'Down'} ${Math.abs(change)}% on the week before`, go: 'students' };
   if (d.role === 'counsellor') return [
     waiting,
     { label: 'Follow-ups due today', value: d.dueToday, note: d.overdue ? `${d.overdue} overdue` : 'None overdue', tone: d.overdue ? 'soon' : '', go: 'today' },
@@ -37,6 +44,15 @@ function figures(d: Data): Figure[] {
   return [fresh, waiting, enrolled, { label: 'Fees received this month', value: rupeesShort(d.fees || 0), note: unassigned.value ? `${plural(Number(unassigned.value), 'lead')} unassigned` : 'Every lead has an owner', go: 'team' }];
 }
 
+/** The counts-only file a manager may switch on: stage, counsellor and channel totals, with no student in it. */
+async function downloadSummary() {
+  try {
+    const r = await api('GET', '/api/reports/summary');
+    const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob([r.csv], { type: 'text/csv' })), download: r.name });
+    a.click(); URL.revokeObjectURL(a.href); toast('Summary downloaded.');
+  } catch (e) { toast(explain(e)); }
+}
+
 /** The first screen for every role: a few numbers and four small charts, all in the scope that role already sees. */
 export function Overview({ me }: { me: Me }) {
   const { data } = useData<Data>('/api/overview', ['queue', 'interaction']);
@@ -45,6 +61,13 @@ export function Overview({ me }: { me: Me }) {
   const stageMax = Math.max(1, ...data.stages.map((s) => s.n));
   const dayMax = Math.max(1, ...data.days.map((d) => d.n));
   const peak = data.days.reduce((best, d, i) => (d.n > data.days[best].n ? i : best), 0);
+  // The fortnight as two weeks side by side, on a scale that ends on a round number.
+  const total = (a: { n: number }[]) => a.reduce((n, d) => n + d.n, 0);
+  const [beforeN, nowN] = [total(data.days.slice(0, 7)), total(data.days.slice(7))];
+  const change = beforeN ? Math.round(((nowN - beforeN) / beforeN) * 100) : null;
+  const step = [1, 2, 5, 10, 20, 50, 100, 200, 500].find((n) => dayMax / n <= 4) || 1000;
+  const top = Math.ceil(dayMax / step) * step;
+  const ticks = Array.from({ length: top / step + 1 }, (_, i) => i * step);
   const channels = [...data.channels].sort((a, b) => b.n - a.n);
   const chMax = Math.max(1, ...channels.map((c) => c.n));
   const talks = channels.reduce((n, c) => n + c.n, 0);
@@ -56,6 +79,7 @@ export function Overview({ me }: { me: Me }) {
     <section className="view overview">
       <div className="head">
         <h1><Tile />Overview <span className="count">{WHOSE[data.role]}</span></h1>
+        {data.summaryDownload && <button className="btn" onClick={downloadSummary} title="Counts only. No student details."><Download className="ic" />Summary</button>}
         <a className="btn" href={`#/${data.role === 'lead' ? 'team' : 'today'}`}>{data.role === 'counsellor' ? 'Open my day' : data.role === 'lead' ? 'Open the team' : 'Open the office queue'}<ArrowRight className="ic" /></a>
       </div>
 
@@ -69,8 +93,8 @@ export function Overview({ me }: { me: Me }) {
           <div className="card-b">
             <div className="colchart stages" role="img" aria-label={`Students by stage: ${data.stages.map((s) => `${s.stage} ${s.n}`).join(', ')}`}>
               {data.stages.map((s, i) => (
-                <a className="col" key={s.stage} href="#/pipeline" style={nth(i)} data-stage={s.stage} data-tip={`${s.stage}: ${plural(s.n, 'student')}${inPipeline ? ` · ${Math.round((s.n / inPipeline) * 100)}%` : ''}`}>
-                  <b>{s.n}</b><i style={{ height: `${(s.n / stageMax) * 100}%` }} />
+                <a className="col" key={s.stage} href="#/pipeline" style={{ '--i': i, '--h': `${(s.n / stageMax) * 100}%` } as CSSProperties} data-stage={s.stage} data-tip={`${s.stage}: ${plural(s.n, 'student')}${inPipeline ? ` · ${Math.round((s.n / inPipeline) * 100)}%` : ''}`}>
+                  <b>{s.n}</b><i />
                 </a>
               ))}
             </div>
@@ -93,16 +117,31 @@ export function Overview({ me }: { me: Me }) {
 
       <div className={cx('cols2 even', !people.length && 'one')}>
         <div className="card">
-          <div className="card-h">New enquiries <span>Last 14 days · {data.days.reduce((n, d) => n + d.n, 0)}</span></div>
+          <div className="card-h">New enquiries <span>Last 14 days</span></div>
           <div className="card-b">
-            <div className="colchart days" role="img" aria-label={`New enquiries a day for the last 14 days: ${data.days.map((d) => `${dateShort(d.day)} ${d.n}`).join(', ')}`}>
-              {data.days.map((d, i) => (
-                <span className="col" key={d.day} style={nth(i)} data-tip={`${i === 13 ? 'Today' : dateShort(d.day)}: ${plural(d.n, 'enquiry', 'enquiries')}`}>
-                  {(i === peak || i === 13) && d.n > 0 && <b>{d.n}</b>}<i style={{ height: `${(d.n / dayMax) * 100}%` }} />
-                </span>
-              ))}
+            <div className="trend">
+              <b>{nowN}</b>
+              <span>in the last 7 days</span>
+              {change != null && change !== 0 && <em className={change > 0 ? 'up' : 'down'}>{change > 0 ? <TrendingUp /> : <TrendingDown />}{Math.abs(change)}%</em>}
+              {data.days[peak].n > 0 && <small>Busiest day <strong>{dayLong(data.days[peak].day)} · {data.days[peak].n}</strong></small>}
             </div>
-            <div className="colaxis"><span>{dateShort(data.days[0].day)}</span><span>{dateShort(data.days[7].day)}</span><span>Today</span></div>
+            <div className="daychart" role="img" aria-label={`New enquiries a day for the last 14 days: ${data.days.map((d) => `${dateShort(d.day)} ${d.n}`).join(', ')}`}>
+              <div className="plot">
+                <div className="ticks">{ticks.map((t) => <span key={t} style={{ bottom: `${(t / top) * 100}%` }}><em>{t}</em></span>)}</div>
+                <div className="colchart days">
+                  {data.days.map((d, i) => (
+                    <span className={cx('col', i < 7 && 'before')} key={d.day} style={{ '--i': i, '--h': `${(d.n / top) * 100}%` } as CSSProperties} data-tip={`${i === 13 ? 'Today' : dayLong(d.day)}: ${plural(d.n, 'enquiry', 'enquiries')}`}>
+                      {i === peak && d.n > 0 && <b>{d.n}</b>}<i />
+                    </span>
+                  ))}
+                </div>
+              </div>
+              <div className="letters">{data.days.map((d, i) => <span key={d.day} className={cx(i === 13 && 'today')}>{dayLetter(d.day)}</span>)}</div>
+              <div className="weeks">
+                <span>{rangeOf(data.days.slice(0, 7))}<b>{beforeN}</b></span>
+                <span>{rangeOf(data.days.slice(7))}<b>{nowN}</b></span>
+              </div>
+            </div>
           </div>
         </div>
         {people.length > 0 && (

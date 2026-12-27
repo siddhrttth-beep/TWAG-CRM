@@ -5,6 +5,7 @@ import { handle } from './http.ts';
 import './routes-core.ts';
 import './routes-team.ts';
 import './routes-admin.ts';
+import './routes-work.ts';
 import { refreshDemoData } from './seed.ts';
 
 try {

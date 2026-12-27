@@ -160,6 +160,11 @@ export function useData<T = any>(url: string | null, events: string[] = [], matc
 }
 
 const MESSAGES: Record<string, string> = {
+  top_level: 'There is no one above a manager to escalate to.',
+  note_required: 'Add a line saying what needs deciding.',
+  already_escalated: 'This student already has an open escalation.',
+  channel_exists: 'A channel with that name is already there.',
+  empty: 'Write a message first.',
   no_consent: 'This student has not agreed to be contacted on that channel.',
   no_address: 'There is no number or address on file for that channel.',
   empty_message: 'Write a message first.',

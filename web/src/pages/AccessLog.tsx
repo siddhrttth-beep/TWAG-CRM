@@ -11,6 +11,7 @@ type Data = { total: number; page: number; pages: number; rows: Row[]; chain: { 
 
 const ACTION: Record<string, string> = {
   'access.denied': 'Access attempt', 'auth.signin': 'Signed in', 'auth.signout': 'Signed out', 'session.revoked': 'Session ended',
+  'student.escalate': 'Escalated a student', 'escalation.settle': 'Settled an escalation', 'chat.contact_removed': 'Contact removed from a staff message', 'report.summary': 'Downloaded summary figures',
   'student.view': 'Viewed student', 'student.create': 'Added student', 'student.stage': 'Changed stage', 'student.assign': 'Assigned student', 'student.erase': 'Erased student data',
   'students.list': 'Opened the student list', 'students.search': 'Searched students', 'queue.view': 'Opened Today', 'pipeline.view': 'Opened the pipeline', 'calendar.view': 'Opened the calendar', 'team.view': 'Opened Team',
   'contact.reveal': 'Revealed contact', 'consent.update': 'Updated consent', 'message.send': 'Sent a message', 'call.start': 'Started a call', 'video.start': 'Started a video session',

@@ -1,9 +1,10 @@
-import { ArrowUpRight, ChevronDown, ChevronLeft, ChevronUp, CircleSlash, Clock, Ellipsis, FileText, Lock, PenLine, Phone, PhoneIncoming, PhoneMissed, PhoneOutgoing, Plus, Video } from 'lucide-react';
+import { ArrowUp, ArrowUpRight, MessagesSquare, ChevronDown, ChevronLeft, ChevronUp, CircleSlash, Clock, Ellipsis, FileText, Lock, PenLine, Phone, PhoneIncoming, PhoneMissed, PhoneOutgoing, Plus, Video } from 'lucide-react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import type { Me } from '../App';
 import { api, explain, useData } from '../lib/api';
 import { CHANNEL, clock, dateShort, dayLabel, dayStart, due, KIND, rupees, shortDate, STAGES } from '../lib/fmt';
 import { Avatar, ChannelIcon, CollegeField, CourseField, cx, Dialog, Field, go, Menu, OwnerPick, Pick, SelectField, toast, Stage, type Person } from '../lib/ui';
+import { EscalateDialog, EscalationNote, type EscalationInfo } from './Escalations';
 import { SessionDialog } from './Session';
 
 type Item = { id: string; channel: string; direction: 'in' | 'out' | 'internal'; kind: string; body: string; meta: Record<string, any>; status: string | null; at: number; actor: string | null };
@@ -15,7 +16,7 @@ type Rec = {
 };
 type Payment = { id: string; amount: number; kind: string; mode: string; note: string | null; at: number; voidedAt: number | null; byName: string | null };
 type Fees = { quoted: number | null; received: number; payments: Payment[]; kinds: string[]; modes: string[]; canVoid: boolean };
-type Data = { reveal?: { can: boolean; left: number | null }; fees: Fees; courses: string[]; colleges: string[]; lostReasons: string[]; student: Rec; timeline: Item[]; upcoming: { id: string; kind: string; startAt: number; minutes: number; status: string }[]; viewers: number; chatLive: boolean; assignees?: Person[] };
+type Data = { reveal?: { can: boolean; left: number | null }; fees: Fees; courses: string[]; colleges: string[]; lostReasons: string[]; student: Rec; timeline: Item[]; upcoming: { id: string; kind: string; startAt: number; minutes: number; status: string }[]; viewers: number; chatLive: boolean; assignees?: Person[]; escalation?: EscalationInfo };
 
 const TEMPLATES = [
   ['Fee structure', 'Hello {name}, here is the fee structure for {course}. Tell me if you would like a call to go through it.'],
@@ -32,12 +33,17 @@ export function Student({ me, id }: { me: Me; id: string }) {
   const { data, error, reload } = useData<Data>(`/api/students/${id}`, ['interaction'], (d) => d.studentId === id);
   const queue = useMemo(() => { try { return JSON.parse(sessionStorage.getItem('queue') || '') as { ids: string[]; from: string }; } catch { return { ids: [], from: 'students' }; } }, []);
   const pos = queue.ids.indexOf(id);
-  const [dialog, setDialog] = useState<'' | 'session' | 'visit' | 'reveal' | 'consent' | 'erase' | 'enquiry' | 'lost' | 'pay'>('');
+  const [dialog, setDialog] = useState<'' | 'session' | 'visit' | 'reveal' | 'consent' | 'erase' | 'enquiry' | 'lost' | 'pay' | 'escalate'>('');
   const back = queue.from === 'today' ? ['Today', '/today'] : ['Students', '/students'];
 
   const head = (
     <div className="head">
       <a className="back" href={`#${back[1]}`}><ChevronLeft className="ic" />{back[0]}</a>
+      <span className="sp" />
+      <span className="btn-row">
+      {data && <a className="btn sm" href={`#/messages?student=${id}&name=${encodeURIComponent(data.student.name)}`} title="Share this record with a colleague in Messages"><MessagesSquare className="ic" /><span className="lbl">Discuss</span></a>}
+      {data?.escalation?.canRaise && <button className="btn sm" onClick={() => setDialog('escalate')} title={`Escalate to ${data.escalation.to}`}><ArrowUp className="ic" /><span className="lbl">Escalate</span></button>}
+      </span>
       {pos >= 0 && queue.ids.length > 1 && (
         <div className="pager"><span className="num">{pos + 1} of {queue.ids.length}</span>
           <button className="btn sm icon" aria-label="Previous student" disabled={pos === 0} onClick={() => go(`/student/${queue.ids[pos - 1]}`)}><ChevronUp className="ic" /></button>
@@ -97,6 +103,7 @@ export function Student({ me, id }: { me: Me; id: string }) {
         <Conversation data={data} id={id} reload={reload} onVisit={() => setDialog('visit')} />
 
         <div className="col">
+          <EscalationNote info={data.escalation} name={s.name} onChange={reload} />
           <NextStep s={s} patch={patch} />
           <div className="card">
             <div className="card-h">Upcoming <button className="btn ghost sm icon" aria-label="Schedule a session" onClick={() => setDialog('session')}><Plus className="ic" /></button></div>
@@ -127,6 +134,7 @@ export function Student({ me, id }: { me: Me; id: string }) {
       {dialog === 'consent' && <ConsentDialog id={id} channels={s.consent.channels} onClose={() => setDialog('')} />}
       {dialog === 'erase' && <EraseDialog id={id} name={s.name} onClose={() => setDialog('')} />}
       {dialog === 'enquiry' && <EnquiryDialog s={s} fee={data.fees.quoted} courses={data.courses} colleges={data.colleges} onClose={() => setDialog('')} onSave={(body) => patch(body).then(() => setDialog(''))} />}
+      {dialog === 'escalate' && data.escalation && <EscalateDialog studentId={s.id} name={s.name} info={data.escalation} onClose={() => setDialog('')} onDone={() => { setDialog(''); reload(); }} />}
       {dialog === 'lost' && <LostDialog name={s.name} reasons={data.lostReasons} onClose={() => setDialog('')} onSave={(lost) => patch({ lost }).then(() => { setDialog(''); toast(`${s.name} is closed as lost.`); })} />}
       {dialog === 'pay' && <PaymentDialog id={id} fees={data.fees} onClose={() => setDialog('')} onDone={() => { setDialog(''); reload(); }} />}
     </section>

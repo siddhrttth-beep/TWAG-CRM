@@ -48,11 +48,13 @@ Things worth trying:
 |---|---|---|
 | Only registered office devices | Each browser makes a signing key that cannot be exported and signs every request with it. The server checks the signature, a timestamp and a one-time number, so a copied cookie or a replayed request is refused. | `server/perimeter.ts`, `web/src/lib/api.ts` |
 | Only on the office network | Requests must come from a listed office network (IPv4 or IPv6 ranges). | `server/net.ts` |
-| Contacts stay masked | Phone numbers and emails are encrypted in the database (AES-256-GCM). The server sends only `52••• ••545`. Staff call and message by student ID; the number is filled in on the server. A team lead can reveal one for 20 seconds with a reason, for a student in their own team, up to a daily number the manager sets; a manager can reveal when needed, with a reason. A counsellor never can. Each reveal is logged and counts as opening the record. | `server/crypto.ts`, `server/students.ts`, `server/gateway.ts` |
+| Contacts stay masked | Phone numbers and emails are encrypted in the database (AES-256-GCM). The server sends only `52••• ••545`. Staff call and message by student ID; the number is filled in on the server. A team lead can reveal one for a few seconds (20 to start; the manager sets it) with a reason, for a student in their own team, up to a daily number the manager sets; a manager can reveal when needed, with a reason. A counsellor never can. Each reveal is logged and counts as opening the record. | `server/crypto.ts`, `server/students.ts`, `server/gateway.ts` |
 | Bulk export is blocked | There is no export or download route. Lists come 25 rows at a time. A counsellor who opens more than 40 records in ten minutes is paused and the team lead is alerted. The manager sets every limit, each inside a range fixed in the server, so a limit can be loosened but never switched off, and each change is logged where team leads can read it. A manager can also add an office network (no wider than a /16), which is logged the same way. Copying more than a few lines and printing are blocked and logged. Screens with student details carry a faint name-and-device watermark. | `server/policy.ts`, `server/limits.ts`, `web/src/App.tsx` |
 | Every view is logged | Every view, send, reveal, sign-in and refusal is written to an access log. Each entry carries the hash of the previous one, and the database rejects edits and deletes, so tampering is detectable. | `server/audit.ts`, `server/db.ts` |
 | Every channel in one timeline | One `receive()` and one `send()` for all seven channels, with an adapter per provider. An inbound event finds its student by phone or email, or creates and assigns a new lead. | `server/gateway.ts` |
-| Lead capture and allocation | New leads go to the least-loaded counsellor on shift, with preference for one who handles the course. A team lead or manager can assign or reassign by hand, to anyone on the team, or assign all at once. | `server/allocate.ts` |
+| Lead capture and allocation | With automatic assignment on, a new lead goes at once to the counsellor on shift with the fewest open students (a tie goes to one who handles the course), and that counsellor is notified. Switching it on also hands out everyone already waiting. With it off, the same person is the suggested owner beside each waiting lead, and pickers list people from fewest open students up. A team lead or manager can assign or reassign by hand, or assign all at once. | `server/allocate.ts` |
+| Escalation | A counsellor escalates a student with a reason to the team lead; a team lead decides it or passes it to the manager; left undecided past a number of hours the manager sets (4 to start), it moves to the manager by itself. The student stays with their counsellor. Each step is on the timeline, in the access log, and sent as a notification. | `server/escalate.ts` |
+| Working together | A bell lists what now needs each person (a student assigned, an escalation waiting, a decision back). Messages gives every pair of colleagues a thread and the office one shared thread; a student is shared as a link that opens only for someone allowed to see that record, and phone numbers and email addresses typed into a message are removed on the server and logged. | `server/routes-work.ts`, `server/notify.ts` |
 | Pipeline and roles | Six stages from New to Enrolled; drag cards between stages. Three roles, each seeing everything the one below sees plus more: counsellors work their own students (Today, Students, Pipeline, Calendar); team leads see their team and the unassigned, and add Team and the Access log; managers see everything and add Staff and Settings. | `server/routes-team.ts`, `server/policy.ts` |
 | Colleges, fees and lost reasons | No college is built in: the list is whatever is on student records plus what a manager adds in Settings, and anyone can type a new one on a form. Each record holds the college the student asked about and the college the counsellor advised, the fee quoted, and payments received (never edited; a manager voids one with a reason). A student who drops out is closed as lost with a reason and leaves the working lists; Team shows fees received, fees due from offers and the top reason for losses. | `server/catalog.ts`, `server/routes-core.ts` |
 | Staff and attendance | A manager adds, changes or switches off the accounts of team leads and counsellors. A manager account is created only at the server, and one manager can switch a fellow manager's account off but nothing else. Switching an account off ends its sessions and returns its open students for reassignment. Attendance is the first and last activity from an office device each day. | `server/routes-admin.ts`, `server/perimeter.ts` |
@@ -76,7 +78,7 @@ Needs Node.js 22.18 or newer. The server has no third-party packages; only the w
 ```bash
 cd web && npm ci && npm run build && cd ..
 npm start                # demo mode with sample data, http://localhost:8080
-npm test                 # 44 server tests
+npm test                 # 48 server tests
 
 # a real office: no sample data; the first start prints one manager sign-in and one device code
 EDUCRM_MANAGER_EMAIL=you@office.example npm run serve
@@ -141,7 +143,9 @@ server/      Node.js server (TypeScript, run directly by Node)
   crypto.ts      encryption, masking, password hashing
   audit.ts       hash-chained access log
   gateway.ts     the seven channel adapters, send and receive
-  allocate.ts    lead allocation
+  allocate.ts    lead allocation by least workload
+  escalate.ts    escalation up the three levels
+  notify.ts      notifications
   catalog.ts     courses, colleges, lost reasons, payment kinds
   boot.ts        first start of a real office (manager account, device code)
   routes-*.ts    API
@@ -163,6 +167,9 @@ All data is synthetic. Names are generated from common first and last names, pho
 - Real call audio needs a telephony provider; in test mode a call is a timed entry with notes.
 - Video uses the public `meet.jit.si` service by default, where the host signs in to open a room and which Jitsi does not intend for production use. An office should run its own Jitsi Meet server (free, Apache-2.0) and set `JITSI_URL`; the cost sheet includes that server.
 
+- A channel a manager adds in Setup (Instagram, Telegram and so on) receives messages at once through its own webhook address and shows on the same timeline. Replies on that channel need the provider's send call written into an adapter in `server/gateway.ts`.
+- Lists of students cannot be downloaded at any setting. The one download a manager can switch on is a summary of counts (per stage, per counsellor, per channel) with no student in it.
+- Night mode is a display preference kept in the browser; it changes colours only.
 - Staff screens are in English. The language switch (English and Hindi) is on the two public pages only.
 - The consent box on the public pages asks a visitor to confirm they are 18 or have a parent's agreement. It does not verify a parent's identity, which the DPDP Act will require for under-18s.
 - Fees are a record of what was quoted and received, for counsellors and managers. It is not an accounting system and issues no receipts.
@@ -172,6 +179,7 @@ All data is synthetic. Names are generated from common first and last names, pho
 ## Credits
 
 - **AI tool used:** Claude Code (Anthropic) was used to plan, write and test this project.
+- **Design guidance read while working (no code copied):** the open-source Claude skills [interface-design](https://github.com/Dammyjay93/interface-design), [impeccable](https://github.com/pbakaus/impeccable) and [ui-ux-pro-max-skill](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill).
 - **Runtime:** [Node.js](https://nodejs.org) 22, including its built-in SQLite, HTTP and crypto modules.
 - **Web app:** [React](https://react.dev) 18 (MIT), [Vite](https://vitejs.dev) 5 (MIT), [TypeScript](https://www.typescriptlang.org) (Apache-2.0).
 - **Icons:** [Lucide](https://lucide.dev) (ISC). The WhatsApp glyph is from [Simple Icons](https://simpleicons.org) (CC0).

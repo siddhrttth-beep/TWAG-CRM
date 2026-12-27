@@ -2,6 +2,7 @@ import type { Me } from '../App';
 import { useData } from '../lib/api';
 import { ago, clock, due, KIND, longDate, sourceChannel, waitTone } from '../lib/fmt';
 import { Avatar, ChannelIcon, cx, go, Stage, Tile } from '../lib/ui';
+import { EscalationsCard } from './Escalations';
 
 type Row = { id: string; name: string; stage?: string; course: string | null; source: string | null; lastChannel: string | null; nextStep: string | null; nextDueAt: number | null; waitingSince: number | null; waitingChannel: string | null; waitingText: string | null; createdAt: number; ownerName?: string | null };
 type Data = { office?: boolean; waiting: Row[]; due: Row[]; fresh: Row[]; schedule: { id: string; kind: string; startAt: number; minutes: number; status: string; studentId: string; name: string; ownerName?: string | null }[] };
@@ -48,6 +49,8 @@ export function Today({ me }: { me: Me }) {
             </div>
           ))}
         </div>
+        <div className="stack">
+        <EscalationsCard hideEmpty />
         <div className="card">
           <div className="card-h">Schedule <a className="link" href="#/calendar">Calendar</a></div>
           <div className="card-b">
@@ -59,6 +62,7 @@ export function Today({ me }: { me: Me }) {
               ]; })}</div>
             )}
           </div>
+        </div>
         </div>
       </div>
     </section>

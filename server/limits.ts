@@ -8,9 +8,13 @@ export const LIMIT_BOUNDS = {
   viewLimit: { min: 10, max: 200, group: 'Counsellors', label: 'Records a counsellor can open in 10 minutes' },
   leadViewLimit: { min: 20, max: 300, group: 'Team leads', label: 'Records a team lead can open in 10 minutes' },
   leadRevealPerDay: { min: 0, max: 50, group: 'Team leads', label: 'Contacts a team lead can reveal in a day' },
+  escalateHours: { min: 1, max: 72, group: 'Team leads', label: 'Hours to settle an escalation before it moves to the manager' },
   managerViewLimit: { min: 20, max: 300, group: 'Managers', label: 'Records a manager can open in 10 minutes' },
   pageSize: { min: 10, max: 100, group: 'Everyone', label: 'Rows on a list page' },
   idleMinutes: { min: 5, max: 240, group: 'Everyone', label: 'Minutes without activity before sign-out' },
+  revealSeconds: { min: 10, max: 60, group: 'Everyone', label: 'Seconds a revealed contact stays on screen' },
+  // A switch: 0 is off, 1 is on. It covers counts only; a list of students cannot be downloaded at either setting.
+  summaryDownload: { min: 0, max: 1, group: 'Everyone', label: 'Download of summary figures, without student details', choices: ['Off', 'On'] },
 } as const;
 export type LimitKey = keyof typeof LIMIT_BOUNDS;
 export const LIMIT_KEYS = Object.keys(LIMIT_BOUNDS) as LimitKey[];
@@ -19,6 +23,7 @@ export const LIMIT_KEYS = Object.keys(LIMIT_BOUNDS) as LimitKey[];
 const defaults = (): Record<LimitKey, number> => ({
   viewLimit: config.viewLimit.counsellor, leadViewLimit: config.viewLimit.lead, leadRevealPerDay: config.revealPerDay,
   managerViewLimit: config.viewLimit.manager, pageSize: config.pageSize, idleMinutes: config.idleMs / 60_000,
+  escalateHours: 4, revealSeconds: 20, summaryDownload: 0,
 });
 let cache: Record<LimitKey, number> | null = null;
 

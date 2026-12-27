@@ -16,6 +16,9 @@ import { publish } from './sse.ts';
 import { tellStudent, addInteraction, canSee, createStudent, findByContact, findStudent, record, row, scope, setStage, timeline } from './students.ts';
 import { CHANNELS, HttpError, RANK, STAGES, type Channel, type Ctx, type Student } from './types.ts';
 
+import { escalationOf } from './escalate.ts';
+import { extraChannels } from './gateway.ts';
+import { unreadMessages, unreadNotices, waitingOnMe } from './routes-work.ts';
 const str = (v: unknown, max = 200) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 export const dayStart = (t = Date.now()) => { const d = new Date(t); d.setHours(0, 0, 0, 0); return d.getTime(); };
 export const DAY = 86_400_000;
@@ -135,7 +138,11 @@ on('GET', '/api/me', (req) => {
   const waiting = get<{ n: number }>('SELECT COUNT(*) n FROM students WHERE owner_id=? AND waiting_since IS NOT NULL AND lost_at IS NULL', u.id)!.n;
   const due = get<{ n: number }>("SELECT COUNT(*) n FROM students WHERE owner_id=? AND waiting_since IS NULL AND next_due_at<? AND stage<>'Enrolled' AND lost_at IS NULL", u.id, dayStart() + DAY)!.n;
   const alerts = u.role === 'counsellor' ? 0 : openAlerts(u).length;
-  return { ...me(u, req.ctx.device!.label), counts: { today: waiting + due, alerts } };
+  return {
+    ...me(u, req.ctx.device!.label),
+    counts: { today: waiting + due, alerts, notices: unreadNotices(u.id), messages: unreadMessages(u.id), escalations: waitingOnMe(u) },
+    channels: extraChannels().map((c) => ({ id: c.id, label: c.label })),
+  };
 });
 
 on('POST', '/api/me/presence', (req) => {
@@ -195,11 +202,12 @@ on('GET', '/api/overview', (req) => {
     new7: count('s.created_at>=?', now - 7 * DAY), prev7: count('s.created_at>=? AND s.created_at<?', now - 14 * DAY, now - 7 * DAY),
     stages: STAGES.map((stage) => ({ stage, n: byStage.get(stage) || 0 })),
     days,
-    channels: CHANNELS.map((channel) => ({ channel, n: byChannel.get(channel) || 0 })),
+    channels: [...CHANNELS, ...extraChannels().map((c) => c.id)].map((channel) => ({ channel, n: byChannel.get(channel) || 0 })),
   };
   if (u.role !== 'counsellor') {
     const team = u.role === 'lead' ? [u.team || ''] : [];
     out.unassigned = count('s.owner_id IS NULL AND s.lost_at IS NULL');
+    if (u.role === 'manager') out.summaryDownload = !!limits().summaryDownload;
     out.fees = get<{ n: number | null }>(`SELECT SUM(p.amount) n FROM payments p JOIN students s ON s.id=p.student_id WHERE ${sc.sql} AND p.voided_at IS NULL AND p.at>=?`, ...sc.params, monthStart)!.n || 0;
     out.people = all<{ id: string; name: string; open: number; waiting: number }>(
       `SELECT p.id, p.name, COALESCE(SUM(s.stage<>'Enrolled' AND s.lost_at IS NULL), 0) open, COALESCE(SUM(s.waiting_since IS NOT NULL AND s.lost_at IS NULL), 0) waiting
@@ -351,7 +359,7 @@ on('GET', '/api/students/:id', (req) => {
   return {
     student: record(s), timeline: timeline(s.id), upcoming, viewers, chatLive, assignees: assignable(req.user),
     fees: { quoted: s.fee_quoted, received, payments, kinds: PAYMENT_KINDS, modes: PAYMENT_MODES, canVoid: req.user.role === 'manager' },
-    courses: courseList(), colleges: collegeList(), lostReasons: LOST_REASONS,
+    courses: courseList(), colleges: collegeList(), lostReasons: LOST_REASONS, escalation: escalationOf(req.user, s),
     reveal: req.user.role === 'manager' ? { can: true, left: null } : req.user.role === 'lead' ? { can: true, left: Math.max(0, limits().leadRevealPerDay - revealsToday(req.user.id)) } : { can: false, left: 0 },
   };
 });
@@ -503,7 +511,7 @@ on('POST', '/api/students/:id/reveal', (req) => {
   if (!enc) throw new HttpError(409, 'no_address');
   guardStudentView(req.ctx, s);
   audit(req.ctx, 'contact.reveal', { ...target, detail: `Revealed ${field} · Reason: ${reason}` });
-  return { value: unseal(enc), hideAfterMs: 20_000, left: role === 'lead' ? perDay - used - 1 : null };
+  return { value: unseal(enc), hideAfterMs: limits().revealSeconds * 1000, left: role === 'lead' ? perDay - used - 1 : null };
 });
 
 on('POST', '/api/students/:id/consent', (req) => {

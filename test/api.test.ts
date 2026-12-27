@@ -106,6 +106,7 @@ before(async () => {
   db = await import('../server/db.ts');
   auditLog = await import('../server/audit.ts');
   server = (await import('../server/index.ts')).server;
+  db.setSetting('auto_assign', '1'); // the sample data opens with it off; these checks are about an office that runs with it on
   await new Promise<void>((r) => (server.listening ? r() : server.once('listening', () => r())));
   base = `http://127.0.0.1:${(server.address() as import('node:net').AddressInfo).port}`;
 });
@@ -282,6 +283,86 @@ test('the website chat can add an enquiry but cannot read anything', async () =>
   assert.equal(db.get<any>("SELECT source FROM students WHERE name='Web Visitor'").source, 'Web chat');
 });
 
+test('an escalation goes counsellor to team lead to manager, moves up by itself when left, and everyone involved is told', async () => {
+  const s = db.get<any>("SELECT id, name FROM students WHERE owner_id='u_c1' AND lost_at IS NULL AND id NOT IN (SELECT student_id FROM escalations) LIMIT 1");
+  assert.equal((await call(desk3, 'POST', `/api/students/${s.id}/escalate`, { reason: 'Complaint', note: 'short' })).json.error, 'note_required');
+  const raised = await call(desk3, 'POST', `/api/students/${s.id}/escalate`, { reason: 'Complaint', note: 'The family is unhappy about a missed call back.' });
+  assert.deepEqual([raised.status, raised.json.level], [200, 'lead'], 'a counsellor escalates to the team lead');
+  assert.equal((await call(desk3, 'POST', `/api/students/${s.id}/escalate`, { reason: 'Complaint', note: 'A second one while the first is open.' })).json.error, 'already_escalated');
+  assert.ok((await call(lead, 'GET', '/api/notices')).json.rows.some((n: any) => n.title === `Escalated to you: ${s.name}`), 'the team lead is told');
+  const id = raised.json.id;
+  assert.equal((await call(desk3, 'POST', `/api/escalations/${id}/settle`, { note: 'I will settle my own.' })).status, 403, 'the person who raised it cannot settle it');
+  const seen = (await call(lead, 'GET', '/api/escalations')).json.rows.find((e: any) => e.id === id);
+  assert.deepEqual([seen.level, seen.canSettle, seen.canPass], ['lead', true, true]);
+  // Left alone past the manager's limit, it moves up without anyone touching it.
+  db.run('UPDATE escalations SET at=? WHERE id=?', Date.now() - 5 * 3_600_000, id);
+  const moved = (await call(desk1, 'GET', '/api/escalations')).json.rows.find((e: any) => e.id === id);
+  assert.deepEqual([moved.level, moved.canSettle, moved.movedHow], ['manager', true, 'Not settled within 4 hours']);
+  assert.equal((await call(lead, 'POST', `/api/escalations/${id}/settle`, { note: 'Too late for me.' })).status, 403, 'once it is with the manager, the team lead cannot settle it');
+  assert.equal((await call(desk1, 'POST', `/api/escalations/${id}/settle`, { note: 'Call them today and offer a campus visit.' })).status, 200);
+  const told = (await call(desk3, 'GET', '/api/notices')).json.rows.map((n: any) => n.title);
+  assert.ok(told.includes(`${s.name}: now with the manager`) && told.includes(`Decision on ${s.name}`), 'the counsellor hears about the move and the decision');
+  assert.equal((await call(desk1, 'POST', `/api/students/${s.id}/escalate`, { reason: 'Complaint', note: 'There is nobody above a manager.' })).json.error, 'top_level');
+  const log = db.all<any>("SELECT action, detail FROM audit WHERE target_id=? AND action IN('student.escalate','escalation.settle') ORDER BY seq", s.id).map((a) => a.action);
+  assert.deepEqual(log, ['student.escalate', 'student.escalate', 'escalation.settle']);
+});
+
+test('staff messages stay between the people in them, and contact details are taken out of the text', async () => {
+  const sent = await call(desk3, 'POST', '/api/chat/u_lead', { body: 'Her mother is on 98765 43210 or mum@example.com, please call.' });
+  assert.deepEqual([sent.status, sent.json.masked], [200, true]);
+  const stored = db.get<any>("SELECT body FROM staff_messages WHERE from_id='u_c1' AND to_id='u_lead' ORDER BY at DESC LIMIT 1").body;
+  assert.equal(stored, 'Her mother is on [number removed] or [email removed], please call.');
+  assert.equal(lastAudit().action, 'chat.contact_removed');
+  assert.ok((await call(lead, 'GET', '/api/me')).json.counts.messages >= 1, 'the receiver sees an unread count');
+  assert.ok((await call(lead, 'GET', '/api/chat/u_c1')).json.rows.some((m: any) => m.body === stored && !m.mine));
+  assert.ok(!(await call(desk1, 'GET', '/api/chat/u_c1')).json.rows.some((m: any) => m.body === stored), 'a third person, even the manager, does not see a direct thread');
+  // A student is shared as a link; the name shows only to someone allowed to open that record.
+  const other = db.get<any>("SELECT id, name FROM students WHERE owner_id='u_c2' LIMIT 1");
+  assert.equal((await call(desk3, 'POST', '/api/chat/office', { studentId: other.id })).status, 404, 'a counsellor cannot share a student they cannot see');
+  assert.equal((await call(lead, 'POST', '/api/chat/office', { body: 'Who can take this one?', studentId: other.id })).status, 200);
+  const office = (await call(desk3, 'GET', '/api/chat/office')).json.rows.at(-1);
+  assert.deepEqual([office.student.id, office.student.name], [null, 'A student outside your list']);
+  assert.equal((await call(desk1, 'GET', '/api/chat/office')).json.rows.at(-1).student.name, other.name);
+});
+
+test('new leads go to the counsellor with the fewest open students; switching it on clears the queue; a manager can add a channel', async () => {
+  const load = () => db.all<any>("SELECT u.id, (SELECT COUNT(*) FROM students s WHERE s.owner_id=u.id AND s.stage<>'Enrolled' AND s.lost_at IS NULL) n FROM users u WHERE u.role='counsellor' AND u.status='active' AND u.presence<>'away' ORDER BY n, u.name");
+  assert.equal((await call(desk1, 'POST', '/api/team/auto-assign', { on: false })).status, 200);
+  const waiting = db.get<any>("SELECT COUNT(*) n FROM students WHERE owner_id IS NULL AND lost_at IS NULL").n;
+  const added = await call(desk1, 'POST', '/api/admin/channels', { label: 'Instagram', provider: 'Meta Graph API' });
+  assert.deepEqual([added.status, added.json.id], [200, 'x-instagram']);
+  assert.equal((await call(desk1, 'POST', '/api/admin/channels', { label: 'instagram' })).json.error, 'channel_exists');
+  assert.equal((await call(lead, 'POST', '/api/admin/channels', { label: 'Telegram' })).status, 403, 'only a manager adds channels');
+  const hook = (id: string, from: string) => fetch(`${base}/gateway/in/x-instagram`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-gateway-key': 'test-gateway-key' }, body: JSON.stringify({ id, from, name: 'Insta Lead', text: 'Is BBA open?' }) });
+  assert.equal((await hook('ig.1', '915550002222')).status, 200);
+  const lead1 = db.get<any>("SELECT * FROM students WHERE name='Insta Lead'");
+  assert.equal(lead1.owner_id, null, 'with automatic assignment off, the lead waits');
+  assert.equal(db.get<any>("SELECT channel FROM interactions WHERE student_id=? ORDER BY at LIMIT 1", lead1.id).channel, 'x-instagram', 'the added channel lands on the same timeline');
+  assert.ok((await call(desk1, 'GET', '/api/notices')).json.rows.some((n: any) => n.title === 'New lead needs an owner: Insta Lead'));
+  const team = (await call(desk1, 'GET', '/api/team')).json;
+  assert.equal(team.unassigned.find((x: any) => x.id === lead1.id).suggest.id, load()[0].id, 'the suggested owner is the least loaded counsellor on shift');
+  const on = await call(desk1, 'POST', '/api/team/auto-assign', { on: true });
+  assert.equal(on.json.assigned, waiting + 1, 'switching it on hands out everyone who was waiting');
+  assert.equal(db.get<any>('SELECT COUNT(*) n FROM students WHERE owner_id IS NULL AND lost_at IS NULL').n, 0);
+  assert.ok((await call(desk1, 'GET', '/api/admin/setup')).json.channels.some((c: any) => c.channel === 'x-instagram' && c.custom));
+  assert.equal(db.get<any>('SELECT owner_id FROM students WHERE id=?', lead1.id).owner_id !== null, true);
+  assert.equal((await call(desk1, 'POST', '/api/admin/channels', { id: 'x-instagram', remove: true })).status, 200);
+  assert.equal((await hook('ig.2', '915550003333')).status, 404, 'a removed channel stops accepting messages');
+});
+
+test('the summary download is counts only, off until the manager switches it on, and logged', async () => {
+  assert.equal((await call(desk1, 'GET', '/api/reports/summary')).status, 403);
+  assert.equal((await call(desk1, 'POST', '/api/admin/limits', { summaryDownload: 1, revealSeconds: 15 })).status, 200);
+  const r = await call(desk1, 'GET', '/api/reports/summary');
+  assert.equal(r.status, 200);
+  assert.ok(r.json.csv.startsWith('"Section","Item","Count"') && /"Pipeline","New","\d+"/.test(r.json.csv));
+  const names = db.all<any>('SELECT name FROM students LIMIT 40').map((x) => x.name);
+  assert.ok(!names.some((n) => r.json.csv.includes(n)) && !/\d{10}/.test(r.json.csv), 'no student name or number is in it');
+  assert.equal(lastAudit().action, 'report.summary');
+  assert.equal((await call(lead, 'GET', '/api/reports/summary')).status, 403, 'managers only');
+  assert.equal((await call(desk1, 'POST', '/api/admin/limits', { summaryDownload: 0, revealSeconds: 20 })).status, 200);
+});
+
 test('the access log cannot be edited, and its hash chain verifies', async () => {
   assert.throws(() => db.run("UPDATE audit SET result='allowed' WHERE seq=1"), /append-only/);
   assert.throws(() => db.run('DELETE FROM audit WHERE seq=1'), /append-only/);
@@ -310,7 +391,7 @@ test('the manager sets every working limit and the office networks, inside bound
   assert.deepEqual([rest.status, rest.json.changed], [200, 4]);
   assert.match(lastAudit().detail, /Rows on a list page: 25 → 30/);
   const seen = (await call(desk1, 'GET', '/api/admin/security')).json.rules;
-  assert.deepEqual(seen.adjustable.map((l: any) => [l.key, l.value]), [['viewLimit', 60], ['leadViewLimit', 150], ['leadRevealPerDay', 3], ['managerViewLimit', 200], ['pageSize', 30], ['idleMinutes', 90]]);
+  assert.deepEqual(seen.adjustable.map((l: any) => [l.key, l.value]), [['viewLimit', 60], ['leadViewLimit', 150], ['leadRevealPerDay', 3], ['escalateHours', 4], ['managerViewLimit', 200], ['pageSize', 30], ['idleMinutes', 90], ['revealSeconds', 20], ['summaryDownload', 0]]);
   assert.equal((await call(desk1, 'GET', '/api/students?page=2')).json.rows.length, 30);
   assert.equal((await call(desk1, 'POST', '/api/admin/limits', { viewLimit: 40, leadViewLimit: 120, leadRevealPerDay: 5, pageSize: 25, idleMinutes: 60, managerViewLimit: 120 })).json.changed, 6);
   // Office networks: the manager adds one for a new line or a second site, and nothing wider than an office.

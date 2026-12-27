@@ -1,4 +1,4 @@
-import { ChevronDown, FileText, Globe, Mail, MapPin, MessageSquare, PenLine, Phone, Video, X } from 'lucide-react';
+import { MessageCircle, ChevronDown, FileText, Globe, Mail, MapPin, MessageSquare, PenLine, Phone, Video, X } from 'lucide-react';
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ComponentType, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { initials } from './fmt';
 
@@ -16,7 +16,7 @@ export function Stage({ stage, dot }: { stage: string; dot?: boolean }) {
 /** Each channel has one icon and one colour, the same wherever it appears. */
 export function ChannelIcon({ channel }: { channel?: string | null }) {
   if (channel === 'whatsapp') return <svg className="ic" data-ch="whatsapp" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d={WA} /></svg>;
-  const I = ICONS[channel || ''] || FileText;
+  const I = ICONS[channel || ''] || (channel?.startsWith('x-') ? MessageCircle : FileText);
   return <I className="ic" data-ch={channel || undefined} aria-hidden="true" />;
 }
 
@@ -135,14 +135,17 @@ export type Person = { id: string; name: string; presence?: string; status?: str
 /** The list of people a student can be handed to, with how many open students each has. */
 export function PeopleMenu({ people, current, onPick, button, align }: { people: Person[]; current?: string | null; onPick: (p: Person) => void; button: (open: () => void, isOpen: boolean) => ReactNode; align?: 'left' | 'right' }) {
   const stop = (e: ReactMouseEvent) => e.stopPropagation();
+  // Fewest open students first, so the lightest-loaded person is the first choice; anyone away goes to the end.
+  const order = [...people].sort((a, b) => Number(a.presence === 'away') - Number(b.presence === 'away') || (a.open ?? 0) - (b.open ?? 0) || a.name.localeCompare(b.name));
+  const lightest = order.find((p) => p.presence !== 'away' && p.open != null && p.id !== current)?.id;
   return (
     <span className="menu-host" onClick={stop}>
       <Menu float align={align} button={button}>
         {(close) => (<>
           <span className="cap">Assign to</span>
-          {people.map((p) => (
+          {order.map((p) => (
             <button type="button" key={p.id} role="menuitemradio" aria-checked={p.id === current} onClick={() => { close(); if (p.id !== current) onPick(p); }}>
-              <Avatar name={p.name} size="xs" /><span>{p.name}</span><small>{p.presence === 'away' ? 'Away' : p.open != null ? `${p.open} open` : ''}</small>
+              <Avatar name={p.name} size="xs" /><span>{p.name}</span><small className={cx(p.id === lightest && 'ok')}>{p.presence === 'away' ? 'Away' : p.open != null ? `${p.open} open${p.id === lightest ? ' · fewest' : ''}` : ''}</small>
             </button>
           ))}
         </>)}

@@ -9,6 +9,7 @@ type Row = {
   id: string; name: string; email: string; role: string; team: string | null; desk: string | null; courses: string[]; status: string; presence: string;
   open: number; inAt: number | null; lastAt: number | null; days: number; canEdit: boolean; canManage: boolean; canSwitchOff: boolean; sample: boolean;
 };
+export type StaffData = Data;
 type Data = { rows: Row[]; workdays: number; roles: string[]; teams: string[]; courses: string[] };
 
 /**
@@ -78,7 +79,7 @@ export function Staff({ me }: { me: Me }) {
   );
 }
 
-function PersonDialog({ data, row, onClose, onDone }: { data: Data; row?: Row; onClose: () => void; onDone: (made?: { name: string; email: string; password: string }) => void }) {
+export function PersonDialog({ data, row, onClose, onDone }: { data: Data; row?: Row; onClose: () => void; onDone: (made?: { name: string; email: string; password: string }) => void }) {
   const [f, setF] = useState({ name: row?.name || '', email: row?.email || '', role: row?.role || data.roles[0], team: row?.team || '', desk: row?.desk || '', courses: row?.courses.join(', ') || '' });
   const [error, setError] = useState('');
   const set = (k: string) => (e: { target: { value: string } }) => setF((x) => ({ ...x, [k]: e.target.value }));

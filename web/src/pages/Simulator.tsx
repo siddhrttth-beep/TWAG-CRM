@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { api, explain } from '../lib/api';
-import { CHANNEL } from '../lib/fmt';
+import { CHANNEL, EXTRA_CHANNELS } from '../lib/fmt';
 import { ChannelIcon, Dialog, go, toast } from '../lib/ui';
 
 const ORDER = ['whatsapp', 'call', 'sms', 'email', 'chat', 'video', 'walkin'];
@@ -20,7 +20,7 @@ export function Simulator({ studentId, onClose }: { studentId?: string; onClose:
     <Dialog title="Channel simulator" onClose={onClose} wide>
       <div className="dialog-b" style={{ paddingBottom: 20 }}>
         {studentId && <div className="seg" style={{ alignSelf: 'flex-start' }}><button aria-pressed={target === 'this'} onClick={() => setTarget('this')}>From this student</button><button aria-pressed={target === 'new'} onClick={() => setTarget('new')}>From a new number</button></div>}
-        <div className="chips">{ORDER.map((c) => <button key={c} className="chip" onClick={() => fire(c)} title={WHAT[c]}><ChannelIcon channel={c} />{CHANNEL[c]}</button>)}</div>
+        <div className="chips">{[...ORDER, ...EXTRA_CHANNELS.map((c) => c.id)].map((c) => <button key={c} className="chip" onClick={() => fire(c)} title={WHAT[c] || 'Incoming message'}><ChannelIcon channel={c} />{CHANNEL[c]}</button>)}</div>
         {last && (<>
           <p className="sub">{last.provider} · {last.created ? 'new lead created and assigned' : 'matched to an existing student'} · <a className="link" onClick={() => { onClose(); go(`/student/${last.studentId}`); }}>Open the timeline</a></p>
           <pre className="payload">{JSON.stringify(last.payload, null, 2)}</pre>

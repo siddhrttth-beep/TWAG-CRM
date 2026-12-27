@@ -1,12 +1,13 @@
-import { Calendar as CalendarIcon, ChevronLeft, Columns3, FlaskConical, GraduationCap, LayoutDashboard, LogOut, Search, Settings, ShieldCheck, Sun, Users } from 'lucide-react';
+import { Bell, Moon, Sun as SunIcon, Calendar as CalendarIcon, ChevronLeft, Columns3, MessagesSquare, FlaskConical, GraduationCap, LayoutDashboard, LogOut, Search, Settings, ShieldCheck, Sun, Users } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, ApiError, getDevice, onLockout, openStream, syncClock, useData } from './lib/api';
-import { ROLE } from './lib/fmt';
+import { ago, ROLE, setExtraChannels } from './lib/fmt';
 import { Avatar, cx, go, Menu, SectionIcon, toast, Toasts } from './lib/ui';
 import { AccessLog } from './pages/AccessLog';
 import { Calendar } from './pages/Calendar';
 import { Devices } from './pages/Devices';
 import { Gate, Paused, SignIn, type GateInfo } from './pages/Gate';
+import { Messages } from './pages/Messages';
 import { Overview } from './pages/Overview';
 import { Palette } from './pages/Palette';
 import { Pipeline } from './pages/Pipeline';
@@ -19,7 +20,7 @@ import { Team } from './pages/Team';
 import { Today } from './pages/Today';
 import { WalkIns } from './pages/WalkIns';
 
-export type Me = { id: string; name: string; email: string; role: 'counsellor' | 'lead' | 'manager'; team: string | null; desk: string | null; presence: string; device: string; demo: boolean; counts?: { today: number; alerts: number } };
+export type Me = { id: string; name: string; email: string; role: 'counsellor' | 'lead' | 'manager'; team: string | null; desk: string | null; presence: string; device: string; demo: boolean; counts?: { today: number; alerts: number; notices?: number; messages?: number; escalations?: number }; channels?: { id: string; label: string }[] };
 type Phase = { at: 'boot' } | { at: 'gate'; gate: GateInfo } | { at: 'signin'; gate: GateInfo } | { at: 'paused' } | { at: 'app'; me: Me };
 
 // Three roles, each a superset of the one below: Overview and a counsellor's four working screens, plus Team and the
@@ -34,6 +35,7 @@ const NAV: { id: string; label: string; icon: typeof Sun; group: string; roles: 
   { id: 'students', label: 'Students', icon: GraduationCap, group: 'work', roles: ALL },
   { id: 'pipeline', label: 'Pipeline', icon: Columns3, group: 'work', roles: ALL },
   { id: 'calendar', label: 'Calendar', icon: CalendarIcon, group: 'work', roles: ALL },
+  { id: 'messages', label: 'Messages', icon: MessagesSquare, group: 'work', roles: ALL },
   { id: 'team', label: 'Team', icon: Users, group: 'team', roles: ['lead', 'manager'], tabs: [{ id: 'team', label: 'Workload' }, { id: 'staff', label: 'Staff', roles: ['manager'] }] },
   { id: 'access-log', label: 'Access log', icon: ShieldCheck, group: 'team', roles: ['lead', 'manager'] },
   { id: 'devices', label: 'Settings', icon: Settings, group: 'admin', roles: ['manager'], tabs: [{ id: 'devices', label: 'Devices and limits' }, { id: 'setup', label: 'Setup' }] },
@@ -106,10 +108,13 @@ const watermark = (text: string) => {
 
 function Shell({ me: first, onSignOut }: { me: Me; onSignOut: () => void }) {
   const route = useRoute();
-  const { data: fresh, reload } = useData<Me>('/api/me', ['queue', 'alert']);
+  const { data: fresh, reload } = useData<Me>('/api/me', ['queue', 'alert', 'notice', 'chat']);
   const me = fresh || first;
+  setExtraChannels(me.channels); // channels the manager added, so their names and icons show everywhere
   const [palette, setPalette] = useState(false);
   const [simulator, setSimulator] = useState(false);
+  const [night, setNight] = useState(() => document.documentElement.dataset.theme === 'dark');
+  const flip = () => { const on = !night; setNight(on); setTheme(on); };
   const [rail, setRail] = useState(() => { try { return localStorage.getItem('educrm.menu') === 'icons'; } catch { return false; } }); // a display preference, nothing about students
   const fold = () => setRail((was) => { try { localStorage.setItem('educrm.menu', was ? 'full' : 'icons'); } catch { /* private window: the choice lasts for this visit */ } return !was; });
   const allowed = useMemo(() => NAV.filter((n) => n.roles.includes(me.role)), [me.role]);
@@ -136,16 +141,20 @@ function Shell({ me: first, onSignOut }: { me: Me; onSignOut: () => void }) {
         <a className="brand" onClick={() => go(`/${home(me.role)}`)}><img className="m" src="/mark.png" alt="" /><img className="w" src="/wordmark.png" alt="EduCRM" /></a>
         <button className="find" onClick={() => setPalette(true)}><Search className="ic" /><span>Search</span><kbd>Ctrl K</kbd></button>
         <nav className="nav" aria-label="Main">
+          <Notices unread={me.counts?.notices || 0} />
           {allowed.map((n, i) => (
             <a key={n.id} href={`#/${n.id}`} data-nav={n.id} className={cx(i > 0 && allowed[i - 1].group !== n.group && 'gap')} aria-current={current === n.id ? 'page' : undefined} title={n.label}>
               <n.icon className="ic" /><span>{n.label}</span>
               {n.id === 'today' && !!me.counts?.today && <span className="n">{me.counts.today}</span>}
               {n.id === 'access-log' && !!me.counts?.alerts && <span className="n">{me.counts.alerts}</span>}
+              {n.id === 'messages' && !!me.counts?.messages && <span className="n new">{me.counts.messages}</span>}
+              {n.id === 'team' && !!me.counts?.escalations && <span className="n new" title="Escalations waiting for you">{me.counts.escalations}</span>}
             </a>
           ))}
         </nav>
         <div className="side-foot">
           {me.demo && <button className="device" onClick={() => setSimulator(true)} title="Channel simulator"><FlaskConical className="ic" /><span>Channel simulator</span></button>}
+          <button className="device" onClick={flip} aria-pressed={night} title={night ? 'Switch to day mode' : 'Switch to night mode'}>{night ? <SunIcon className="ic" /> : <Moon className="ic" />}<span>{night ? 'Day mode' : 'Night mode'}</span></button>
           <div className="device" title="This device is registered and on the office network"><span className="dot mint" /><span>Office device · {me.device}</span></div>
           <Menu up button={(open) => (
             <button className="me" onClick={open} aria-label="Account">
@@ -172,6 +181,7 @@ function Shell({ me: first, onSignOut }: { me: Me; onSignOut: () => void }) {
         {view === 'student' && <Student me={me} id={route.param} />}
         {view === 'pipeline' && <Pipeline me={me} />}
         {view === 'calendar' && <Calendar me={me} />}
+        {view === 'messages' && <Messages me={me} peer={route.param} query={route.query} />}
         {view === 'team' && <Team me={me} />}
         {view === 'access-log' && <AccessLog me={me} query={route.query} />}
         {view === 'devices' && <Devices />}
@@ -183,6 +193,37 @@ function Shell({ me: first, onSignOut }: { me: Me; onSignOut: () => void }) {
       {palette && <Palette onClose={() => setPalette(false)} />}
       {simulator && <Simulator studentId={view === 'student' ? route.param : undefined} onClose={() => setSimulator(false)} />}
     </div>
+  );
+}
+
+/** Night mode is a display preference kept on this device; it holds nothing about students. Read once, before the first paint. */
+function setTheme(dark: boolean) {
+  if (dark) document.documentElement.dataset.theme = 'dark'; else delete document.documentElement.dataset.theme;
+  try { localStorage.setItem('educrm.theme', dark ? 'dark' : 'light'); } catch { /* storage may be off; the choice then lasts for this visit */ }
+}
+try { if (localStorage.getItem('educrm.theme') === 'dark') document.documentElement.dataset.theme = 'dark'; } catch { /* stays light */ }
+
+type Notice = { id: string; kind: string; title: string; detail: string; link: string; at: number; readAt: number | null };
+/** What now needs this person: a student handed to them, an escalation waiting on them, a decision that came back. Opens from the top of the menu. */
+function Notices({ unread }: { unread: number }) {
+  const { data, reload } = useData<{ rows: Notice[]; unread: number }>('/api/notices', ['notice']);
+  const read = (id?: string) => api('POST', '/api/notices/read', id ? { id } : {}).then(reload, () => {});
+  const n = data?.unread ?? unread;
+  return (
+    <Menu float button={(open, isOpen) => (
+      <a role="button" tabIndex={0} className={cx('bell', isOpen && 'on')} aria-haspopup="menu" aria-expanded={isOpen} aria-label={n ? `Notifications, ${n} new` : 'Notifications'} title="Notifications" onClick={open} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } }}>
+        <Bell className="ic" /><span>Notifications</span>{n > 0 && <span className="n new">{n}</span>}{n > 0 && <i className="pip" />}
+      </a>
+    )}>{(close) => (
+      <div className="notices">
+        <div className="notices-h"><b>Notifications</b>{n > 0 && <button type="button" className="link" onClick={() => read()}>Mark all as read</button>}</div>
+        {!data?.rows.length ? <p className="sub">Nothing yet. You will be told here when a student is assigned to you or an escalation needs you.</p> : data.rows.map((x) => (
+          <button type="button" key={x.id} className={cx('notice', !x.readAt && 'new')} onClick={() => { close(); if (!x.readAt) read(x.id); if (x.link) go(x.link); }}>
+            <b>{x.title}</b>{x.detail && <span>{x.detail}</span>}<small>{ago(x.at) === 'Just now' ? 'Just now' : `${ago(x.at)} ago`}</small>
+          </button>
+        ))}
+      </div>
+    )}</Menu>
   );
 }
 

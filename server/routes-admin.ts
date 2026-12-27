@@ -1,6 +1,7 @@
 // People, setup and the public booking page.
 import { audit } from './audit.ts';
 import { autoAssign } from './allocate.ts';
+import { extraChannels } from './gateway.ts';
 import { collegeList, courseList, forgetCatalog, knownCollege, knownCourse, offeredColleges, setOfferedColleges } from './catalog.ts';
 import { config } from './config.ts';
 import { hashPassword, newId, normEmail, normPhone, token } from './crypto.ts';
@@ -155,16 +156,17 @@ on('GET', '/api/admin/setup', { roles: ADMINS }, (req) => {
   const origin = `${req.node.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http'}://${req.node.headers.host || 'localhost'}`;
   const channels = channelHealth().map((c) => ({
     ...c, ready: c.channel === 'video' ? !!process.env.JITSI_URL : c.mode === 'live' || c.channel === 'chat' || c.channel === 'walkin',
-    needs: c.channel === 'video' && !process.env.JITSI_URL ? NEEDS.video : c.mode === 'live' ? '' : NEEDS[c.channel],
+    needs: c.custom ? `${c.provider} · webhook ${origin}/gateway/in/${c.channel}` : c.channel === 'video' && !process.env.JITSI_URL ? NEEDS.video : c.mode === 'live' ? '' : NEEDS[c.channel],
   }));
   return {
     steps: [
-      { id: 'network', label: 'Office network set', done: networks > 0, detail: networks ? `${networks} network${networks === 1 ? '' : 's'} allowed` : 'No network yet', go: 'devices' },
-      { id: 'devices', label: 'Office devices registered', done: devices > 1, detail: `${devices} device${devices === 1 ? '' : 's'}`, go: 'devices' },
-      { id: 'staff', label: 'Staff accounts created', done: staff > 1, detail: `${staff} people`, go: 'staff' },
-      { id: 'passwords', label: 'Sample passwords replaced', done: !config.demo, detail: config.demo ? 'Demo mode: every sample account shares one password' : 'Demo mode is off', go: 'staff' },
-      { id: 'channels', label: 'Channels connected', done: channels.every((c) => c.ready), detail: `${channels.filter((c) => c.ready).length} of ${channels.length} ready`, go: '' },
-      { id: 'site', label: 'Website links shared', done: setting('site_linked', '') === '1', detail: 'Web chat and booking page', go: '' },
+      // `act` names what the Setup screen opens in place for that line, so nothing sends the manager to another page.
+      { id: 'network', label: 'Office network set', done: networks > 0, detail: networks ? `${networks} network${networks === 1 ? '' : 's'} allowed` : 'No network yet', act: 'network' },
+      { id: 'devices', label: 'Office devices registered', done: devices > 1, detail: `${devices} device${devices === 1 ? '' : 's'}`, act: 'device' },
+      { id: 'staff', label: 'Staff accounts created', done: staff > 1, detail: `${staff} people`, act: 'person' },
+      { id: 'passwords', label: 'Sample passwords replaced', done: !config.demo, detail: config.demo ? 'Demo mode: every sample account shares one password' : 'Demo mode is off', act: '' },
+      { id: 'channels', label: 'Channels connected', done: channels.every((c) => c.ready), detail: `${channels.filter((c) => c.ready).length} of ${channels.length} ready`, act: 'channel' },
+      { id: 'site', label: 'Website links shared', done: setting('site_linked', '') === '1', detail: 'Web chat and booking page', act: 'site' },
     ],
     channels, colleges: collegeList(), offered: offeredColleges(), courses: courseList().length,
     links: { chat: `${origin}/chat.html`, book: `${origin}/book.html` },
@@ -188,6 +190,29 @@ on('POST', '/api/admin/colleges', { roles: ADMINS }, (req) => {
   }
   audit(req.ctx, 'settings.change', { detail: `College ${req.body.remove ? 'removed from' : 'added to'} the list: ${name}` });
   return { colleges: collegeList(), offered: offeredColleges() };
+});
+// A channel the office adds later, such as Instagram or Telegram. It gets its own webhook address on the gateway and
+// shows up wherever channels are listed. Built-in channels cannot be removed here.
+on('POST', '/api/admin/channels', { roles: ADMINS }, (req) => {
+  const now = extraChannels();
+  if (req.body.remove) {
+    const gone = now.find((c) => c.id === str(req.body.id, 40));
+    if (!gone) throw new HttpError(404, 'not_found');
+    setSetting('extra_channels', JSON.stringify(now.filter((c) => c !== gone)));
+    audit(req.ctx, 'settings.change', { detail: `Channel removed: ${gone.label}` });
+    publish('queue', {});
+    return { removed: gone.id };
+  }
+  const label = str(req.body.label, 30).replace(/\s+/g, ' ');
+  const provider = str(req.body.provider, 60);
+  const id = `x-${label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 24)}`;
+  if (label.length < 2 || id.length < 4) throw new HttpError(400, 'name_required');
+  if (now.length >= 8) throw new HttpError(400, 'bad_limit');
+  if (now.some((c) => c.id === id) || channelHealth().some((c) => c.label.toLowerCase() === label.toLowerCase())) throw new HttpError(409, 'channel_exists');
+  setSetting('extra_channels', JSON.stringify([...now, { id, label, provider }]));
+  audit(req.ctx, 'settings.change', { detail: `Channel added: ${label}${provider ? ` (${provider})` : ''}` });
+  publish('queue', {}); // every open screen picks up the new channel's name
+  return { id, label };
 });
 on('POST', '/api/admin/setup/site', { roles: ADMINS }, (req) => {
   setSetting('site_linked', req.body.done ? '1' : '0');
