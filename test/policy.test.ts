@@ -243,12 +243,29 @@ test('one browser cannot keep failing by trying a new email each time', async ()
   for (let i = 0; i < 25; i++) assert.equal((await signIn(y, i % 2 ? 'manager@educrm.test' : 'lead@educrm.test')).status, 200);
 });
 
-test('the counters behind the limits stay inside their bounds, and a ceiling for everyone is never pushed out', () => {
+test('the counters behind the limits stay inside their bounds; a ceiling for everyone and a count of wrong guesses are never pushed out by a flood', async () => {
+  hosted(false);
+  // Someone has used up their wrong codes, and a browser its failed sign-ins.
+  const guesser = freshIp();
+  const probe = await browser();
+  for (let i = 0; i < 10; i++) assert.equal((await enrol(null, guesser, { code: `GUESS-${i}`, publicKey: probe.jwk })).status, 403);
+  for (let i = 0; i < 20; i++) assert.equal((await signIn(probe, `nobody${i}@educrm.test`, 'wrong')).status, 401);
+
+  // Then a flood of keys of the kind a public page makes for each new address: more than that map remembers.
   pol.rateLimit('probe:all', 1, 10 * MIN);
   for (let i = 0; i <= 20_000; i++) pol.rateLimit(`flood:${i}`, 1, 10 * MIN);
   assert.throws(() => pol.rateLimit('flood:20000', 1, 10 * MIN), /slow_down/, 'the newest key is still counted');
   assert.throws(() => pol.rateLimit('probe:all', 1, 10 * MIN), /slow_down/, 'the ceiling across all clients survived the flood');
   assert.doesNotThrow(() => pol.rateLimit('flood:0', 1, 10 * MIN), 'the oldest key was dropped to make room');
+  // Guesses are counted apart, so the flood let nobody start guessing again.
+  const again = await enrol(null, guesser, { code: 'GUESS-AGAIN', publicKey: probe.jwk });
+  assert.deepEqual([again.status, again.json.error], [429, 'slow_down'], 'the address is still refused before its code is looked at');
+  assert.equal((await signIn(probe, 'nobody-else@educrm.test', 'wrong')).status, 429, 'and the browser is still held back');
+  // That count has a bound of its own, which only other wrong codes and failed sign-ins can fill.
+  assert.throws(() => pol.enrolTry(guesser, 'GUESS'), /slow_down/);
+  for (let i = 0; i < 10_000; i++) pol.enrolRefused(`172.21.${Math.floor(i / 250)}.${(i % 250) + 1}`);
+  assert.doesNotThrow(() => pol.enrolTry(guesser, 'GUESS'), 'ten thousand other addresses with wrong codes made room');
+  assert.throws(() => { pol.enrolRefused('172.21.39.250'); pol.enrolRefused('172.21.39.250'); for (let i = 0; i < 9; i++) pol.enrolRefused('172.21.39.250'); }, /slow_down/, 'the newest is still counted');
 
   for (let i = 0; i < 5; i++) pol.loginFailed('first|someone@example.com');
   assert.equal(pol.loginAllowed('first|someone@example.com'), false);
@@ -256,6 +273,15 @@ test('the counters behind the limits stay inside their bounds, and a ceiling for
   for (let i = 0; i < 5; i++) pol.loginFailed('last|someone@example.com');
   assert.equal(pol.loginAllowed('last|someone@example.com'), false, 'a recent lock holds');
   assert.equal(pol.loginAllowed('first|someone@example.com'), true, 'the oldest entry made room');
+
+  // Only a wrong password leaves something behind. Tries that end any other way (here: the server was too busy to
+  // check them) cost the sender nothing, so they must not be able to fill the map and push a lock out of it.
+  const from = (ip: string, deviceId: string) => ({ ip, office: true, device: { id: deviceId, label: 'Probe' }, user: null }) as any;
+  for (let i = 0; i < 5; i++) pol.signInTry(from('10.99.0.1', 'dev_guesser'), 'victim@example.com', undefined).checked(false);
+  assert.throws(() => pol.signInTry(from('10.99.0.1', 'dev_other'), 'victim@example.com', undefined), /slow_down/, 'locked for that address');
+  for (let i = 0; i <= 10_000; i++) pol.signInTry(from('10.99.0.2', 'dev_flood'), `someone${i}@example.com`, undefined).checked();
+  pol.signInTry(from('10.99.0.3', 'dev_third'), 'someone@example.com', undefined).checked(false); // a wrong password elsewhere: the one thing that makes room for itself
+  assert.throws(() => pol.signInTry(from('10.99.0.1', 'dev_other'), 'victim@example.com', undefined), /slow_down/, 'and still locked');
 });
 
 test('password hashing runs off the main thread, two at a time with a short line, and keeps the stored format', async () => {
@@ -295,6 +321,37 @@ test('sign-ins that arrive together all get in; one that finds the line full is 
   await Promise.all(line);
   for (let i = 0; i < 4; i++) assert.equal((await signIn(d, 'manager@educrm.test', 'wrong')).status, 401);
   assert.equal((await signIn(d, 'manager@educrm.test')).status, 200, 'the busy answer did not use up a try: this is the fifth');
+});
+
+test('sign-ins to one account that arrive together from one address: none is told "too many tries", and wrong ones still cannot pass five', async () => {
+  hosted(false);
+  const ip = freshIp();
+  const room = await Promise.all(Array.from({ length: 8 }, () => browser(ip)));
+  // Eight people press "Sign in" at the same moment with the right password. Five are checked at once; a try that
+  // finds five under way is told "busy", which costs it nothing, and gets in a moment later.
+  const together = await Promise.all(room.map((d) => signIn(d, 'rahul@educrm.test')));
+  for (const r of together) assert.ok(r.status === 200 || (r.status === 503 && r.json.error === 'busy'), `${r.status} ${r.text}`);
+  assert.ok(together.filter((r) => r.status === 200).length >= 5);
+  for (const [i, r] of together.entries()) if (r.status !== 200) assert.equal((await signIn(room[i], 'rahul@educrm.test')).status, 200, 'in at the next try');
+  // One browser sending the same right sign-in eight times at once is the same case.
+  const one = await Promise.all(Array.from({ length: 8 }, () => signIn(room[0], 'rahul@educrm.test')));
+  assert.deepEqual(one.map((r) => r.status).filter((x) => x !== 200 && x !== 503), []);
+  assert.equal((await signIn(room[0], 'rahul@educrm.test')).status, 200);
+
+  // Twenty wrong passwords at the same moment: five are checked and refused, the others never reach a check, and
+  // then the email is locked for that address, right password included.
+  const [x, y] = [await browser(ip), await browser(ip)];
+  const wrong = await Promise.all(Array.from({ length: 20 }, (_, i) => signIn(i % 2 ? x : y, 'lead@educrm.test', 'wrong')));
+  assert.equal(wrong.filter((r) => r.status === 401).length, 5);
+  assert.deepEqual(wrong.map((r) => r.status).filter((s) => s !== 401 && s !== 503 && s !== 429), []);
+  assert.equal(db.get<any>("SELECT COUNT(*) n FROM audit WHERE device_id IN(?,?) AND action='auth.signin' AND result='blocked'", x.id, y.id).n, 5);
+  const locked = await signIn(x, 'lead@educrm.test');
+  assert.deepEqual([locked.status, locked.json.error], [429, 'slow_down']);
+
+  // On the hosted demo each browser has its own count for a sample sign-in, so a room signing in together all get in.
+  hosted(true);
+  assert.deepEqual((await Promise.all(room.map((d) => signIn(d, 'counsellor@educrm.test')))).map((r) => r.status), Array(8).fill(200));
+  hosted(false);
 });
 
 test('an unknown email is checked with the same hash as a known one, so the answer time does not say which emails exist', async () => {
@@ -432,10 +489,13 @@ test('hosted demo, sample sign-in: the limit stops the one browser that passed i
   const after = (await call(a, 'GET', '/api/team')).json.alerts.filter((x: any) => x.userId === 'u_c1');
   assert.deepEqual([after.length, after[0].id, after[0].detail], [1, alerts[0].id, 'Paged through the student list 81 times in 10 minutes. Only the device "Judge C" is paused, for 2 minutes.']);
 
-  // "Resume account" on the alert lets the paused browsers back in at once.
+  // "Resume account" on the alert lets the paused browsers back in at once, and back to work: the page and the
+  // record that were refused open now.
   assert.equal((await call(a, 'POST', `/api/alerts/${after[0].id}/resolve`, { resume: true })).status, 200);
   assert.equal((await signIn(c, 'counsellor@educrm.test')).status, 200);
+  assert.equal((await call(c, 'GET', '/api/students?page=81')).status, 200);
   assert.equal((await signIn(a, 'counsellor@educrm.test')).status, 200);
+  assert.equal((await call(a, 'GET', `/api/students/${ids[40]}`)).status, 200);
   streamB.stop();
   hosted(false);
 });
@@ -454,6 +514,41 @@ test('hosted demo, sample sign-in: the pause lifts by itself when its two minute
     assert.ok(Date.now() >= paging.stopped!.json.liftsAt);
     assert.equal((await signIn(d, 'counsellor@educrm.test')).status, 200);
     assert.equal((await call(d, 'GET', '/api/me')).status, 200);
+  } finally { mock.timers.reset(); hosted(false); }
+});
+
+test('hosted demo, sample sign-in: a pause answers the views before it, so the browser can work when it lifts; a new run is stopped again', async () => {
+  hosted(true);
+  const ids = mine();
+  const [d, e] = [await signedIn('counsellor@educrm.test', freshIp(), 'Judge D'), await signedIn('counsellor@educrm.test', freshIp(), 'Judge E')];
+  const first = await open(d, ids);
+  assert.deepEqual([first.opened, first.stopped!.status], [40, 423]);
+  const paging = await page(e, 1, 100);
+  assert.deepEqual([paging.last, paging.stopped!.status], [81, 423]);
+  const blocked = () => rows(d.id, 'student.view', 'blocked') + rows(e.id, 'students.list', 'blocked');
+  mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  try {
+    mock.timers.tick(2 * MIN + 1000);
+    // The stated two minutes are over. The record that was refused opens now, and so does one opened before.
+    assert.equal((await signIn(d, 'counsellor@educrm.test')).status, 200);
+    assert.deepEqual([(await call(d, 'GET', `/api/students/${ids[40]}`)).status, (await call(d, 'GET', `/api/students/${ids[3]}`)).status], [200, 200]);
+    // The browser that paged through the list gets its Students screen back, a new page and a search included.
+    assert.equal((await signIn(e, 'counsellor@educrm.test')).status, 200);
+    assert.deepEqual([(await call(e, 'GET', '/api/students')).status, (await call(e, 'GET', '/api/students?page=95')).status, (await search(e, 'sharma')).status], [200, 200, 200]);
+    assert.equal(blocked(), 2, 'each browser was refused once, not again each time it came back');
+
+    // The limit itself is unchanged. The count began again with the pause: one record since, so thirty-nine more
+    // open and the next is refused. (Five minutes on, so that a record opened before the pause is a new view.)
+    mock.timers.tick(5 * MIN + 1000);
+    const second = await open(d, ids);
+    assert.deepEqual([second.opened, second.stopped!.status, second.stopped!.json], [39, 423, { error: 'paused', liftsAt: Date.now() + 2 * MIN }]);
+    assert.equal(db.get<any>("SELECT detail FROM audit WHERE device_id=? AND action='student.view' AND result='blocked' ORDER BY seq DESC LIMIT 1", d.id).detail, 'Record 41 in 10 minutes');
+    assert.equal((await signIn(d, 'counsellor@educrm.test')).status, 423);
+    // And for the list: two views since its pause, so seventy-eight more pages load and the next is refused.
+    const more = await page(e, 101, 200);
+    assert.deepEqual([more.last, more.stopped!.status], [179, 423]);
+    assert.equal(blocked(), 4);
+    assert.equal(status('u_c1'), 'active', 'the account itself was never paused');
   } finally { mock.timers.reset(); hosted(false); }
 });
 
@@ -495,6 +590,14 @@ test('without the hosted-demo switch the same sample sign-in is paused as a whol
   assert.equal(alert.detail, 'Paged through the student list 81 times in 10 minutes.');
   assert.equal((await call(manager, 'POST', `/api/alerts/${alert.id}/resolve`, { resume: true })).status, 200);
   assert.equal((await signIn(a, 'lead@educrm.test')).status, 200);
+  // The office rule as it stands: the count runs over the whole ten minutes whatever happened in between, so the
+  // fresh start a paused browser gets on the hosted demo's sample sign-ins does not reach an account that is paused
+  // as a whole. A page it has not seen is refused again, and the account is paused again.
+  const next = await call(a, 'GET', '/api/students?page=90');
+  assert.deepEqual([next.status, next.json], [423, { error: 'paused' }]);
+  assert.equal(status('u_lead'), 'paused');
+  const second = (await call(manager, 'GET', '/api/team')).json.alerts.find((x: any) => x.userId === 'u_lead');
+  assert.equal((await call(manager, 'POST', `/api/alerts/${second.id}/resolve`, { resume: true })).status, 200);
 });
 
 // ── Searching ────────────────────────────────────────────────────────────────────────────────────────────────────

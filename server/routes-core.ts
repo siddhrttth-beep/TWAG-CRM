@@ -129,13 +129,12 @@ on('POST', '/api/auth/login', { gate: 'device' }, async (req) => {
   const attempt = signInTry(req.ctx, email, known);
   // The hash runs off the main thread, so everyone else is still answered while it works. An unknown email costs the
   // same hash as a known one.
-  let ok = false;
-  try { ok = (await checkPasswordAsync(str(req.body.password, 200), known ? known.pass_hash : DECOY)) && !!known; } catch (e) { attempt.notAFailure(); throw e; } // too busy to check it: not a try
-  if (!ok) {
+  let right: boolean | undefined; // stays undefined when the server was too busy to check it, which is not a failed try
+  try { right = (await checkPasswordAsync(str(req.body.password, 200), known ? known.pass_hash : DECOY)) && !!known; } finally { attempt.checked(right); }
+  if (!right) {
     audit(req.ctx, 'auth.signin', { detail: 'Wrong email or password', blocked: true, actor: email || 'Unknown' });
     throw new HttpError(401, 'bad_credentials');
   }
-  attempt.notAFailure();
   // Read after the check, not before it: the check takes a moment and the account may have been paused meanwhile.
   const u = get<any>('SELECT * FROM users WHERE id=?', known!.id);
   if (!u) throw new HttpError(401, 'bad_credentials');
