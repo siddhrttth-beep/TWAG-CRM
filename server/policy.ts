@@ -3,7 +3,7 @@ import { audit } from './audit.ts';
 import { config } from './config.ts';
 import { newId } from './crypto.ts';
 import { all, get, run, tx } from './db.ts';
-import { viewLimitFor } from './limits.ts';
+import { Counters, viewLimitFor } from './limits.ts';
 import { dropUser, publish } from './sse.ts';
 import { HttpError, type Ctx, type Student, type User } from './types.ts';
 
@@ -56,7 +56,7 @@ export function demoAutoResume(u: { id: string; status: string; paused_at: numbe
   }
 }
 
-const tries = new Map<string, { n: number; until: number }>();
+const tries = new Counters<{ n: number; until: number }>(20_000, (t, now) => t.until < now);
 export function loginAllowed(key: string) {
   const t = tries.get(key);
   if (t && t.until < Date.now()) tries.delete(key);
@@ -74,14 +74,14 @@ export function revealsToday(userId: string): number {
   return get<{ n: number }>("SELECT COUNT(*) n FROM audit WHERE actor_id=? AND action='contact.reveal' AND result='allowed' AND at>?", userId, start.getTime())!.n;
 }
 
-const buckets = new Map<string, { n: number; reset: number }>();
+/** A limit counted per address ("chat:203.0.113.7") comes from a stranger, who can have as many addresses as they like.
+ *  Only those make room when the table is full; a limit across everyone or on a signed-in person stays. */
+const perAddress = (key: string) => /[.:]/.test(key.slice(key.indexOf(':') + 1));
+const buckets = new Counters<{ n: number; reset: number }>(20_000, (b, now) => b.reset < now, (key) => !perAddress(key));
 /** Simple fixed-window limiter for public endpoints. */
 export function rateLimit(key: string, max: number, windowMs: number) {
   const now = Date.now();
   const b = buckets.get(key);
-  if (!b || b.reset < now) {
-    if (buckets.size >= 20_000) for (const [k, v] of buckets) if (v.reset < now) buckets.delete(k); // keys come from strangers: keep the map bounded
-    return void buckets.set(key, { n: 1, reset: now + windowMs });
-  }
+  if (!b || b.reset < now) return void buckets.set(key, { n: 1, reset: now + windowMs });
   if (++b.n > max) throw new HttpError(429, 'slow_down');
 }
