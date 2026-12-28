@@ -9,12 +9,14 @@ import { RANK, type Ctx, type Student, type User } from './types.ts';
 
 type Candidate = User & { load: number };
 
-export function suggest(course: string | null, team?: string | null): Candidate | null {
-  const people = all<Candidate>(
-    `SELECT u.*, (SELECT COUNT(*) FROM students s WHERE s.owner_id=u.id AND s.stage<>'Enrolled' AND s.lost_at IS NULL) load
-       FROM users u WHERE u.role IN('counsellor','lead') AND u.status='active' AND u.presence<>'away' ${team ? 'AND u.team=?' : ''} ORDER BY u.name`,
-    ...(team ? [team] : []),
-  );
+/** Everyone on shift who can take a lead, each with the number of open students they hold. */
+export const candidates = (team?: string | null) => all<Candidate>(
+  `SELECT u.*, (SELECT COUNT(*) FROM students s WHERE s.owner_id=u.id AND s.stage<>'Enrolled' AND s.lost_at IS NULL) load
+     FROM users u WHERE u.role IN('counsellor','lead') AND u.status='active' AND u.presence<>'away' ${team ? 'AND u.team=?' : ''} ORDER BY u.name`,
+  ...(team ? [team] : []),
+);
+/** The best person for a lead. A screen that suggests for many leads at once reads `candidates` a single time and passes it in. */
+export function suggest(course: string | null, team?: string | null, people: Candidate[] = candidates(team)): Candidate | null {
   const knows = (p: Candidate) => !!course && (JSON.parse(p.courses || '[]') as string[]).some((c) => course.startsWith(c));
   const key = (p: Candidate) => [p.role === 'lead' ? 1 : 0, p.load, knows(p) ? 0 : 1];
   let best: Candidate | null = null;

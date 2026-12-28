@@ -756,7 +756,7 @@ test('a team lead oversees their team and the people above them, no one else', a
   net.forgetCidrs();
   assert.equal((await call(desk3, 'POST', '/api/admin/networks/remove', { cidr: '172.20.0.0/16' })).status, 403);
   assert.equal((await call(desk1, 'POST', '/api/admin/networks/remove', { cidr: '172.20.0.0/16' })).status, 200);
-  assert.equal((await call(desk1, 'POST', '/api/admin/networks/remove', { cidr: '172.20.0.0/16' })).status, 404);
+  assert.equal((await call(desk1, 'POST', '/api/admin/networks/remove', { cidr: '172.20.0.0/16' })).status, 200, 'a second click finds it already gone and is answered calmly');
 
   const log = await call(lead, 'GET', '/api/audit?days=1&action=network');
   assert.equal(log.status, 200);
