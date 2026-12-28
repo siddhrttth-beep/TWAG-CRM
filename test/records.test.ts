@@ -432,6 +432,40 @@ test('a call in progress comes back with the record, is the same call when Call 
   assert.equal(logged(id, 'call.start').at(-1).result, 'blocked');
 });
 
+test('two people signed in to one account each ring and end their own call', async () => {
+  const id = await student();
+  // A second visitor on the public demo: their own browser, so their own device, signed in to the same sample account.
+  const other = await newDevice();
+  other.id = (await call(null, 'POST', '/api/gate/enrol', { code: cfg.config.demoEnrolCode, label: 'Visitor two', publicKey: other.jwk })).json.deviceId;
+  assert.equal((await call(other, 'POST', '/api/auth/login', { email: 'counsellor@educrm.test', password: cfg.config.demoPassword })).status, 200);
+  const open = async (who: Device) => (await call(who, 'GET', `/api/students/${id}`)).json;
+
+  const mine = (await call(desk, 'POST', `/api/students/${id}/call`, {})).json;
+  assert.equal((await open(other)).call, null, 'a call placed on another screen is not offered on this one');
+  const theirs = (await call(other, 'POST', `/api/students/${id}/call`, {})).json;
+  assert.equal(theirs.state, 'ringing');
+  assert.notEqual(theirs.id, mine.id, 'the second person gets a call of their own');
+  assert.deepEqual([(await open(desk)).call, (await open(other)).call], [mine, theirs], 'each screen is told about its own call');
+  // Call pressed again on either screen is still that screen's call.
+  assert.deepEqual((await call(desk, 'POST', `/api/students/${id}/call`, {})).json, mine);
+  assert.deepEqual((await call(other, 'POST', `/api/students/${id}/call`, {})).json, theirs);
+  assert.equal(entries(id, "kind='call'").length, 2);
+  assert.equal(logged(id, 'call.start').length, 2);
+
+  // Which screen placed a call is kept on the server: both calls are on the timeline, neither with a device on it.
+  const seen = await call(other, 'GET', `/api/students/${id}`);
+  const shown = seen.json.timeline.filter((i: any) => i.kind === 'call');
+  assert.deepEqual(shown.map((i: any) => [i.status, i.meta]), [['ringing', { durationSec: 0 }], ['ringing', { durationSec: 0 }]]);
+  assert.ok(!seen.text.includes(desk.id) && !seen.text.includes(other.id));
+
+  // Each ends their own call, the second caller first, and both sets of notes are kept.
+  assert.equal((await call(other, 'POST', `/api/calls/${theirs.id}/end`, { seconds: 12, notes: 'Asked about hostel fees' })).status, 200);
+  assert.deepEqual([(await open(desk)).call, (await open(other)).call], [mine, null], 'ending one call leaves the other in progress');
+  assert.equal((await call(desk, 'POST', `/api/calls/${mine.id}/end`, { seconds: 40, notes: 'Wants a campus visit on Friday' })).status, 200);
+  assert.deepEqual(entries(id, "kind='call'").map((i: any) => [i.id, i.status, i.body]),
+    [[mine.id, 'completed', 'Wants a campus visit on Friday'], [theirs.id, 'completed', 'Asked about hostel fees']]);
+  assert.equal((await open(desk)).call, null);
+});
 test('a call nobody ended is closed as not answered once it is older than any call can be', async () => {
   const id = await student();
   const left = (await call(desk, 'POST', `/api/students/${id}/call`, {})).json;

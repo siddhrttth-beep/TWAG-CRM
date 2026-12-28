@@ -202,6 +202,7 @@ export function timeline(studentId: string, before?: string) {
   const rows = found.slice(0, TIMELINE_PAGE).reverse().map((i) => {
     const meta = JSON.parse(i.meta || '{}');
     delete meta.to; // provider routing details stay on the server
+    delete meta.device; // and so does which screen placed a call
     return { ...i, body: i.direction === 'in' ? redact(i.body || '') : i.body, meta };
   });
   return { rows, earlier: found.length > TIMELINE_PAGE ? (rows[0].id as string) : null };
@@ -211,10 +212,18 @@ export function timeline(studentId: string, before?: string) {
 /** No call is longer than this; the end-call route accepts four hours at most. */
 export const CALL_MAX_MS = 4 * 3_600_000;
 export type OpenCall = { id: string; state: string; started: number };
-/** The call this person has in progress with this student, if any, so a reloaded screen can show it and end it. */
-export const openCall = (studentId: string, userId: string) => get<OpenCall>(
+/**
+ * Notes on a call which screen placed it. A call in progress belongs to that screen, not to everyone signed in to the
+ * account: two people sharing one sample account on the public demo, or one person at two desks, each ring and end
+ * their own call and keep their own notes.
+ */
+export const claimCall = (id: string, deviceId: string) => run("UPDATE interactions SET meta=json_set(meta,'$.device',?) WHERE id=?", deviceId, id);
+/** The call this person has in progress with this student from this device, if any, so a reloaded screen can show it
+ *  and end it. */
+export const openCall = (studentId: string, userId: string, deviceId: string) => get<OpenCall>(
   `SELECT id, status state, at started FROM interactions
-    WHERE student_id=? AND at>? AND kind='call' AND status='ringing' AND actor_id=? ORDER BY at DESC, rowid DESC LIMIT 1`, studentId, Date.now() - CALL_MAX_MS, userId);
+    WHERE student_id=? AND at>? AND kind='call' AND status='ringing' AND actor_id=? AND json_extract(meta,'$.device')=?
+    ORDER BY at DESC, rowid DESC LIMIT 1`, studentId, Date.now() - CALL_MAX_MS, userId, deviceId);
 
 /** A call nobody ended (the tab was closed, the connection dropped) would read "Calling" for ever. Past the longest
  *  call there can be, it is closed as not answered and the people looking at that record are told. */

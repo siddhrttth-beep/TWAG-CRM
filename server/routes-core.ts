@@ -20,7 +20,7 @@ import { escalationOf } from './escalate.ts';
 import { extraChannels } from './gateway.ts';
 import { unreadMessages, unreadNotices, waitingOnMe } from './routes-work.ts';
 import { once } from './once.ts';
-import { absent, emailTyped, mobile, moment, num, openCall, typed, wholeRupees } from './students.ts';
+import { absent, claimCall, emailTyped, mobile, moment, num, openCall, typed, wholeRupees } from './students.ts';
 const str = (v: unknown, max = 200) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 export const dayStart = (t = Date.now()) => { const d = new Date(t); d.setHours(0, 0, 0, 0); return d.getTime(); };
 export const DAY = 86_400_000;
@@ -410,8 +410,8 @@ on('GET', '/api/students/:id', (req) => {
   const received = payments.filter((p) => !p.voidedAt).reduce((n, p) => n + p.amount, 0);
   return {
     student: record(s), timeline: page.rows, earlier: page.earlier, upcoming, viewers, chatLive, assignees: assignable(req.user),
-    // The reader's own call on this student, if one is in progress, so the call bar comes back after a reload.
-    call: openCall(s.id, req.user.id) || null,
+    // The call this screen placed to this student, if it is still in progress, so the call bar comes back after a reload.
+    call: openCall(s.id, req.user.id, req.ctx.device!.id) || null,
     zone: config.zone, // "Today, 5 PM" and the other next-step choices are office times
     fees: { quoted: s.fee_quoted, received, payments, kinds: PAYMENT_KINDS, modes: PAYMENT_MODES, canVoid: req.user.role === 'manager' },
     courses: courseList(), colleges: collegeList(), lostReasons: LOST_REASONS, escalation: escalationOf(req.user, s),
@@ -573,10 +573,12 @@ on('POST', '/api/students/:id/note', (req) => {
 
 on('POST', '/api/students/:id/call', (req) => {
   const s = load(req);
-  // One call at a time for a person and a student: pressing Call again while it is in progress is that same call,
+  const screen = req.ctx.device!.id;
+  // One call at a time for a screen and a student: pressing Call again while it is in progress is that same call,
   // with a `once` key or without. The key is not remembered here, since it could only hand back a call that has ended.
-  if (!openCall(s.id, req.user.id)) placeCall(req.ctx, s);
-  return openCall(s.id, req.user.id);
+  // The same person on another device is another screen: on the public demo that is another visitor, with their own call.
+  if (!openCall(s.id, req.user.id, screen)) claimCall(placeCall(req.ctx, s).id, screen);
+  return openCall(s.id, req.user.id, screen);
 });
 on('POST', '/api/calls/:id/end', (req) => {
   const notes = typed(req.body.notes, 2000, 'notes'); // refused before the call is closed, so the notes can be shortened and sent again
