@@ -1,8 +1,8 @@
 import { ArrowUp, Check } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
-import { api, explain, useData } from '../lib/api';
+import { useState } from 'react';
+import { api, ApiError, explain, useData } from '../lib/api';
 import { ago, span } from '../lib/fmt';
-import { cx, Dialog, Field, toast } from '../lib/ui';
+import { cx, Dialog, Field, toast, useAction, useOnce, Waiting } from '../lib/ui';
 
 export type Escalation = {
   id: string; studentId: string; studentName?: string; course?: string | null; raisedBy?: string; mine: boolean; level: 'lead' | 'manager'; holder: string;
@@ -20,37 +20,56 @@ export function EscalateDialog({ studentId, name, info, onClose, onDone }: { stu
   const [reason, setReason] = useState(info.reasons[0]);
   const [note, setNote] = useState('');
   const [error, setError] = useState('');
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
-    try { await api('POST', `/api/students/${studentId}/escalate`, { reason, note }); toast(`Escalated to ${info.to}.`); onDone(); } catch (err) { setError(explain(err)); }
-  };
+  const [once] = useOnce();
+  const [raise, busy] = useAction(async () => {
+    setError('');
+    try { await api('POST', `/api/students/${studentId}/escalate`, { reason, note, once }); } catch (err) { setError(explain(err)); throw err; }
+    toast(`Escalated to ${info.to}.`);
+    onDone();
+  }, { quiet: true });
   return (
     <Dialog title={`Escalate ${name}`} onClose={onClose}>
-      <form onSubmit={submit}>
+      <form onSubmit={(e) => { e.preventDefault(); raise(); }}>
         <div className="dialog-b">
           <p className="sub">Goes to {info.to}. {name.split(' ')[0]} stays with their counsellor.</p>
           <Field label="What it is about"><select value={reason} onChange={(e) => setReason(e.target.value)}>{info.reasons.map((r) => <option key={r}>{r}</option>)}</select></Field>
           <Field label="What needs deciding"><textarea rows={3} value={note} onChange={(e) => setNote(e.target.value)} placeholder="The family asks for the fee in three parts instead of two." minLength={8} maxLength={500} required autoFocus /></Field>
           {error && <p className="err" role="alert">{error}</p>}
         </div>
-        <div className="dialog-f"><button type="button" className="btn" onClick={onClose}>Cancel</button><button className="btn primary"><ArrowUp className="ic" />Escalate</button></div>
+        <div className="dialog-f"><button type="button" className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={busy} aria-busy={busy}><ArrowUp className="ic" />Escalate</button></div>
       </form>
     </Dialog>
   );
 }
 
-/** The decision, written by whoever it was escalated to. A team lead can pass it to the manager instead. */
-export function SettleDialog({ e, name, onClose, onDone }: { e: Escalation; name: string; onClose: () => void; onDone: () => void }) {
+/**
+ * The decision, written by whoever it was escalated to. A team lead can pass it to the manager instead.
+ * `onDone` brings the fresh list and closes the dialog; it is waited for, so the row that offered "Decide" has gone by
+ * the time the dialog does and cannot be decided twice.
+ */
+export function SettleDialog({ e, name, onClose, onDone }: { e: Escalation; name: string; onClose: () => void; onDone: () => unknown }) {
   const [note, setNote] = useState('');
   const [error, setError] = useState('');
-  const send = async (path: 'settle' | 'pass') => {
-    if (path === 'settle' && note.trim().length < 4) return setError('Write the decision first.');
-    try { await api('POST', `/api/escalations/${e.id}/${path}`, { note }); toast(path === 'settle' ? 'Decision sent.' : 'Passed to the manager.'); onDone(); } catch (err) { setError(explain(err)); }
-  };
+  // Deciding and passing on are different sends, each with its own key: a retry of one never passes for the other.
+  const [deciding] = useOnce();
+  const [passing] = useOnce();
+  const [send, busy] = useAction(async (path: 'settle' | 'pass') => {
+    setError('');
+    try {
+      await api('POST', `/api/escalations/${e.id}/${path}`, { note, once: path === 'settle' ? deciding : passing });
+      toast(path === 'settle' ? 'Decision sent.' : 'Passed to the manager.');
+    } catch (err) {
+      // Decided or passed on a moment ago, by this person or another: there is nothing left to send.
+      if (!(err instanceof ApiError && (err.status === 403 || err.status === 404 || err.code === 'already_escalated'))) { setError(explain(err)); throw err; }
+      toast('This escalation is no longer waiting for you.');
+    }
+    await onDone();
+  }, { quiet: true });
+  const settle = () => { if (note.trim().length < 4) setError('Write the decision first.'); else send('settle'); };
   return (
     <Dialog title={`${name}: ${e.reason}`} onClose={onClose} footer={<>
-      {e.canPass && <button className="btn" onClick={() => send('pass')}><ArrowUp className="ic" />Pass to the manager</button>}
-      <span className="sp" /><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" onClick={() => send('settle')}><Check className="ic" />Send decision</button>
+      {e.canPass && <button className="btn" disabled={busy} aria-busy={busy} onClick={() => send('pass')}><ArrowUp className="ic" />Pass to the manager</button>}
+      <span className="sp" /><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={busy} aria-busy={busy} onClick={settle}><Check className="ic" />Send decision</button>
     </>}>
       <div className="dialog-b">
         <p className="quote">{e.note}<small>{e.raisedBy} · {since(e.at)}</small></p>
@@ -62,7 +81,7 @@ export function SettleDialog({ e, name, onClose, onDone }: { e: Escalation; name
 }
 
 /** On a student's record: the open escalation and what can be done with it, or the decision that came back. */
-export function EscalationNote({ info, name, onChange }: { info?: EscalationInfo; name: string; onChange: () => void }) {
+export function EscalationNote({ info, name, onChange }: { info?: EscalationInfo; name: string; onChange: () => unknown }) {
   const [settling, setSettling] = useState(false);
   const e = info?.open || info?.last;
   if (!e) return null;
@@ -76,16 +95,18 @@ export function EscalationNote({ info, name, onChange }: { info?: EscalationInfo
         <small>{open ? `${e.mine ? 'You' : e.raisedBy} · ${since(e.at)}${left(e) ? ` · ${left(e)}` : ''}` : `Settled ${since(e.resolvedAt || e.at)}`}</small>
         {open && e.canSettle && <button className="btn sm primary" onClick={() => setSettling(true)}>Decide</button>}
       </div>
-      {settling && <SettleDialog e={e} name={name} onClose={() => setSettling(false)} onDone={() => { setSettling(false); onChange(); }} />}
+      {settling && <SettleDialog e={e} name={name} onClose={() => setSettling(false)} onDone={async () => { await onChange(); setSettling(false); }} />}
     </div>
   );
 }
 
 /** Every escalation this person has to do with: the ones waiting on them first, then the ones they raised. */
 export function EscalationsCard({ hideEmpty }: { hideEmpty?: boolean }) {
-  const { data, reload } = useData<{ rows: Escalation[]; hours: number }>('/api/escalations', ['queue']);
+  const q = useData<{ rows: Escalation[]; hours: number }>('/api/escalations', ['queue']);
+  const { data, reload } = q;
   const [settling, setSettling] = useState<Escalation | null>(null);
-  if (!data) return null;
+  // Where the card is shown only when there is something in it, it does not flash while loading; a failed load is said either way.
+  if (!data) return hideEmpty && !q.error ? null : <div className="card"><div className="card-h">Escalations</div><Waiting of={q} what="the escalations" /></div>;
   const open = data.rows.filter((e) => e.status === 'open');
   const done = data.rows.filter((e) => e.status !== 'open').slice(0, 3);
   if (hideEmpty && !data.rows.length) return null;
@@ -109,7 +130,7 @@ export function EscalationsCard({ hideEmpty }: { hideEmpty?: boolean }) {
           ))}
         </div>
       )}
-      {settling && <SettleDialog e={settling} name={settling.studentName || 'Student'} onClose={() => setSettling(null)} onDone={() => { setSettling(null); reload(); }} />}
+      {settling && <SettleDialog e={settling} name={settling.studentName || 'Student'} onClose={() => setSettling(null)} onDone={async () => { await reload(); setSettling(null); }} />}
     </div>
   );
 }

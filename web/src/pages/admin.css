@@ -1,1 +1,74 @@
 /* Rules for Calendar, Team, Staff, Settings, the Access log, Overview, Team chat, the Simulator and quick search. */
+
+/* Below 1020px the menu rail sticks to the window, which makes it a layer of its own. Without a level of its own that
+   layer sits under anything placed on the page, so the account menu opened underneath the calendar's sessions. */
+@media(max-width:1020px){.side{z-index:20}}
+
+/* ── Calendar ─────────────────────────────────────────────────────────────────────────────
+   The week has as many day columns as it needs: six, and a seventh when a Sunday has a session. The screen sets --days. */
+.week{--gut:60px}
+.week .week-h,.week .grid{grid-template-columns:var(--gut) repeat(var(--days,6),minmax(0,1fr))}
+/* Sessions that overlap share their column side by side; the screen gives each its lane and the number of lanes. */
+.daycol{--inl:3px;--inr:6px}
+.daycol .evt{left:calc(var(--inl) + (100% - var(--inl) - var(--inr)) * var(--lane,0) / var(--of,1));right:auto;width:calc((100% - var(--inl) - var(--inr)) / var(--of,1))}
+.daycol .evt.shared{width:calc((100% - var(--inl) - var(--inr)) / var(--of,1) - 1px)}
+.daycol .evt.shared .ic{display:none} /* in a narrow lane the name needs the room; the colour still says what kind it is */
+/* While another week is on its way the grid is empty because nothing has arrived, not because nothing is booked: it is drawn fainter until it has. */
+.week.wait .grid{opacity:.5}
+@media(prefers-reduced-motion:no-preference){.week.wait .grid{transition:opacity .15s linear .2s}}
+/* Four actions do not fit in one line of the details card, so they sit two by two. */
+.week .pop .btn-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+.week .pop .btn-row .btn{justify-content:center}
+.pop-shade{display:none}
+@media(max-width:760px){
+  /* On a phone there is no room beside a day column. The details become a sheet along the bottom, clear of the menu
+     rail, over a veil that closes it on a tap. */
+  .week .pop,.week .pop.flip{position:fixed;left:68px;right:12px;top:auto!important;bottom:calc(12px + env(safe-area-inset-bottom,0px))!important;width:auto;z-index:25}
+  .pop-shade{display:block;position:fixed;inset:0 0 0 56px;z-index:24;background:rgba(11,26,46,.46);cursor:default}
+}
+@media(max-width:640px){
+  .week{--gut:38px}
+  .daycol{--inl:1px;--inr:2px}
+}
+
+/* ── Staff ────────────────────────────────────────────────────────────────────────────────
+   A long name, address, desk or list of courses is cut short (the full text is in its title), so the row's actions stay on the card. */
+.tbl.staff .cell-id>span{min-width:0;max-width:200px}
+.tbl.staff .cell-id b,.tbl.staff .cell-id small{overflow:hidden;text-overflow:ellipsis}
+.tbl.staff .clip{max-width:150px}
+@media(min-width:1600px){.tbl.staff .cell-id>span{max-width:280px}.tbl.staff .clip{max-width:220px}}
+/* Where the table is still wider than its card (a narrow window), the actions stay at the card's right edge while the
+   rest scrolls under them, so the menu never has to be scrolled to. */
+.tbl.staff th:last-child,.tbl.staff td.acts{position:sticky;right:0}
+.tbl.staff td.acts{white-space:nowrap;background:var(--surface);box-shadow:-8px 0 6px -2px var(--surface)}
+.tbl.staff tbody tr:hover td.acts{background:var(--row-hover);box-shadow:-8px 0 6px -2px var(--row-hover)}
+/* Each of these cells is a layer of its own, and a later row's layer is drawn over an earlier one: the cell whose menu
+   is open goes on top, or the next row's button would show through the menu. */
+.tbl.staff td.acts:focus-within{z-index:1}
+.tbl.staff td.acts:has(.menu){z-index:1}
+.tbl.staff td.acts .btn+.btn,.tbl.staff td.acts .btn+.menu-wrap{margin-left:6px}
+/* Team: "Resume" sits beside "Paused" under the name, where it adds no width to a table that only just fits its card.
+   The padding makes it a fair target for a finger without making the row taller. */
+.tbl small.state .link{font-size:12px;margin:-8px -6px -8px 0;padding:8px 6px}
+@media(max-width:760px){
+  /* Eight columns do not fit a phone. Each person becomes a card: who they are and the actions on the first line, the rest as labelled lines.
+     A value typed without a space (a desk code, a long email) breaks where it must, so the card never scrolls sideways. */
+  .tbl.staff,.tbl.staff tbody{display:block}
+  .tbl.staff thead{display:none}
+  .tbl.staff tr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;align-items:center;padding:12px 14px;border-bottom:1px solid var(--td-line,var(--line))}
+  .tbl.staff tr:last-child{border-bottom:0}
+  .tbl.staff td{display:block;height:auto;padding:0;border:0;min-width:0}
+  .tbl.staff td:first-child{grid-column:1;grid-row:1;margin-bottom:4px}
+  .tbl.staff td.acts,.tbl.staff tbody tr:hover td.acts{position:static;background:none;box-shadow:none}
+  .tbl.staff td.acts{grid-column:2;grid-row:1;margin-bottom:4px}
+  .tbl.staff .cell-id>span{max-width:none}
+  .tbl.staff td[data-l]{grid-column:1 / -1;display:flow-root;max-width:none;text-align:right;white-space:normal;overflow:visible;overflow-wrap:anywhere;font-size:13px;line-height:20px}
+  .tbl.staff td[data-l]::before{content:attr(data-l);float:left;margin-right:16px;color:var(--text-3)}
+}
+
+/* ── Setup ────────────────────────────────────────────────────────────────────────────────
+   A college name can be 60 characters with no space in it: it wraps inside its tag instead of running off the card. */
+.tags .tag{max-width:100%;overflow-wrap:anywhere}
+
+/* ── Team chat ────────────────────────────────────────────────────────────────────────────*/
+.thread-card .empty .btn{margin-top:12px}
