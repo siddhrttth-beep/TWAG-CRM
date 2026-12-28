@@ -39,6 +39,13 @@ function drop(match: (c: Client) => boolean) {
 export const dropUser = (userId: string) => drop((c) => c.user.id === userId);
 export const dropDevice = (deviceId: string) => drop((c) => c.deviceId === deviceId);
 
+/** The server is stopping: end every live stream so its connection closes and the browser reconnects to the next instance. */
+export function endStreams() {
+  for (const c of [...staff]) { staff.delete(c); c.res.end(); }
+  for (const set of visitors.values()) for (const res of [...set]) res.end();
+  visitors.clear();
+}
+
 /** A visitor's stream belongs to one chat token. Returns false when that chat already has as many streams as it may. */
 export function subscribeVisitor(res: ServerResponse, chat: string): boolean {
   const set = visitors.get(chat) || new Set<ServerResponse>();

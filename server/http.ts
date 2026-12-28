@@ -103,7 +103,11 @@ export async function handle(node: IncomingMessage, res: ServerResponse) {
     const raw = await readBody(node);
     let found: Route | undefined;
     let m: RegExpMatchArray | null = null;
-    for (const r of routes) if (r.method === node.method && (m = path.match(r.re))) { found = r; break; }
+    // Monitors and proxies probe with HEAD. It is answered for public GET routes only (Node sends the headers without
+    // the body), so a HEAD can never run a handler that writes to the access log or opens the live stream.
+    for (const r of routes) {
+      if ((r.method === node.method || (node.method === 'HEAD' && r.method === 'GET' && r.gate === 'public')) && (m = path.match(r.re))) { found = r; break; }
+    }
     if (!found || !m) throw new HttpError(404, 'not_found');
     let body: any = {};
     if (raw.length) {

@@ -360,8 +360,10 @@ on('GET', '/api/events', (req: Req) => {
   return STREAM;
 });
 
-/** The browser reads the server clock once so request signatures stay valid on machines whose clock is off. */
-on('GET', '/public/time', { gate: 'public' }, () => ({ now: Date.now() }));
+/** The browser reads the server clock once so request signatures stay valid on machines whose clock is off. This is
+ *  also the host's health check, so it asks the database one question: a server whose database has stopped answering
+ *  fails the check and is restarted, instead of looking healthy while every screen errors. */
+on('GET', '/public/time', { gate: 'public' }, () => { get('SELECT 1'); return { now: Date.now() }; });
 
 // ── Public website chat. Visitors are outside the office, so this is the one door that faces the internet. ──────
 // It can only add an enquiry and read replies to its own conversation.

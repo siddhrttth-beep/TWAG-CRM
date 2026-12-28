@@ -4,7 +4,16 @@ services:
     name: educrm
     runtime: docker
     plan: free
+    region: singapore
     healthCheckPath: /public/time
+    # Only changes to the app redeploy it. A redeploy on the free plan starts from an empty disk, so a commit that
+    # touches only the documents or the slides must not restart the demo under someone who is using it.
+    buildFilter:
+      paths:
+        - server/**
+        - web/**
+        - Dockerfile
+        - package.json
     envVars:
       # Render's edge (Cloudflare) sets this header itself, so a visitor cannot forge it.
       - key: EDUCRM_IP_HEADER
@@ -15,4 +24,9 @@ services:
         value: "1"
       # Public demo only: a reviewer's registered device keeps working when their internet address changes between requests.
       - key: EDUCRM_DEMO_ROAMING
+        value: "1"
+      # The free plan stops a service after 15 minutes without a visitor and needs up to a minute to start it again.
+      # With this on, the server visits its own address every few minutes (server/keepawake.ts), so it is not stopped.
+      # One always-on service uses 744 of the workspace's 750 free hours a month: keep it the only free web service.
+      - key: EDUCRM_KEEP_AWAKE
         value: "1"

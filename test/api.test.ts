@@ -998,3 +998,36 @@ test('refused requests cannot flood the access log or write what a stranger type
   assert.equal(db.get<any>("SELECT COUNT(*) n FROM audit WHERE action='access.denied' AND detail LIKE '%not listed one by one%'").n, 1);
   assert.equal(auditLog.verifyChain().ok, true);
 });
+
+test('HEAD is answered on public pages only, so a monitor can probe without running a logged route', async () => {
+  const head = (path: string) => fetch(base + path, { method: 'HEAD', headers: { 'x-test-ip': OFFICE } });
+  const time = await head('/public/time');
+  assert.equal(time.status, 200);
+  assert.equal(await time.text(), '');
+  const before = lastAudit().seq;
+  assert.equal((await head('/api/gate')).status, 404);
+  assert.equal(lastAudit().seq, before, 'a HEAD on an office route writes nothing to the access log');
+});
+
+test('keep-awake visits its own health page, and stays off unless it is switched on with a valid address', async () => {
+  const { keepAwake, keepAwakeTarget, visit } = await import('../server/keepawake.ts');
+  assert.equal(keepAwakeTarget({ RENDER_EXTERNAL_URL: base }), '', 'off without EDUCRM_KEEP_AWAKE=1');
+  assert.equal(keepAwakeTarget({ EDUCRM_KEEP_AWAKE: '1' }), '', 'no address, no visits');
+  assert.equal(keepAwakeTarget({ EDUCRM_KEEP_AWAKE: '1', RENDER_EXTERNAL_URL: 'not a url' }), '');
+  assert.equal(keepAwakeTarget({ EDUCRM_KEEP_AWAKE: '1', EDUCRM_PUBLIC_URL: 'https://x.example/path' }), '', 'an address with a path is refused');
+  assert.equal(keepAwakeTarget({ EDUCRM_KEEP_AWAKE: '1', RENDER_EXTERNAL_URL: base + '/' }), base);
+  assert.equal(keepAwakeTarget({ EDUCRM_KEEP_AWAKE: '1', EDUCRM_PUBLIC_URL: base, RENDER_EXTERNAL_URL: 'https://other.example' }), base, 'the explicit address wins');
+  const before = lastAudit().seq;
+  assert.equal(await visit(base), true);
+  assert.equal(lastAudit().seq, before, 'a visit writes nothing to the access log');
+  assert.equal(await visit('http://127.0.0.1:1', 500), false, 'a dead address is reported, not thrown');
+  const lines: string[] = [];
+  assert.equal(keepAwake((l) => lines.push(l), { RENDER_EXTERNAL_URL: base }), null);
+  assert.equal(lines.length, 0, 'silent when off');
+  assert.equal(keepAwake((l) => lines.push(l), { EDUCRM_KEEP_AWAKE: '1' }), null);
+  assert.match(lines[0], /no public address/);
+  const timer = keepAwake((l) => lines.push(l), { EDUCRM_KEEP_AWAKE: '1', RENDER_EXTERNAL_URL: base });
+  assert.ok(timer);
+  clearInterval(timer!);
+  assert.match(lines[1], /every 4 minutes/);
+});

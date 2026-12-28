@@ -21,7 +21,7 @@ It also covers lead capture and allocation, the counselling pipeline, a session 
 
 ## Try it in two minutes
 
-**Live demo:** https://educrm-tawg.onrender.com (free hosting: the first load after a quiet spell can take up to a minute).
+**Live demo:** https://educrm-tawg.onrender.com (free hosting, kept awake by the server visiting its own address; see Hosting below for what the free plan still cannot promise).
 
 1. Open the live link. You will be **refused**: your device is not registered and you are not on an office network. The attempt is written to the access log.
 2. Choose **Enter an enrolment code** and use the reviewer code shown on the page (`OFFICE-2026`). This registers your browser and adds your network as an office network, which is what an administrator does for a real office.
@@ -96,6 +96,13 @@ docker build -t educrm . && docker run -p 8080:8080 -v educrm-data:/data -e EDUC
 ```
 
 `render.yaml` deploys the same image on Render in demo mode. Render's free plan has no persistent disk, so the database starts fresh on each deploy; a real office needs a plan with a disk mounted at `/data`, or its own server.
+
+**Keeping the free demo awake.** Render's free plan stops a web service after 15 minutes without a visitor, needs up to a minute to start it again, and starts it from an empty disk. Two things prevent that:
+
+- `EDUCRM_KEEP_AWAKE=1` makes the server ask for its own health page (`/public/time`) every 4 minutes at the address in `EDUCRM_PUBLIC_URL`, or `RENDER_EXTERNAL_URL`, which Render sets itself (`server/keepawake.ts`).
+- `.github/workflows/keep-awake.yml` asks for the same page from GitHub every 10 minutes and waits through a start, because only a request from outside can start a stopped service. GitHub runs schedules late when it is busy and switches them off after 60 days without a commit, so it is a backstop.
+
+What the free plan still cannot promise: Render may restart a free service at any time, and each restart or deploy begins with fresh demo data, so browsers register again. An always-on free service uses 744 of the workspace's 750 free hours a month, so it must be the only free web service there. A paid instance with a disk at `/data` removes all three limits.
 
 ## Settings
 
