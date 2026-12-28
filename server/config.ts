@@ -38,6 +38,7 @@ export const config = {
   indexKey: secret('EDUCRM_INDEX_KEY', 'index.key'), // HMAC key for look-ups without decrypting
   auditKey: secret('EDUCRM_AUDIT_KEY', 'audit.key'), // HMAC key for the access log's hash chain
   gatewayKey: process.env.EDUCRM_GATEWAY_KEY || secret('EDUCRM_GATEWAY_KEY_FILE', 'gateway.key').toString('hex'),
+  zone: process.env.TZ!, // the office's time zone, sent to the browser so every screen shows office time wherever it is opened
   demo: process.env.EDUCRM_DEMO === '1', // opt-in: sample accounts, the reviewer code and the daily data refresh exist only here
   // Hosted demo only: a reviewer's registered device keeps working when their internet address changes between requests.
   demoRoaming: process.env.EDUCRM_DEMO === '1' && process.env.EDUCRM_DEMO_ROAMING === '1',
