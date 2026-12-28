@@ -154,6 +154,12 @@ on('POST', '/api/me/presence', (req) => {
 });
 
 // ── Today: the counsellor's queue ────────────────────────────────────────────────────────────────────────────────
+// One day's bookings are a short list however large the office is, so every statement that reads them starts from
+// the bookings and looks up each one's student. CROSS JOIN fixes that order: with an index on bookings by student,
+// SQLite would otherwise walk every student in scope to find a handful of rows. Bookings that start at the same
+// time are listed in the order they were made.
+const dayBookings = 'appointments a CROSS JOIN students s ON s.id=a.student_id';
+
 on('GET', '/api/today', (req) => {
   const id = req.user.id;
   const end = dayStart() + DAY;
@@ -167,8 +173,8 @@ on('GET', '/api/today', (req) => {
   const due = all<Student>(`${from} WHERE ${who} AND s.waiting_since IS NULL AND s.next_due_at<? AND s.stage<>'Enrolled' AND s.lost_at IS NULL ORDER BY s.next_due_at LIMIT ${cap}`, ...mine, office ? Date.now() : end);
   const fresh = office ? [] : all<Student>(`${from} WHERE s.owner_id=? AND s.stage='New' AND s.waiting_since IS NULL AND s.first_out_at IS NULL AND s.lost_at IS NULL AND (s.next_due_at IS NULL OR s.next_due_at>=?) ORDER BY s.created_at DESC LIMIT 60`, id, end);
   const schedule = all<any>(
-    `SELECT a.id,a.kind,a.start_at startAt,a.minutes,a.status,a.student_id studentId,s.name,${office ? 'o.name' : 'NULL'} ownerName FROM appointments a JOIN students s ON s.id=a.student_id LEFT JOIN users o ON o.id=a.owner_id
-      WHERE ${office ? '1=1' : 'a.owner_id=?'} AND a.start_at>=? AND a.start_at<? AND a.status<>'cancelled' AND ${scope(req.user).sql} ORDER BY a.start_at`, ...mine, dayStart(), end, ...scope(req.user).params);
+    `SELECT a.id,a.kind,a.start_at startAt,a.minutes,a.status,a.student_id studentId,s.name,${office ? 'o.name' : 'NULL'} ownerName FROM ${dayBookings} LEFT JOIN users o ON o.id=a.owner_id
+      WHERE ${office ? '1=1' : 'a.owner_id=?'} AND a.start_at>=? AND a.start_at<? AND a.status<>'cancelled' AND ${scope(req.user).sql} ORDER BY a.start_at, a.rowid`, ...mine, dayStart(), end, ...scope(req.user).params);
   auditOnce(req.ctx, 'queue.view', 'today', { detail: `${waiting.length + due.length + fresh.length} students${office ? ', office-wide' : ''}` });
   return { office, waiting: waiting.map(row), due: due.map(row), fresh: fresh.map(row), schedule };
 });
@@ -212,7 +218,7 @@ on('GET', '/api/overview', (req) => {
   const sum = (k: Count, only?: (g: Group) => boolean) => groups.reduce((n, g) => (!only || only(g) ? n + (g[k] || 0) : n), 0);
   const oldest = groups.reduce<number | null>((t, g) => (g.oldest !== null && (t === null || g.oldest < t) ? g.oldest : t), null);
   const sessions = all<{ startAt: number }>(
-    `SELECT a.start_at startAt FROM appointments a JOIN students s ON s.id=a.student_id WHERE ${sc.sql} AND ${u.role === 'counsellor' ? 'a.owner_id=? AND' : ''} a.start_at>=? AND a.start_at<? AND a.status<>'cancelled' ORDER BY a.start_at`,
+    `SELECT a.start_at startAt FROM ${dayBookings} WHERE ${sc.sql} AND ${u.role === 'counsellor' ? 'a.owner_id=? AND' : ''} a.start_at>=? AND a.start_at<? AND a.status<>'cancelled' ORDER BY a.start_at, a.rowid`,
     ...sc.params, ...(u.role === 'counsellor' ? [u.id] : []), today, today + DAY);
   const byChannel = new Map(all<{ channel: string; n: number }>(
     // A team is most of the office, so a week of entries is the shorter list to start from; a counsellor's own students are few.
@@ -323,8 +329,8 @@ on('GET', '/api/walkins/today', (req) => {
   const expected = all<any>(
     `SELECT a.id, a.start_at at, a.minutes, s.id studentId, s.name, s.course, o.name ownerName,
             EXISTS(SELECT 1 FROM interactions i WHERE i.student_id=s.id AND i.channel='walkin' AND i.at>=?) arrived
-       FROM appointments a JOIN students s ON s.id=a.student_id LEFT JOIN users o ON o.id=a.owner_id
-      WHERE a.kind='visit' AND a.status IN('booked','tentative','done') AND a.start_at>=? AND a.start_at<? AND ${sc.sql} ORDER BY a.start_at LIMIT 40`, start, start, start + DAY, ...sc.params)
+       FROM ${dayBookings} LEFT JOIN users o ON o.id=a.owner_id
+      WHERE a.kind='visit' AND a.status IN('booked','tentative','done') AND a.start_at>=? AND a.start_at<? AND ${sc.sql} ORDER BY a.start_at, a.rowid LIMIT 40`, start, start, start + DAY, ...sc.params)
     .map((r) => ({ ...r, arrived: !!r.arrived }));
   // A week's walk-ins are a handful of rows, so they are found by time for everyone.
   const week = get<{ n: number }>(`SELECT COUNT(*) n FROM ${entriesIn(req.user, true)} WHERE i.channel='walkin' AND i.kind='visit' AND i.at>=? AND ${sc.sql}`, start - 6 * DAY, ...sc.params)!.n;
@@ -403,7 +409,7 @@ on('GET', '/api/students/:id', (req) => {
   if (before) { const older = timeline(s.id, before); return { timeline: older.rows, earlier: older.earlier }; }
   const page = timeline(s.id);
   // Bounded above as well: a booking stored with an impossible time must not be the reason a record cannot be opened.
-  const upcoming = all<any>("SELECT id,kind,start_at startAt,minutes,status,place FROM appointments WHERE student_id=? AND start_at>? AND start_at<? AND status<>'cancelled' ORDER BY start_at LIMIT 5", s.id, Date.now() - 3_600_000, Date.now() + 5 * 366 * DAY);
+  const upcoming = all<any>("SELECT id,kind,start_at startAt,minutes,status,place FROM appointments WHERE student_id=? AND start_at>? AND start_at<? AND status<>'cancelled' ORDER BY start_at, rowid LIMIT 5", s.id, Date.now() - 3_600_000, Date.now() + 5 * 366 * DAY);
   const viewers = get<{ n: number }>("SELECT COUNT(DISTINCT actor_id) n FROM audit WHERE target_id=? AND action='student.view' AND result='allowed' AND at>?", s.id, Date.now() - 7 * DAY)!.n;
   const chatLive = !!get("SELECT 1 FROM interactions WHERE student_id=? AND channel='chat' AND at>? LIMIT 1", s.id, Date.now() - 30 * 60_000);
   const payments = all<any>('SELECT p.id,p.amount,p.kind,p.mode,p.note,p.at,p.voided_at voidedAt,u.name byName FROM payments p LEFT JOIN users u ON u.id=p.by_id WHERE p.student_id=? ORDER BY p.at DESC', s.id);

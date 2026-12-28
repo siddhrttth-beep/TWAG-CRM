@@ -308,6 +308,28 @@ test('marking a booked visitor as arrived twice adds one visit and says it was a
   assert.equal(entries(other, "channel='walkin'").length, 1);
 });
 
+test('bookings that start at the same time are listed in the order they were made, whichever index finds them', async () => {
+  // Three of the counsellor's students, booked for a visit at the same moment. They are booked in the opposite order
+  // to the one an index by owner and stage reads students in, so a list that followed the students would show it.
+  const three = db.all<any>("SELECT id FROM students WHERE owner_id='u_c1' AND lost_at IS NULL ORDER BY stage DESC, rowid DESC LIMIT 3").map((s: any) => s.id);
+  const at = Date.now();
+  const booked = three.map((_: string, i: number) => `apt_records_tie_${i}`);
+  three.forEach((id: string, i: number) => db.run("INSERT INTO appointments(id,student_id,owner_id,kind,start_at,minutes,status) VALUES(?,?,'u_c1','visit',?,30,'booked')", booked[i], id, at));
+  const mine = (rows: any[]) => rows.map((r) => r.id).filter((id) => booked.includes(id));
+  const listed = async () => {
+    const lists: string[][] = [];
+    for (const who of [desk, lead, boss]) lists.push(mine((await call(who, 'GET', '/api/walkins/today')).json.expected));
+    for (const who of [desk, boss]) lists.push(mine((await call(who, 'GET', '/api/today')).json.schedule));
+    return lists;
+  };
+  assert.deepEqual(await listed(), Array(5).fill(booked));
+  // With an index on students by owner and one on bookings by student, SQLite would rather walk the students. The
+  // lists must not follow it: the same rows, in the same order.
+  db.run('CREATE INDEX IF NOT EXISTS students_load ON students(owner_id, stage, lost_at)');
+  db.run('CREATE INDEX IF NOT EXISTS appointments_student ON appointments(student_id, start_at)');
+  assert.deepEqual(await listed(), Array(5).fill(booked));
+});
+
 test('reveals are never treated as repeats, and the time on screen follows the manager\'s setting', async () => {
   const id = await student();
   const ask = { field: 'phone', reason: 'Parent asked for a call back today', once: key() };
