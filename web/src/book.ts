@@ -99,7 +99,12 @@ function draw() {
       <p class="fine">${zoneNote()}</p>
       <p>${t(k === 'call' ? 'doneCall' : k === 'video' ? 'doneVideo' : 'doneVisit')}</p>
       <button class="btn" id="again">${t('again')}</button></div>`;
-    (root.querySelector('#again') as HTMLButtonElement).onclick = () => { state.done = null; draw(); load(); };
+    (root.querySelector('#again') as HTMLButtonElement).onclick = () => {
+      state.done = null;
+      draw();
+      root.querySelector<HTMLElement>('[data-kind]')?.focus(); // the button that was pressed is gone: the cursor goes to the first choice
+      load();
+    };
     return;
   }
   const head = `<h1>${t('bookTitle')}</h1><p class="lead">${t('bookLead')}</p>`;
@@ -180,8 +185,9 @@ async function book() {
   }
   if (code === 'slot_taken' || code === 'bad_time') {
     state.errors = { slot: 'taken' };
+    show(true); // said at once, with the button back: fetching the times again can take a while when our side is slow
     await load(); // the list on screen is out of date: fetch it again and keep everything else
-    return show(true);
+    return show(document.activeElement === document.body); // the cursor is put back only if the new list lost it
   }
   if (code === 'bad_phone') state.errors = { phone: 'errPhone' };
   else if (code === 'consent_required') state.errors = { consent: 'errConsent' };
@@ -194,6 +200,7 @@ let loading: Promise<void> | null = null;
  *  again, and at last that it could not, with a button: it never passes a server that is down off as a full diary. */
 function load() {
   loading ||= (async () => {
+    const held = document.activeElement?.id === 'retry'; // Try again has the cursor, and is about to be drawn over
     if (!options) { state.loading = 'loading'; draw(); }
     try {
       options = await patiently(async () => {
@@ -208,6 +215,9 @@ function load() {
     }
     loading = null;
     redraw();
+    // A keyboard or screen-reader user keeps their place: on Try again if the times still could not be had, on the
+    // first choice if they came. If the cursor has since been moved somewhere else, it is left there.
+    if (held && document.activeElement === document.body) root.querySelector<HTMLElement>('#retry, [data-kind]')?.focus();
   })();
   return loading;
 }

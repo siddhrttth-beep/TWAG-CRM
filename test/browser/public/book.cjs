@@ -198,6 +198,84 @@ run(async ({ browser, base }) => {
     await shot(page, 'book-taken-1440');
   });
 
+  await check('book: a time that was just taken is said at once, with the button back, even while the times cannot be fetched again', async () => {
+    const page = await ready(browser, base, { clock: true, size: [390, 844], phone: PHONE(9) });
+    const before = await filled(page);
+    const options = await intercept(page, '/public/book/options', hostErrorPage);
+    await intercept(page, '/public/book', refusal(409, 'slot_taken'));
+    await page.click('#book form .btn.primary');
+    await fieldError(page, 'slot', 'That time is no longer free. Please pick another.');
+    await until('the free times to be asked for again', () => options.n === 1);
+    equal(await page.innerText('#book form .btn.primary'), 'Book this time', 'the button while the times are being fetched again');
+    truthy(!(await page.isDisabled('#book form .btn.primary')), 'the button stays switched off while the times are being fetched again');
+    truthy(await page.evaluate(() => !!document.activeElement?.hasAttribute('data-slot')), 'the cursor is not on the times');
+    await layout(page);
+    await shot(page, 'book-taken-times-not-answering-390');
+    // The visitor carries on while the page keeps trying: the cursor is not taken from the box they are typing in.
+    await page.focus('input[name=name]');
+    for (const [wait, n] of [[2000, 2], [5000, 3], [10000, 4]]) { await page.clock.fastForward(wait); await until(`try ${n}`, () => options.n === n); }
+    await sleep(200);
+    equal(await page.evaluate(() => document.activeElement?.getAttribute('name')), 'name', 'the field with the cursor once the page stopped trying');
+    await fieldError(page, 'slot', 'That time is no longer free. Please pick another.');
+    equal({ ...(await filled(page)) }, before, 'the form');
+    equal(page.faults, [], 'page errors');
+  });
+
+  await check('keyboard: after Try again and after Book another the cursor is on the page, not lost', async () => {
+    const page = await visitor(browser, base);
+    await page.clock.install();
+    const options = await intercept(page, '/public/book/options', hostErrorPage);
+    await page.goto(`${base}/book.html`);
+    const giveUp = async (from) => {
+      await until('the first try', () => options.n === from + 1);
+      for (const [wait, n] of [[2000, 2], [5000, 3], [10000, 4]]) { await page.clock.fastForward(wait); await until(`try ${n}`, () => options.n === from + n); }
+      await page.waitForSelector('#retry');
+    };
+    const cursor = () => page.evaluate(() => { const el = document.activeElement; return el === document.body ? 'nowhere' : el.id || (el.dataset.kind ? 'the first choice' : el.tagName); });
+    await giveUp(0);
+    await page.focus('#retry');
+    await page.keyboard.press('Enter');
+    await giveUp(4);
+    equal(options.n, 8, 'tries so far');
+    equal(await cursor(), 'retry', 'the cursor after the times could not be loaded a second time');
+    const ring = await page.evaluate(() => { const s = getComputedStyle(document.activeElement); return `${s.outlineStyle} ${s.outlineWidth}`; });
+    truthy(/^solid [2-9]/.test(ring), `Try again has the cursor but shows no outline: ${ring}`);
+    options.how = null; // the server is back
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('#book form');
+    await until('the cursor to land', async () => (await cursor()) !== 'nowhere');
+    equal(await cursor(), 'the first choice', 'the cursor once the times came');
+    // The cursor is left alone when the visitor moved it while the times were loading.
+    options.how = hostErrorPage;
+    await page.evaluate(() => sessionStorage.clear());
+    await page.reload();
+    await giveUp(9);
+    await page.focus('#retry');
+    await page.keyboard.press('Enter');
+    await until('the next try', () => options.n === 14);
+    await page.waitForSelector('#book .state');
+    await page.focus('header nav a');
+    options.how = null;
+    await page.clock.fastForward(2000);
+    await page.waitForSelector('#book form');
+    equal(await page.evaluate(() => document.activeElement?.tagName), 'A', 'the cursor the visitor moved to the header');
+    // Book, then "Book another": the button that was pressed is gone, and the cursor goes to the first choice.
+    await page.locator('[data-slot]').first().click();
+    await page.fill('input[name=name]', 'Kiran Keyboard');
+    await page.fill('input[name=phone]', PHONE(10));
+    await page.check('input[name=consent]');
+    await page.focus('#book form .btn.primary');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('.booked');
+    await page.focus('#again');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('#book form');
+    equal(await cursor(), 'the first choice', 'the cursor after Book another');
+    await sleep(300); // the times are fetched again underneath: the cursor stays
+    equal(await cursor(), 'the first choice', 'the cursor once the times were fetched again');
+    equal(page.faults, [], 'page errors');
+  });
+
   await check('book: a double click books once, and the button is off until the answer is in', async () => {
     const page = await ready(browser, base, { name: 'Esha Doublebook', phone: PHONE(5) });
     const before = await filled(page);

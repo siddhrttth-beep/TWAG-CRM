@@ -7,6 +7,9 @@ import './chat.css';
 import { DOWN, Refused, answer, call, errLine, esc, header, mark, nameOk, newKey, patiently, phoneOk, recall, remember, say, t, why, type Key } from './site';
 
 type Line = { me: boolean; text: string; at?: number }; // `at` is the server's time for the line, where it gave one
+// The message in the box. `sent` is the wording that last went out under `once`, when any did, and `had` is how many
+// lines of the visitor's the conversation held when it first went out.
+type Unsent = { text: string; once: string; sent?: string; had?: number };
 const root = document.getElementById('widget')!;
 const intro = document.querySelector('main')!;
 
@@ -18,7 +21,7 @@ const intro = document.querySelector('main')!;
 let token = recall<string>('chat') || '';
 let log: Line[] = recall<Line[]>('chat-log') || [];
 const draft = { name: '', phone: '', text: '', consent: false, once: newKey(), ...recall<object>('chat-form') };
-let typed = recall<{ text: string; once: string }>('chat-typed') || { text: '', once: newKey() };
+let typed: Unsent = recall<Unsent>('chat-typed') || { text: '', once: newKey() };
 
 // What the widget is doing at this moment. A change of language redraws from this, so none of it lives in the page.
 const now = {
@@ -84,7 +87,10 @@ async function start() {
   now.problem = '';
   now.errors = {
     name: nameOk(draft.name) ? undefined : 'errName', phone: phoneOk(draft.phone) ? undefined : 'errPhone',
-    text: draft.text.trim() ? undefined : 'errQuestion', consent: draft.consent ? undefined : 'errConsent',
+    // The server keeps a thousand characters. The box does not let more be typed, but a question carried over from an
+    // interrupted chat can be longer: the visitor is asked to shorten it, so that no part is cut off unseen.
+    text: !draft.text.trim() ? 'errQuestion' : draft.text.trim().length > 1000 ? 'errLongQuestion' : undefined,
+    consent: draft.consent ? undefined : 'errConsent',
   };
   if (Object.values(now.errors).some(Boolean)) return show(true);
   const sent = { name: draft.name.trim(), phone: draft.phone.trim(), text: draft.text.trim(), consent: true, contactOk: true, once: draft.once };
@@ -164,16 +170,27 @@ function add(line: Line) {
   paint();
 }
 
+const own = () => log.filter((m) => m.me); // the visitor's lines, oldest first
+
 async function send() {
   const text = typed.text.trim();
   if (now.busy || !text) return; // one click, one message
-  const [mine, once] = [token, typed.once];
+  // A key belongs to the words it first went out with. When the answer to those never came, the server may hold them
+  // all the same: the same words go again under the same key and add nothing. Changed words are another message and
+  // get a key of their own, or the server would answer "done" for the old ones and never read these.
+  let again = typed.sent === text;
+  if (!again) {
+    if (typed.sent !== undefined) typed.once = newKey();
+    Object.assign(typed, { sent: text, had: own().length });
+    remember('chat-typed', typed);
+  }
+  const [mine, once, had] = [token, typed.once, typed.had];
   const current = () => token === mine; // no longer true once the chat is found to be interrupted while this is on its way
   now.busy = true;
   now.problem = '';
   show();
   let code = '';
-  try { await patiently(() => call('POST', '/public/chat/send', { token: mine, text, once }), () => { if (current()) { now.retrying = true; show(); } }); } catch (e) { code = why(e); }
+  try { await patiently(() => call('POST', '/public/chat/send', { token: mine, text, once }), () => { again = true; if (current()) { now.retrying = true; show(); } }); } catch (e) { code = why(e); }
   if (!current()) return; // the start form is up by now, with this message in it
   now.busy = now.retrying = false;
   if (code === 'chat_ended') return interrupted();
@@ -184,20 +201,31 @@ async function send() {
     remember('chat-typed', null);
     const input = root.querySelector<HTMLInputElement>('#send input');
     if (input) input.value = '';
-    add({ me: true, text });
+    // A try whose answer was lost may have reached the server, and the server's copy of the conversation, fetched
+    // since, then shows this message already: it is the first line of the visitor's past those that were there when
+    // it first went out. That line is this message, in the words typed here; it is not added a second time.
+    const shown = had === undefined ? undefined : own()[had];
+    if (shown) {
+      shown.text = text;
+      remember('chat-log', log);
+      paint();
+    } else add({ me: true, text });
+    if (shown || again) sync(); // more than one try, or a copy fetched meanwhile: the server's copy settles what is on screen
   }
   show(true);
 }
 
-/** The server no longer knows this conversation: it was restarted, or the chat is a day old. Nothing the visitor wrote
- *  is dropped. The message in the box, or else what they asked and got no reply to, becomes the question of a new
- *  chat, and their name and number are already in the form. */
+/** The server no longer knows this conversation: it was restarted, or the chat is a day old. Nothing the visitor is
+ *  still waiting on is dropped: what they wrote since the last reply, and then the message in the box, become the
+ *  question of a new chat, oldest first, and their name and number are already in the form. */
 function interrupted() {
   if (!token) return;
   hangUp();
   lastId = '';
-  const lastReply = log.map((m) => m.me).lastIndexOf(false);
-  draft.text = typed.text.trim() || log.slice(lastReply + 1).map((m) => m.text).join('\n');
+  const waiting = log.slice(log.map((m) => m.me).lastIndexOf(false) + 1).map((m) => m.text);
+  const boxed = typed.text.trim();
+  if (boxed && boxed !== waiting[waiting.length - 1]) waiting.push(boxed); // unless the server's copy already had it on screen
+  draft.text = waiting.join('\n');
   token = '';
   log = [];
   typed = { text: '', once: newKey() };
@@ -224,6 +252,24 @@ async function history(): Promise<Line[] | null> {
   return rows.map((m) => ({ me: m.direction === 'in', text: m.text as string, ...(typeof m.at === 'number' ? { at: m.at as number } : {}) }));
 }
 
+/** Makes the server's copy the conversation on screen. The server says which lines there are and in what order. What
+ *  the visitor wrote in this tab keeps the wording it has here: the server may hand their lines back with a number or
+ *  an address masked, and it is their own words they should see, and send again if the chat is interrupted. Their
+ *  lines are paired in order, each with the same words where the server has them and otherwise with the next line of
+ *  theirs. A copy with fewer of their lines than the page holds is a later stretch of a very long conversation, where
+ *  counting from the top would pair the wrong lines, so that one is taken as it is. */
+function adopt(rows: Line[]) {
+  const theirs = rows.filter((r) => r.me);
+  const mine = own();
+  let next = 0;
+  if (mine.length <= theirs.length) for (const m of mine) {
+    const same = theirs.findIndex((r, i) => i >= next && r.text === m.text);
+    if (same >= 0) next = same;
+    if (next < theirs.length) theirs[next++]!.text = m.text;
+  }
+  log = rows;
+}
+
 let asking = false;
 let askAgain = false;
 /** Replaces the conversation on screen with the server's copy: on opening the chat, whenever the live line comes back,
@@ -240,7 +286,7 @@ async function sync() {
     try { lines = await history(); } catch { if (token === mine) interrupted(); break; }
     if (token !== mine || (lines && version !== was)) askAgain = true;
     else if (lines) {
-      log = lines;
+      adopt(lines);
       remember('chat-log', log);
       paint();
     }
@@ -314,7 +360,9 @@ function listen() {
       let opened = 0;
       try {
         const r = await fetch(`/public/chat/stream?token=${encodeURIComponent(token)}`, { signal: ctl.signal, headers: lastId ? { 'last-event-id': lastId } : {} });
-        if (!r.ok || !r.body) { await answer(r); throw new Refused(DOWN); }
+        // A page that is not ours can come back with a 200 too (an edge's "just a moment", a hotel's sign-in): only a
+        // stream is an open line.
+        if (!r.ok || !r.body || !(r.headers.get('content-type') || '').includes('text/event-stream')) { await answer(r); throw new Refused(DOWN); }
         opened = Date.now();
         linked(true);
         sync();

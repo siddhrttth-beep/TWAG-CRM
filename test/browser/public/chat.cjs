@@ -21,10 +21,11 @@ async function fill(page, o = {}) {
   await page.fill('textarea[name=text]', o.text ?? QUESTION);
   if (o.consent !== false) await page.check('input[name=consent]');
 }
-/** A visitor with a chat open on the real server. */
+/** A visitor with a chat open on the real server. `before` runs on the page before it loads, to put answers in place. */
 async function chatting(browser, base, o = {}) {
   const page = await visitor(browser, base, o);
   if (o.clock) await page.clock.install();
+  if (o.before) await o.before(page);
   await page.goto(`${base}/chat.html`);
   await fill(page, o);
   await page.click('#start .btn');
@@ -34,6 +35,27 @@ async function chatting(browser, base, o = {}) {
 const bubbles = (page) => page.evaluate(() => [...document.querySelectorAll('.log .msg')].map((el) => `${el.classList.contains('out') ? 'me' : 'them'}: ${el.textContent}`));
 /** A reply as the server writes it to the live line. With `at`, the frame carries that time as its id. */
 const reply = (text, at) => `event: reply\n${at ? `id: ${at}\n` : ''}data: ${JSON.stringify({ text, at: at || Date.now() })}\n\n`;
+const INTERRUPTED = 'This chat was interrupted. Start it again here: your name and number are filled in.';
+/** The server's side of one conversation, for the checks that need its copy and its memory of `once` keys: it keeps
+ *  what was said, takes a message with a given key a single time, and hands the visitor's own lines back through
+ *  `mask`, the way the real one hides a number or an address. */
+function conversation(o = {}) {
+  const said = [{ direction: 'in', text: o.text ?? QUESTION, at: 1000 }];
+  const keys = new Set();
+  const mask = o.mask || ((text) => text);
+  return {
+    said,
+    history: (route) => json({ rows: said.map((m) => (m.direction === 'in' ? { ...m, text: mask(m.text) } : m)) })(route),
+    take(route) {
+      const b = route.request().postDataJSON();
+      if (keys.has(b.once)) return;
+      keys.add(b.once);
+      said.push({ direction: 'in', text: b.text, at: 1000 * (said.length + 1) });
+    },
+    reply(text) { said.push({ direction: 'out', text, at: 1000 * (said.length + 1) }); },
+  };
+}
+const returned = (page) => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); // the visitor is back on the tab
 
 run(async ({ server, browser, base }) => {
   // ── Starting a chat ────────────────────────────────────────────────────────────────────────────────────────────
@@ -289,6 +311,91 @@ run(async ({ server, browser, base }) => {
     equal(await bubbles(page), [`me: ${QUESTION}`], 'the conversation after a reload');
   });
 
+  // ── A message the server took although its answer was lost ─────────────────────────────────────────────────────
+  await check('message: a try the server took, whose answer was lost, is shown once when the server\'s copy arrives before the retry', async () => {
+    const talk = conversation();
+    let history;
+    const page = await chatting(browser, base, { phone: PHONE(16), before: async (p) => { history = await intercept(p, '/public/chat/history', talk.history); } });
+    await until('the history to be asked for on opening', () => history.n >= 1);
+    // The first try reaches the server, and the connection drops before its answer is back.
+    const send = await intercept(page, '/public/chat/send', (route) => { talk.take(route); return send.n === 1 ? cut(route) : json({})(route); });
+    await page.fill('#send input', 'Do you have a bus from Andheri?');
+    await page.press('#send input', 'Enter');
+    await until('the page to say it is trying again', async () => (await words(page, '#state')) === RETRYING);
+    const before = history.n;
+    await returned(page); // inside the two-second wait, the conversation is fetched again
+    await until('the history to be asked for', () => history.n > before);
+    await until('the server\'s copy on screen', async () => (await bubbles(page)).length === 2);
+    equal(await page.inputValue('#send input'), 'Do you have a bus from Andheri?', 'the message box before the retry');
+    await until('the retry', () => send.n === 2, 6000);
+    await until('the box to empty', async () => (await page.inputValue('#send input')) === '');
+    await sleep(500);
+    equal(await bubbles(page), [`me: ${QUESTION}`, 'me: Do you have a bus from Andheri?'], 'the conversation (the message once)');
+    equal(send.bodies[1].once, send.bodies[0].once, 'the once key of the retry');
+    equal(talk.said.length, 2, 'lines the server holds');
+    await page.reload();
+    await page.waitForSelector('.log .msg.out');
+    await sleep(300);
+    equal((await bubbles(page)).length, 2, 'lines after a reload');
+    equal(page.faults, [], 'page errors');
+  });
+
+  await check('message: "Not sent", then the server\'s copy shows it, then Try again: it is still there once', async () => {
+    const talk = conversation();
+    let history;
+    const page = await chatting(browser, base, { clock: true, size: [390, 844], phone: PHONE(17), before: async (p) => { history = await intercept(p, '/public/chat/history', talk.history); } });
+    await until('the history to be asked for on opening', () => history.n >= 1);
+    let lost = true; // the server gets every try, and no answer finds its way back
+    const send = await intercept(page, '/public/chat/send', (route) => { talk.take(route); return lost ? cut(route) : json({})(route); });
+    await page.fill('#send input', 'Is the canteen open in the evening?');
+    await page.press('#send input', 'Enter');
+    await until('the page to say it is trying again', async () => (await words(page, '#state')) === RETRYING);
+    for (const [wait, n] of [[2000, 2], [5000, 3], [10000, 4]]) { await page.clock.fastForward(wait); await until(`try ${n}`, () => send.n === n); }
+    await until('the page to stop trying', async () => (await words(page, '#problem')) === DOWN_SEND);
+    talk.reply('Yes, until nine.'); // a counsellor has read it and answered, before the page knows it arrived
+    await returned(page);
+    await until('the server\'s copy on screen', async () => (await bubbles(page)).length === 3);
+    equal(await page.inputValue('#send input'), 'Is the canteen open in the evening?', 'the message box');
+    await layout(page);
+    await shot(page, 'chat-message-taken-not-answered-390');
+    lost = false;
+    await page.click('#send .btn');
+    await until('the box to empty', async () => (await page.inputValue('#send input')) === '');
+    await sleep(500);
+    equal(await bubbles(page), [`me: ${QUESTION}`, 'me: Is the canteen open in the evening?', 'them: Yes, until nine.'], 'the conversation (the message once, before its reply)');
+    equal(await words(page, '#problem'), '', 'the "Not sent" line afterwards');
+    truthy(send.bodies.every((b) => b.once === send.bodies[0].once), 'every try must carry the same once key');
+    equal(talk.said.length, 3, 'lines the server holds');
+    equal(page.faults, [], 'page errors');
+  });
+
+  await check('message: words changed after a try that was not answered go out as another message, with a key of their own', async () => {
+    const talk = conversation();
+    let history;
+    const page = await chatting(browser, base, { clock: true, phone: PHONE(18), before: async (p) => { history = await intercept(p, '/public/chat/history', talk.history); } });
+    await until('the history to be asked for on opening', () => history.n >= 1);
+    let lost = true;
+    const send = await intercept(page, '/public/chat/send', (route) => { talk.take(route); return lost ? cut(route) : json({})(route); });
+    await page.fill('#send input', 'Is there a hostel for girls?');
+    await page.press('#send input', 'Enter');
+    for (const [wait, n] of [[0, 1], [2000, 2], [5000, 3], [10000, 4]]) { await page.clock.fastForward(wait); await until(`try ${n}`, () => send.n === n); }
+    await until('the page to stop trying', async () => (await words(page, '#problem')) === DOWN_SEND);
+    lost = false;
+    await page.fill('#send input', 'Is there a hostel for girls, and what does it cost?');
+    await page.press('#send input', 'Enter');
+    await until('the box to empty', async () => (await page.inputValue('#send input')) === '');
+    truthy(send.bodies[4].once && send.bodies[4].once !== send.bodies[0].once, 'changed words went out under the old key, so the server would never read them');
+    equal(await bubbles(page), [`me: ${QUESTION}`, 'me: Is there a hostel for girls, and what does it cost?'], 'the conversation');
+    await returned(page); // the server holds both: the first wording did arrive
+    await until('the server\'s copy on screen', async () => (await bubbles(page)).length === 3);
+    equal(await bubbles(page), [`me: ${QUESTION}`, 'me: Is there a hostel for girls?', 'me: Is there a hostel for girls, and what does it cost?'], 'the conversation as the server has it');
+    await page.fill('#send input', 'Thank you');
+    await page.press('#send input', 'Enter');
+    await until('the next message to go', async () => (await bubbles(page)).length === 4);
+    equal(talk.said.map((m) => m.text).slice(1), ['Is there a hostel for girls?', 'Is there a hostel for girls, and what does it cost?', 'Thank you'], 'what the server holds after the question');
+    equal(page.faults, [], 'page errors');
+  });
+
   // ── The live line and the replies that came while the visitor was away ────────────────────────────────────────
   await check('stream: a reply is shown, a dropped line says "Reconnecting", and it comes back by itself', async () => {
     const page = await visitor(browser, base, { size: [390, 844] });
@@ -320,6 +427,27 @@ run(async ({ server, browser, base }) => {
     back = true;
     await page.waitForSelector('#link', { state: 'hidden', timeout: 40000 });
     truthy(opened > tries, 'the line did not come back');
+    equal(page.faults, [], 'page errors');
+  });
+
+  await check('stream: a page that is not a stream, answered with a 200, is not an open line: "Reconnecting" stays up and nothing else is fetched', async () => {
+    const page = await visitor(browser, base);
+    const history = await intercept(page, '/public/chat/history', refusal(404, 'not_found'));
+    let opened = 0;
+    let back = false;
+    await page.route((url) => url.pathname === '/public/chat/stream', (route) => { opened++; return back ? route.continue() : route.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><title>Just a moment</title><p>Checking your browser' }); });
+    await page.goto(`${base}/chat.html`);
+    await fill(page, { phone: PHONE(21) });
+    await page.click('#start .btn');
+    await page.waitForSelector('#link:not([hidden])', { timeout: 6000 });
+    const seen = [];
+    for (let i = 0; i < 16; i++) { await sleep(250); seen.push((await words(page, '#link')) ? 'R' : '-'); }
+    equal(seen.join(''), 'R'.repeat(16), 'the "Reconnecting" line over four seconds (it must not flicker)');
+    truthy(opened >= 3, 'the line was not tried again');
+    equal(history.n, 0, 'times the history was fetched for a line that never opened');
+    back = true;
+    await returned(page);
+    await page.waitForSelector('#link', { state: 'hidden', timeout: 4000 });
     equal(page.faults, [], 'page errors');
   });
 
@@ -395,6 +523,41 @@ run(async ({ server, browser, base }) => {
     equal(page.faults, [], 'page errors');
   });
 
+  await check('history: the visitor\'s own lines keep their own words when the server hands them back masked, on screen and when the chat is interrupted', async () => {
+    const asked = 'Please call my father on 98200 12345 or write to papa@example.com';
+    const talk = conversation({ text: asked, mask: (text) => text.replace(/\d{5} ?\d{5}/g, '98\u2022\u2022\u2022 \u2022\u2022345').replace(/\S+@\S+/g, 'p\u2022\u2022\u2022@example.com') });
+    let history;
+    const page = await chatting(browser, base, { phone: PHONE(19), text: asked, before: async (p) => { history = await intercept(p, '/public/chat/history', talk.history); } });
+    await until('the history to be asked for on opening', () => history.n >= 1);
+    await sleep(300);
+    equal(await bubbles(page), [`me: ${asked}`], 'the question after the server\'s copy arrived');
+    const send = await intercept(page, '/public/chat/send', (route) => { talk.take(route); return json({})(route); });
+    await page.fill('#send input', 'My own number is 9811100003');
+    await page.press('#send input', 'Enter');
+    await until('the message to go', async () => (await bubbles(page)).length === 2);
+    talk.reply('We will call him today.');
+    let before = history.n;
+    await returned(page);
+    await until('the reply', async () => (await bubbles(page)).length === 3);
+    equal(await bubbles(page), [`me: ${asked}`, 'me: My own number is 9811100003', 'them: We will call him today.'], 'the conversation');
+    await page.fill('#send input', 'He is free after 9820012345 rings twice');
+    await page.press('#send input', 'Enter');
+    await until('the message to go', async () => (await bubbles(page)).length === 4);
+    before = history.n;
+    await returned(page);
+    await until('the history to be asked for', () => history.n > before);
+    await sleep(300);
+    equal((await bubbles(page))[3], 'me: He is free after 9820012345 rings twice', 'the last message after the server\'s copy arrived');
+    truthy(talk.said.length === 4 && send.n === 2, 'the stand-in server did not take each message once');
+    // The server forgets the chat: what is carried into the new one is what the visitor wrote, not the masked copy.
+    send.how = refusal(401, 'chat_ended');
+    await page.fill('#send input', 'hello?');
+    await page.press('#send input', 'Enter');
+    await page.waitForSelector('#start .note');
+    equal((await fields(page)).text, 'He is free after 9820012345 rings twice\nhello?', 'the question carried over (only what came after the last reply)');
+    equal(page.faults, [], 'page errors');
+  });
+
   await check('history: an answer the page does not understand, or no such route, leaves the conversation as it is', async () => {
     const page = await visitor(browser, base);
     const history = await intercept(page, '/public/chat/history', json({ lines: [{ body: 'x' }] }));
@@ -420,9 +583,34 @@ run(async ({ server, browser, base }) => {
     await page.fill('#send input', 'Is there a scholarship test?');
     await page.press('#send input', 'Enter');
     await page.waitForSelector('#start .note');
-    equal(await fields(page), { name: 'Asha Menon', phone: PHONE(11), text: 'Is there a scholarship test?', consent: false }, 'the form');
+    equal(await fields(page), { name: 'Asha Menon', phone: PHONE(11), text: `${QUESTION}\nIs there a scholarship test?`, consent: false }, 'the form (the question that had no reply yet, then the message)');
     equal(await page.getAttribute('#start .note', 'role'), 'alert', 'role of the note');
-    truthy((await page.innerText('#start .note')).startsWith('This chat was interrupted'), 'the note does not say what happened');
+    equal(await page.innerText('#start .note'), INTERRUPTED, 'the note');
+  });
+
+  await check('a question too long for one message after an interruption is kept whole, and the visitor is asked to shorten it', async () => {
+    const long = `${'Tell me about the fees and the hostel. '.repeat(23)}And the bus?`;
+    const page = await chatting(browser, base, { size: [390, 844], phone: PHONE(20), text: long });
+    await intercept(page, '/public/chat/send', refusal(401, 'chat_ended'));
+    const more = 'Also, which papers do I bring on the first day? '.repeat(4).trim();
+    await page.fill('#send input', more);
+    await page.press('#send input', 'Enter');
+    await page.waitForSelector('#start .note');
+    equal((await fields(page)).text, `${long}\n${more}`, 'the question carried over');
+    truthy(long.length <= 1000 && `${long}\n${more}`.length > 1000, 'this check needs a question over the limit');
+    const start = await intercept(page, '/public/chat/start');
+    await page.check('input[name=consent]');
+    await page.click('#start .btn');
+    await fieldError(page, 'text', 'Your question is too long to send in one go. Shorten it and try again.');
+    equal(start.n, 0, 'requests sent');
+    equal((await fields(page)).text, `${long}\n${more}`, 'the question after being told');
+    await layout(page);
+    await shot(page, 'chat-interrupted-too-long-390');
+    await page.fill('textarea[name=text]', `Fees, hostel and bus?\n${more}`);
+    equal(await words(page, '#err-text'), '', 'the message once the question is being shortened');
+    await page.click('#start .btn');
+    await page.waitForSelector('.log .msg.out');
+    equal(await bubbles(page), [`me: Fees, hostel and bus?\n${more}`], 'the new conversation');
   });
 
   await check('a message still on its way when the server forgets the chat is put in the start form, which can be used at once', async () => {
@@ -434,7 +622,7 @@ run(async ({ server, browser, base }) => {
     await intercept(page, '/public/chat/history', refusal(401, 'chat_ended'));
     await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
     await page.waitForSelector('#start .note');
-    equal(await fields(page), { name: 'Asha Menon', phone: PHONE(14), text: 'Is the library open on Sundays?', consent: false }, 'the form');
+    equal(await fields(page), { name: 'Asha Menon', phone: PHONE(14), text: `${QUESTION}\nIs the library open on Sundays?`, consent: false }, 'the form');
     equal(await page.innerText('#start .btn'), 'Start chat', 'the button');
     truthy(!(await page.isDisabled('#start .btn')), 'the button is switched off by the message that never went');
     equal(await words(page, '#state'), '', 'the "trying again" line');
@@ -448,13 +636,14 @@ run(async ({ server, browser, base }) => {
     equal(await page.inputValue('#send input'), 'Can I pay the fee in two parts?', 'the message box while the server is away');
     await server.up(); // an empty data folder: the new instance has never heard of this chat
     await page.waitForSelector('#start .note', { timeout: 40000 });
-    equal(await fields(page), { name: 'Asha Menon', phone: PHONE(12), text: 'Can I pay the fee in two parts?', consent: false }, 'the form');
+    equal(await fields(page), { name: 'Asha Menon', phone: PHONE(12), text: `${QUESTION}\nCan I pay the fee in two parts?`, consent: false }, 'the form (the question that had no reply yet, then what was typed)');
+    equal(await page.innerText('#start .note'), INTERRUPTED, 'the note');
     await layout(page);
     await shot(page, 'chat-interrupted-390');
     await page.check('input[name=consent]');
     await page.click('#start .btn');
     await page.waitForSelector('.log .msg.out');
-    equal(await bubbles(page), ['me: Can I pay the fee in two parts?'], 'the new conversation');
+    equal(await bubbles(page), [`me: ${QUESTION}\nCan I pay the fee in two parts?`], 'the new conversation');
     equal(page.faults, [], 'page errors');
   });
 

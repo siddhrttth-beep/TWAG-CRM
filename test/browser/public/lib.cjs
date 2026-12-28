@@ -9,6 +9,7 @@
 //   node test/browser/public/book.cjs
 //
 // PORT=19821 pins the port. SHOTS=/some/folder also saves a picture of each state that is checked.
+// ZONE=America/Los_Angeles puts every visitor's browser in that time zone instead of India's.
 const { spawn } = require('node:child_process');
 const { existsSync, mkdtempSync, mkdirSync, rmSync } = require('node:fs');
 const net = require('node:net');
@@ -65,7 +66,7 @@ let seq = 20;
 async function visitor(browser, base, o = {}) {
   const [width, height] = o.size || [1440, 900];
   const ctx = await browser.newContext({
-    viewport: { width, height }, timezoneId: o.zone || 'Asia/Kolkata', locale: 'en-IN', reducedMotion: 'reduce',
+    viewport: { width, height }, timezoneId: o.zone || process.env.ZONE || 'Asia/Kolkata', locale: 'en-IN', reducedMotion: 'reduce',
     extraHTTPHeaders: { 'x-forwarded-for': o.ip || `203.0.113.${seq++ % 250}` },
   });
   await ctx.route((url) => !url.href.startsWith(base) && !/^(data|blob|about):/.test(url.href), (route) => route.abort());
