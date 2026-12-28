@@ -1,11 +1,12 @@
 // Working together inside the office: notices, messages between staff, escalations, and the counts-only summary.
 import { audit } from './audit.ts';
-import { newId } from './crypto.ts';
-import { all, get, run } from './db.ts';
+import { newId, sha256 } from './crypto.ts';
+import { all, get, run, tx } from './db.ts';
 import { canSettle, escalationsFor, findEscalation, moveUp, raise, settle, ESCALATION_REASONS } from './escalate.ts';
 import { extraChannels } from './gateway.ts';
 import { on } from './http.ts';
 import { limits } from './limits.ts';
+import { once } from './once.ts';
 import { dayStart, DAY, load } from './routes-core.ts';
 import { publish } from './sse.ts';
 import { canSee, findStudent } from './students.ts';
@@ -78,35 +79,54 @@ on('POST', '/api/chat/:peer', (req) => {
   let shared: Student | undefined;
   if (req.body.studentId) { shared = findStudent(str(req.body.studentId, 40)); if (!shared || !canSee(req.user, shared)) throw new HttpError(404, 'not_found'); }
   if (!typed && !shared) throw new HttpError(400, 'empty');
-  const body = typed.replace(EMAIL, '[email removed]').replace(PHONE, '[number removed]');
-  const masked = body !== typed;
-  if (masked) audit(req.ctx, 'chat.contact_removed', { detail: `A contact detail was taken out of a message to ${peer.name}`, blocked: true });
-  run('INSERT INTO staff_messages(id,from_id,to_id,body,student_id,at) VALUES(?,?,?,?,?,?)', newId('msg'), req.user.id, peer.id === OFFICE ? null : peer.id, body, shared?.id ?? null, Date.now());
-  run('INSERT INTO staff_seen(user_id,peer,at) VALUES(?,?,?) ON CONFLICT(user_id,peer) DO UPDATE SET at=excluded.at', req.user.id, peer.id, Date.now());
-  publish('chat', { from: req.user.id, to: peer.id }, (u) => peer.id === OFFICE || u.id === peer.id || u.id === req.user.id);
-  return { masked };
+  // Enter pressed twice, or the same send tried again after a slow answer, posts the message once. The text is part of
+  // what makes it "the same", so a browser that keeps one key for a whole conversation still sends every message.
+  return once(req.user.id, `POST /api/chat/${peer.id} ${shared?.id ?? ''} ${sha256(typed)}`, req.body.once, () => {
+    const body = typed.replace(EMAIL, '[email removed]').replace(PHONE, '[number removed]');
+    const masked = body !== typed;
+    tx(() => {
+      if (masked) audit(req.ctx, 'chat.contact_removed', { detail: `A contact detail was taken out of a message to ${peer.name}`, blocked: true });
+      run('INSERT INTO staff_messages(id,from_id,to_id,body,student_id,at) VALUES(?,?,?,?,?,?)', newId('msg'), req.user.id, peer.id === OFFICE ? null : peer.id, body, shared?.id ?? null, Date.now());
+      run('INSERT INTO staff_seen(user_id,peer,at) VALUES(?,?,?) ON CONFLICT(user_id,peer) DO UPDATE SET at=excluded.at', req.user.id, peer.id, Date.now());
+    });
+    publish('chat', { from: req.user.id, to: peer.id }, (u) => peer.id === OFFICE || u.id === peer.id || u.id === req.user.id);
+    return { masked };
+  });
 });
 
 // ── Escalations ──────────────────────────────────────────────────────────────────────────
 export const waitingOnMe = (u: User) => (u.role === 'counsellor' ? 0 : escalationsFor(u).filter((e) => e.canSettle && !e.mine && (u.role === 'lead' ? e.level === 'lead' : e.level === 'manager')).length);
 on('GET', '/api/escalations', (req) => ({ rows: escalationsFor(req.user), reasons: ESCALATION_REASONS, hours: limits().escalateHours }));
-on('POST', '/api/students/:id/escalate', (req) => raise(req.ctx, load(req), str(req.body.reason, 60), str(req.body.note, 500)));
-const mine = (req: { params: Record<string, string>; user: User }) => {
+on('POST', '/api/students/:id/escalate', (req) => {
+  const s = load(req);
+  return once(req.user.id, `POST /api/students/${s.id}/escalate`, req.body.once, () => raise(req.ctx, s, str(req.body.reason, 60), str(req.body.note, 500)));
+});
+/** The escalation a request names, for someone who may open its student. To anyone else it does not exist. */
+const named = (req: { params: Record<string, string>; user: User }) => {
   const e = findEscalation(req.params.id);
   const s = e && findStudent(e.student_id);
   if (!e || !s || !canSee(req.user, s)) throw new HttpError(404, 'not_found');
-  if (!canSettle(req.user, e)) throw new HttpError(403, 'forbidden');
   return e;
 };
 on('POST', '/api/escalations/:id/settle', { roles: ['lead', 'manager'] }, (req) => {
   const decision = str(req.body.note, 500);
   if (decision.length < 4) throw new HttpError(400, 'note_required');
-  settle(req.ctx, mine(req), decision);
+  const e = named(req);
+  return once(req.user.id, `POST /api/escalations/${e.id}/settle`, req.body.once, () => {
+    // A second click on a decision this person has already sent: it stands, and nothing is written or sent again.
+    if (e.status === 'resolved' && e.resolved_by === req.user.id) return { ok: true, status: 'resolved', resolution: e.resolution, already: true };
+    if (!canSettle(req.user, e) || !settle(req.ctx, e, decision)) throw new HttpError(403, 'forbidden');
+    return { ok: true, status: 'resolved', resolution: decision, already: false };
+  });
 });
 on('POST', '/api/escalations/:id/pass', { roles: ['lead'] }, (req) => {
-  const e = mine(req);
-  if (e.level !== 'lead') throw new HttpError(409, 'already_escalated');
-  moveUp(req.ctx, e, str(req.body.note, 200) || 'Needs the manager to decide');
+  const e = named(req);
+  return once(req.user.id, `POST /api/escalations/${e.id}/pass`, req.body.once, () => {
+    // Already with the manager, by a first click or by the clock: that is what was asked for, so it is not done twice.
+    if (e.status === 'open' && e.level === 'manager' && req.user.team === e.team && req.user.id !== e.raised_by) return { ok: true, level: 'manager', already: true };
+    if (!canSettle(req.user, e) || !moveUp(req.ctx, e, str(req.body.note, 200) || 'Needs the manager to decide')) throw new HttpError(403, 'forbidden');
+    return { ok: true, level: 'manager', already: false };
+  });
 });
 
 // ── Summary figures ──────────────────────────────────────────────────────────────────────
