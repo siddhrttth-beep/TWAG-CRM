@@ -180,8 +180,10 @@ on('GET', '/api/today', (req) => {
 });
 
 /** A write that carries a `once` key is carried out a single time for the same person and address: a second click, or a
- *  retry after a slow answer, gets the first answer back and nothing is recorded twice. */
-const single = <T>(req: Req, make: () => T): T => once(req.user.id, `${req.method} ${req.path}`, req.body.once, make);
+ *  retry after a slow answer, gets the first answer back and nothing is recorded twice. The address is compared with
+ *  its escapes read (stu%5F1 is stu_1), the way the router read it to find the record; the router has already refused
+ *  a path with an escape that cannot be read, so reading it here cannot fail. */
+const single = <T>(req: Req, make: () => T): T => once(req.user.id, `${req.method} ${decodeURIComponent(req.path)}`, req.body.once, make);
 
 /**
  * Timeline entries in someone's scope, for counting what happened lately. With `byTime` the entries of the period are

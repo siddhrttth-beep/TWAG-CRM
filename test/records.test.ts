@@ -255,6 +255,12 @@ test('a write sent twice with the same key is carried out once; the same write w
   await call(desk, 'POST', `/api/students/${id}/payments`, { ...pay, once: 'abc' });
   assert.equal(db.get<any>('SELECT COUNT(*) n FROM payments WHERE student_id=?', id).n, 7);
   assert.equal((await call(desk, 'GET', `/api/students/${id}`)).json.fees.received, 7 * 12_345);
+  // The same record spelt with an escape in the address is the same address: the repeat is still seen.
+  const spelt = key();
+  const plain = await call(desk, 'POST', `/api/students/${id}/payments`, { ...pay, once: spelt });
+  const escaped = await call(desk, 'POST', `/api/students/${id.replace('_', '%5F')}/payments`, { ...pay, once: spelt });
+  assert.deepEqual([plain.status, escaped.status, escaped.json], [200, 200, plain.json]);
+  assert.equal(db.get<any>('SELECT COUNT(*) n FROM payments WHERE student_id=?', id).n, 8);
 
   // A manager voids one entry; a second click on Void gets the first answer, not "not found".
   await twice(boss, 'POST', `/api/payments/${paid.id}/void`, { reason: 'Entered twice' });
