@@ -96,6 +96,8 @@ async function until(check: () => boolean, ms = 2500) {
   return check();
 }
 const count = (text: string, piece: string) => text.split(piece).length - 1;
+/** An object written to break its own conversion to text or a number may be refused by the route, or before it gets there. */
+const turnedAway = (r: { status: number; json: any }, code: string) => r.status === 400 && [code, 'bad_json'].includes(r.json?.error);
 /** The frames of one event name that arrived on a stream, as their data. */
 const frames = (s: Stream, event: string) => [...s.text.matchAll(new RegExp(`event: ${event}\\n(?:id: [^\\n]*\\n)?data: ([^\\n]*)\\n`, 'g'))].map((m) => JSON.parse(m[1]));
 const ownedBy = (owner: string, n = 1) => db.all<any>("SELECT * FROM students WHERE owner_id=? AND lost_at IS NULL AND stage NOT IN ('New','Enrolled') ORDER BY id LIMIT ?", owner, n);
@@ -456,9 +458,10 @@ test('a session cannot be booked or moved into the past, to a time that is not a
   const [s, other] = ownedBy('u_c1', 2);
   const book = (startAt: unknown, extra: Record<string, unknown> = {}) => call(vikram, 'POST', '/api/appointments', { studentId: s.id, kind: 'call', startAt, minutes: 30, ...extra });
   const refused = async (startAt: unknown) => { const r = await book(startAt); return [r.status, r.json.error]; };
-  for (const bad of [Date.now() - 10 * 60_000, 1e17, 9007199254740993, -1e17, { toString: 1 }, [night(12)], null, 'tomorrow', 1.5, Date.now() + 3 * 366 * DAY, true]) {
+  for (const bad of [Date.now() - 10 * 60_000, 1e17, 9007199254740993, -1e17, { ms: night(12) }, [night(12)], null, 'tomorrow', '1e17', 1.5, Date.now() + 3 * 366 * DAY, true]) {
     assert.deepEqual(await refused(bad), [400, 'bad_time'], JSON.stringify(bad));
   }
+  assert.ok(turnedAway(await book({ toString: 1 }), 'bad_time'));
   assert.equal(db.get<any>('SELECT COUNT(*) n FROM appointments WHERE student_id=? AND start_at>?', s.id, core.dayStart() + 10 * DAY).n, 0, 'nothing was stored for a refused time');
   // Early mornings and Sundays are the office's own business.
   const sunday = night(12 + ((7 - new Date(night(12)).getDay()) % 7), 5); // 06:00 on a Sunday
@@ -476,7 +479,8 @@ test('a session cannot be booked or moved into the past, to a time that is not a
   const move = async (id: string, body: unknown) => { const r = await call(vikram, 'PATCH', `/api/appointments/${id}`, body); return r.status === 200 ? 200 : [r.status, r.json.error]; };
   assert.deepEqual(await move(b.json.id, { startAt: sunday + 15 * 60_000 }), [409, 'slot_taken'], 'onto another session');
   assert.deepEqual(await move(b.json.id, { startAt: 1e17 }), [400, 'bad_time']);
-  assert.deepEqual(await move(b.json.id, { startAt: { toString: 1 } }), [400, 'bad_time']);
+  assert.deepEqual(await move(b.json.id, { startAt: { ms: 1 } }), [400, 'bad_time']);
+  assert.ok(turnedAway(await call(vikram, 'PATCH', `/api/appointments/${b.json.id}`, { startAt: { toString: 1 } }), 'bad_time'));
   assert.deepEqual(await move(b.json.id, { startAt: Date.now() - 3_600_000 }), [400, 'bad_time'], 'into the past');
   assert.equal(db.get<any>('SELECT start_at FROM appointments WHERE id=?', b.json.id).start_at, sunday + 3_600_000, 'a refused move changes nothing');
   assert.equal((await call(vikram, 'GET', `/api/students/${s.id}`)).status, 200, 'and the record still opens');
@@ -679,23 +683,27 @@ test('made-up input is refused with a plain answer, never a server error', async
     assert.deepEqual(await answer(manager, 'POST', '/api/admin/channels/connect', { channel, values: {} }), [400, 'cannot_connect_channel'], channel);
     assert.deepEqual(await answer(manager, 'POST', '/api/admin/channels/connect', { channel, disconnect: true }), [400, 'cannot_connect_channel'], channel);
   }
-  assert.deepEqual(await answer(manager, 'POST', '/api/admin/limits', { viewLimit: { toString: 1 } }), [400, 'bad_limit']);
+  assert.deepEqual(await answer(manager, 'POST', '/api/admin/limits', { viewLimit: { n: 40 } }), [400, 'bad_limit']);
+  assert.ok(turnedAway(await call(manager, 'POST', '/api/admin/limits', { viewLimit: { toString: 1 } }), 'bad_limit'));
   assert.deepEqual(await answer(manager, 'POST', '/api/admin/limits', { viewLimit: [40] }), [400, 'bad_limit']);
-  const code = await call(manager, 'POST', '/api/admin/codes', { label: 'Odd hours', hours: { toString: 1 } });
+  const code = await call(manager, 'POST', '/api/admin/codes', { label: 'Odd hours', hours: { n: 5 } });
   assert.deepEqual([code.status, code.json.hours], [200, 24], 'hours that are not a number fall back to a day');
   assert.equal((await call(manager, 'GET', '/api/audit?days=abc&page=1e99')).status, 200);
   assert.equal((await call(manager, 'GET', '/api/audit?days=-5&page=-3')).json.page, 1);
   // The gateway, with its key: whatever shape a provider (or someone holding the key) posts.
   const s = ownedBy('u_c2')[0];
   const bodies: [string, unknown][] = [
-    ['whatsapp', { entry: true }], ['whatsapp', { entry: [null, { changes: 'x' }, { changes: [null, { value: { contacts: [null, 7], messages: [null, { from: {}, text: 7, timestamp: { toString: 1 } }], statuses: [null, { id: {}, status: [] }] } }] }] }],
-    ['sms', { MessageSid: {}, From: {}, Body: 'Hello' }], ['sms', { Body: { toString: 1 } }], ['call', { CallSid: {} }], ['call', { CallSid: 'CA1', CallFrom: [], DialCallDuration: {} }],
+    ['whatsapp', { entry: true }], ['whatsapp', { entry: [null, { changes: 'x' }, { changes: [null, { value: { contacts: [null, 7], messages: [null, { from: {}, text: 7, timestamp: { s: 1 } }], statuses: [null, { id: {}, status: [] }] } }] }] }],
+    ['sms', { MessageSid: {}, From: {}, Body: 'Hello' }], ['sms', { Body: { text: 'Hello' } }], ['call', { CallSid: {} }], ['call', { CallSid: 'CA1', CallFrom: [], DialCallDuration: {} }],
     ['email', { from: true }], ['email', { from: 'A <a@example.com>', subject: {}, text: [] }], ['chat', { studentId: {}, text: 'x' }], ['chat', { studentId: s.id, text: {} }],
     ['video', { studentId: {} }], ['video', { studentId: s.id, minutes: {}, notes: [], room: {} }], ['walkin', { studentId: {} }], ['walkin', { name: {}, studentId: s.id, purpose: 7, minutes: 'x' }],
   ];
   for (const [channel, body] of bodies) {
     const r = await hook(channel, body);
     assert.equal(r.status, 200, `${channel} ${JSON.stringify(body)}: ${r.text}`);
+  }
+  for (const [channel, body] of [['sms', { Body: { toString: 1 } }], ['call', { CallSid: 'CA2', DialCallDuration: { valueOf: 1 } }], ['chat', { studentId: s.id, text: { toString: 1 } }]] as [string, unknown][]) {
+    assert.ok((await hook(channel, body)).status < 500, `${channel} ${JSON.stringify(body)}`);
   }
   for (const channel of ['whatsapp', 'sms', 'email', 'chat', 'walkin']) for (const body of [null, 'text', [], [[]], 7]) {
     assert.ok((await hook(channel, body)).status < 500, `${channel} ${JSON.stringify(body)}: a body that is not a set of fields is no server error either`);
@@ -706,7 +714,7 @@ test('made-up input is refused with a plain answer, never a server error', async
 test('a provider\'s timestamp outside a sane window files the message under now', async () => {
   const message = (id: string, from: string, timestamp: unknown) => ({ entry: [{ changes: [{ value: { contacts: [{ profile: { name: 'Clock Test' }, wa_id: `91${from}` }], messages: [{ from: `91${from}`, id, timestamp, type: 'text', text: { body: `Sent with clock ${id}` } }] } }] }] });
   const filed = (id: string) => db.get<any>("SELECT at, student_id FROM interactions WHERE provider_ref=? AND channel='whatsapp'", id);
-  const odd: unknown[] = ['-100000000000000', '1', '0', String(Math.floor(Date.now() / 1000) + 86_400), '10000000000000', '9007199254741', 'yesterday', '', null, { toString: 1 }, String(Math.floor((Date.now() - 40 * DAY) / 1000))];
+  const odd: unknown[] = ['-100000000000000', '1', '0', String(Math.floor(Date.now() / 1000) + 86_400), '10000000000000', '9007199254741', 'yesterday', '', null, { s: 1 }, [], true, String(Math.floor((Date.now() - 40 * DAY) / 1000))];
   for (const [i, timestamp] of odd.entries()) {
     const before = Date.now();
     assert.equal((await hook('whatsapp', message(`wamid.odd${i}`, '5550099001', timestamp))).status, 200);
