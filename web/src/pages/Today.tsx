@@ -2,7 +2,7 @@ import { ArrowRight } from 'lucide-react';
 import type { Me } from '../App';
 import { useData } from '../lib/api';
 import { ago, clock, due, greeting, KIND, longDate, sourceChannel, waitTone } from '../lib/fmt';
-import { Avatar, ChannelIcon, cx, go, Stage, Tile } from '../lib/ui';
+import { Avatar, ChannelIcon, cx, go, Stage, Tile, Waiting } from '../lib/ui';
 import { EscalationsCard } from './Escalations';
 
 type Row = { id: string; name: string; stage?: string; course: string | null; source: string | null; lastChannel: string | null; nextStep: string | null; nextDueAt: number | null; waitingSince: number | null; waitingChannel: string | null; waitingText: string | null; createdAt: number; ownerName?: string | null };
@@ -15,9 +15,11 @@ export function openFrom(ids: string[], id: string, from: string) {
 }
 
 export function Today({ me }: { me: Me }) {
-  const { data } = useData<Data>('/api/today', ['queue', 'interaction']);
-  if (!data) return <section className="view" />;
+  const today = useData<Data>('/api/today', ['queue', 'interaction']);
+  const { data } = today;
   const now = Date.now();
+  const title = <h1><Tile />{me.role === 'counsellor' ? greeting(me.name, now) : 'Today'} <span className="count">{longDate(now)}</span></h1>;
+  if (!data) return <section className="view"><div className="head">{title}</div><div className="card"><Waiting of={today} what="today's list" /></div></section>;
   const groups: [string, Row[], (r: Row) => { icon: string; text: string; when: string; tone: string }][] = [
     [data.office ? 'Waiting longest for a reply' : 'Waiting for your reply', data.waiting, (r) => ({ icon: r.waitingChannel || 'call', text: r.waitingText || 'Missed call', when: ago(r.waitingSince, now), tone: waitTone(r.waitingSince!, now) })],
     [data.office ? 'Overdue follow-ups' : 'Follow-ups due', data.due, (r) => { const d = due(r.nextDueAt, now); return { icon: r.lastChannel || 'call', text: r.nextStep || 'Follow up', when: d.text.replace(/^Due /, ''), tone: d.tone }; }],
@@ -29,7 +31,7 @@ export function Today({ me }: { me: Me }) {
   return (
     <section className="view">
       <div className="head">
-        <h1><Tile />{me.role === 'counsellor' ? greeting(me.name, now) : 'Today'} <span className="count">{longDate(now)}</span></h1>
+        {title}
         {ids.length > 0 && !data.office && <button className="btn primary" onClick={() => openFrom(ids, ids[0], 'today')}>Start queue</button>}
       </div>
       <div className="split">

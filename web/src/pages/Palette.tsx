@@ -1,36 +1,36 @@
 import { Search } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { api } from '../lib/api';
+import { explain } from '../lib/api';
 import { Avatar, go, Stage } from '../lib/ui';
-
-type Hit = { id: string; name: string; course: string | null; stage: string };
+import { type Hit, useStudentSearch } from './Students';
 
 /** Ctrl K: jump to any student you are allowed to see, without touching the mouse. */
 export function Palette({ onClose }: { onClose: () => void }) {
   const [q, setQ] = useState('');
-  const [hits, setHits] = useState<Hit[] | null>(null);
   const [at, setAt] = useState(0);
-  useEffect(() => {
-    if (q.trim().length < 2) { setHits(null); return; }
-    const t = setTimeout(() => api('GET', `/api/students?q=${encodeURIComponent(q.trim())}`).then((r) => { setHits(r.rows.slice(0, 8)); setAt(0); }).catch(() => {}), 220);
-    return () => clearTimeout(t);
-  }, [q]);
+  const search = useStudentSearch(q);
+  const hits = search.rows.slice(0, 8);
+  const ready = search.state === 'ready';
+  useEffect(() => { setAt(0); }, [search.rows]);
   const open = (h?: Hit) => { if (!h) return; onClose(); go(`/student/${h.id}`); };
   const key = (e: React.KeyboardEvent) => {
     if (e.key === 'Escape') onClose();
-    if (e.key === 'ArrowDown') { e.preventDefault(); setAt((i) => Math.min(i + 1, (hits?.length || 1) - 1)); }
+    if (e.key === 'ArrowDown') { e.preventDefault(); setAt((i) => Math.min(i + 1, Math.max(hits.length, 1) - 1)); }
     if (e.key === 'ArrowUp') { e.preventDefault(); setAt((i) => Math.max(i - 1, 0)); }
-    if (e.key === 'Enter') open(hits?.[at]);
+    // Enter opens a name only once the list is the answer to what is typed, never a hit left from a shorter search.
+    if (e.key === 'Enter' && ready) open(hits[at]);
   };
   return (
     <div className="scrim" style={{ placeItems: 'start center' }} onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div className="palette" role="dialog" aria-label="Search students">
-        <label className="search"><Search className="ic" /><input value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={key} placeholder="Search students by name or full number" autoFocus /></label>
-        {hits === null ? <p className="hint">Type at least two letters.</p> : hits.length === 0 ? <p className="hint">No students found.</p> : (
-          <div className="results" role="listbox">{hits.map((h, i) => (
-            <button key={h.id} role="option" aria-selected={i === at} onMouseEnter={() => setAt(i)} onClick={() => open(h)}><Avatar name={h.name} size="xs" />{h.name}<small>{h.course}</small><Stage stage={h.stage} /></button>
-          ))}</div>
-        )}
+        <label className="search"><Search className="ic" /><input value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={key} placeholder="Search students by name or full number" maxLength={60} autoFocus /></label>
+        {search.state === 'short' ? <p className="hint">Type at least two letters.</p>
+          : search.state === 'failed' ? <p className="hint failed" role="alert">Couldn't search. {explain(search.error)} <button type="button" className="link" onClick={search.retry}>Try again</button></p>
+          : hits.length === 0 ? <p className="hint" role="status">{ready ? 'No students found.' : 'Searching…'}</p> : (
+            <div className="results" role="listbox" aria-busy={!ready}>{hits.map((h, i) => (
+              <button key={h.id} role="option" aria-selected={i === at} onMouseEnter={() => setAt(i)} onClick={() => open(h)}><Avatar name={h.name} size="xs" /><span className="nm">{h.name}</span><small>{h.course}</small><Stage stage={h.stage} /></button>
+            ))}</div>
+          )}
       </div>
     </div>
   );
