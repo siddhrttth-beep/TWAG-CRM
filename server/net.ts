@@ -69,12 +69,39 @@ export function clientIp(req: IncomingMessage): string {
 /** The network a single address belongs to when it is added on its own: the address itself, or the /64 of an IPv6 line. */
 export const networkOf = (ip: string) => (ip.includes(':') ? `${ip}/64` : ip);
 
-let cached: { at: number; cidrs: string[] } = { at: 0, cidrs: [] };
-export function officeCidrs(): string[] {
-  if (Date.now() - cached.at > 3000) {
-    cached = { at: Date.now(), cidrs: [...config.officeCidrs, ...all<{ cidr: string }>('SELECT cidr FROM networks').map((r) => r.cidr)] };
-  }
-  return cached.cidrs;
+/**
+ * One name per client line, for counting tries. An IPv6 customer holds a whole /64 and can use a new address from it
+ * for every request, so the /64 is the client; an IPv4 address is its own.
+ */
+export function clientKey(ip: string): string {
+  const p = parse(ip);
+  return !p ? ip : p[0] === 4 ? ip.replace(/^::ffff:/, '') : `${(p[1] >> 64n).toString(16)}::/64`;
 }
+
+// The allowed networks are read and parsed once every three seconds, not on every request: a request then costs one
+// parse of its own address and a number comparison per network.
+type Net = { family: 4 | 6; top: bigint; shift: bigint };
+function toNet(cidr: string): Net | null {
+  const [base, bitsRaw] = cidr.split('/');
+  const b = parse(base);
+  if (!b) return null;
+  const size = b[0] === 4 ? 32 : 128;
+  const bits = bitsRaw === undefined ? size : Number(bitsRaw);
+  if (!Number.isInteger(bits) || bits < 0 || bits > size) return null;
+  const shift = BigInt(size - bits);
+  return { family: b[0], top: b[1] >> shift, shift };
+}
+let cached: { at: number; cidrs: string[]; nets: Net[] } = { at: 0, cidrs: [], nets: [] };
+function allowed() {
+  if (Date.now() - cached.at > 3000) {
+    const cidrs = [...config.officeCidrs, ...all<{ cidr: string }>('SELECT cidr FROM networks').map((r) => r.cidr)];
+    cached = { at: Date.now(), cidrs, nets: cidrs.map(toNet).filter((n): n is Net => !!n) };
+  }
+  return cached;
+}
+export const officeCidrs = (): string[] => allowed().cidrs;
 export const forgetCidrs = () => { cached.at = 0; };
-export const onOfficeNetwork = (ip: string) => officeCidrs().some((c) => inCidr(ip, c));
+export function onOfficeNetwork(ip: string): boolean {
+  const a = parse(ip);
+  return !!a && allowed().nets.some((n) => n.family === a[0] && a[1] >> n.shift === n.top);
+}

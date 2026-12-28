@@ -2,9 +2,11 @@
 // number starts with 5, a prefix Indian mobile numbers do not use, so no real person can be reached.
 import { audit } from './audit.ts';
 import { config } from './config.ts';
-import { hashPassword, newId, sha256 } from './crypto.ts';
+import { hashPassword, newId, sha256, withStableIds } from './crypto.ts';
 import { all, get, run, tx } from './db.ts';
 import { COLLEGES } from './catalog.ts';
+import { staffLastSeenAt } from './perimeter.ts';
+import { publish } from './sse.ts';
 import { addInteraction, createStudent, setStage } from './students.ts';
 import type { Channel, Ctx } from './types.ts';
 
@@ -41,23 +43,40 @@ export function seedIfEmpty() {
   if (get('SELECT 1 FROM users LIMIT 1')) {
     return false;
   }
-  tx(() => { seedStaff(); seedData(); });
+  tx(() => { seedStaff(); seedSample(); });
   return true;
 }
+
+// The sample records get the same ids every time they are made, so a record that is open on someone's screen, or a
+// link to a sample student, still leads to that student after the daily rebuild and after a start from an empty disk.
+const seedSample = () => withStableIds('educrm-demo-seed', seedData);
+
+// The rebuild holds the server for a moment and sends everyone back to their first screen, so it waits for a pause:
+// nobody signed in has asked for anything for five minutes. From four in the morning, office time, it stops waiting,
+// so the day's data is never left stale by a visitor who stays all night.
+const QUIET_MS = 5 * MIN;
+const LATEST_HOUR = 4;
+export const quietEnough = (now: number, lastRequestAt: number) => now - lastRequestAt >= QUIET_MS || now - startOfDay(now) >= LATEST_HOUR * HOUR;
 
 /**
  * Demo mode only: the sample data is rebuilt once a day so "today" always has a live queue and a current calendar.
  * Registered devices, office networks and the access log are kept. The access log is never deleted, here or anywhere.
+ * Called at start, when nobody is connected yet, and then every few minutes; `atStart` skips the wait for a pause.
  */
-export function refreshDemoData() {
+export function refreshDemoData(atStart = false) {
   if (!config.demo || get<{ value: string }>("SELECT value FROM settings WHERE key='seeded_day'")?.value === today()) return false;
+  if (!atStart && !quietEnough(Date.now(), staffLastSeenAt())) return false;
   tx(() => {
     for (const t of ['chats', 'outbox', 'appointments', 'interactions', 'alerts', 'payments', 'escalations', 'notices', 'staff_messages', 'staff_seen', 'students']) run(`DELETE FROM ${t}`);
     seedStaff(); // the sample accounts go back to how they started; accounts a reviewer added are left alone
-    seedData();
+    seedSample();
   });
+  publish('reset', {}); // open screens hold yesterday's lists: each reloads and goes to its first screen
   return true;
 }
+
+/** The three sample sign-ins shown on the demo's sign-in screen. On the hosted demo many strangers share each one. */
+export const SAMPLE_SIGN_INS: ReadonlySet<string> = new Set(['u_manager', 'u_lead', 'u_c1']);
 
 export const STAFF: [string, string, string, string, string | null, string, string[], string, string][] = [
   ['u_manager', 'Priya Menon', 'manager@educrm.test', 'manager', null, 'Desk 01', [], 'active', 'available'],
@@ -69,10 +88,11 @@ export const STAFF: [string, string, string, string, string | null, string, stri
   ['u_c5', 'Karan Malhotra', 'karan@educrm.test', 'counsellor', 'North', 'Desk 12', ['B.Com'], 'paused', 'available'],
 ];
 
+let demoHash = '';
 /** Creates the sample accounts, or puts them back as they were. */
 function seedStaff() {
   const now = Date.now();
-  const pass = hashPassword(config.demoPassword);
+  const pass = (demoHash ||= hashPassword(config.demoPassword)); // hashed once: a rebuild under a running server must not spend a third of its time on it
   for (const [id, name, email, role, team, desk, courses, status, presence] of STAFF) {
     run(`INSERT INTO users(id,name,email,role,team,desk,courses,pass_hash,status,presence,paused_at,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
          ON CONFLICT(id) DO UPDATE SET name=excluded.name, email=excluded.email, role=excluded.role, team=excluded.team, desk=excluded.desk, courses=excluded.courses,

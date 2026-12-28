@@ -6,9 +6,10 @@ import type { IncomingMessage } from 'node:http';
 import { audit } from './audit.ts';
 import { config } from './config.ts';
 import { sha256 } from './crypto.ts';
-import { get, run } from './db.ts';
+import { all, get, run, tx } from './db.ts';
 import { limits } from './limits.ts';
 import { clientIp, forgetCidrs, networkOf, onOfficeNetwork } from './net.ts';
+import { dropDevice } from './sse.ts';
 import { HttpError, type Ctx, type User } from './types.ts';
 
 export type Inspection = { ctx: Ctx; network: boolean; device: boolean; deviceId: string | null };
@@ -58,12 +59,51 @@ export function inspect(node: IncomingMessage, url: string, raw: Buffer): Inspec
   // between requests. A device already registered with the reviewer code brings its new address with it, as the code did the first time.
   // A real office never sets this, so there the network rule is absolute.
   if (!network && device && config.demoRoaming) {
-    run('INSERT OR IGNORE INTO networks(cidr,label,added_by,added_at) VALUES(?,?,?,?)', networkOf(ip), `Reviewer device "${device.label}" on a new address`, 'u_manager', Date.now());
-    forgetCidrs();
+    listReviewerAddress(ip, `Reviewer device "${device.label}" on a new address`);
     network = true;
   }
   return { ctx: { ip, office: network, device, user: null }, network, device: !!device, deviceId: String(node.headers['x-device-id'] || '') || null };
 }
+
+// Hosted demo only. A registered device is let in from any address there, so the addresses reviewers come from are
+// listed for show, as the reviewer code lists the first one. Strangers decide how many there are, so the list is kept
+// short: a fixed number of rows, each dropped a day after it was added. Networks a manager adds by hand are not touched.
+const REVIEWER = 'reviewer';
+const REVIEWER_ADDRESSES = 200;
+const DAY_MS = 24 * 3_600_000;
+/** Lists the address a reviewer's device is on. When the list is full the address is let in all the same, unlisted. */
+export function listReviewerAddress(ip: string, label: string): boolean {
+  if (get<{ n: number }>('SELECT COUNT(*) n FROM networks WHERE added_by=?', REVIEWER)!.n >= REVIEWER_ADDRESSES) return false;
+  const added = Number(run('INSERT OR IGNORE INTO networks(cidr,label,added_by,added_at) VALUES(?,?,?,?)', networkOf(ip), label, REVIEWER, Date.now()).changes) > 0;
+  if (added) forgetCidrs();
+  return added;
+}
+/**
+ * Hosted demo only, every ten minutes: reviewer addresses listed more than a day ago go, and so do devices that have
+ * not been seen for a day, so neither list holds every visitor the demo ever had. A device with a session that could
+ * still be used is never removed. A real office keeps every device and network until a manager removes it.
+ */
+export function tidyHostedDemo() {
+  if (!config.demoRoaming) return { networks: 0, devices: 0 };
+  const now = Date.now();
+  return tx(() => {
+    const networks = Number(run('DELETE FROM networks WHERE added_by=? AND added_at<?', REVIEWER, now - DAY_MS).changes);
+    if (networks) forgetCidrs();
+    const unseen = all<{ id: string }>('SELECT id FROM devices WHERE COALESCE(last_seen_at, enrolled_at)<? AND id NOT IN (SELECT device_id FROM sessions WHERE expires_at>?)', now - DAY_MS, now);
+    for (const d of unseen) {
+      run('DELETE FROM sessions WHERE device_id=?', d.id);
+      run('DELETE FROM devices WHERE id=?', d.id);
+      keys.delete(d.id);
+      dropDevice(d.id);
+    }
+    return { networks, devices: unseen.length };
+  });
+}
+setInterval(tidyHostedDemo, 10 * 60_000).unref();
+
+let staffSeenAt = 0;
+/** When someone signed in last asked for anything. The daily demo rebuild waits for a pause in this. */
+export const staffLastSeenAt = () => staffSeenAt;
 
 const lastDenied = new Map<string, { at: number; ref: number }>();
 const DENIED_ROWS_PER_MINUTE = 30;
@@ -97,7 +137,8 @@ export function deny(ins: Inspection, what: string): never {
 export function cookie(node: IncomingMessage, name: string): string | null {
   for (const part of String(node.headers.cookie || '').split(';')) {
     const [k, ...v] = part.trim().split('=');
-    if (k === name) return decodeURIComponent(v.join('='));
+    if (k !== name) continue;
+    try { return decodeURIComponent(v.join('=')); } catch { return null; } // a value that cannot be decoded is no cookie, not a server fault
   }
   return null;
 }
@@ -126,6 +167,7 @@ export function session(node: IncomingMessage, ins: Inspection): { user: User; s
     run('UPDATE sessions SET last_at=? WHERE id=?', now, sid);
     markPresent(user.id, now);
   }
+  staffSeenAt = now;
   return { user, sid };
 }
 

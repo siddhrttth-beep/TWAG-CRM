@@ -21,7 +21,7 @@ export function prepare(log: (line: string) => void = console.log) {
   if (config.demo) {
     setSetting('demo_swept', '0');
     if (seedIfEmpty()) log('Seeded synthetic data.');
-    if (refreshDemoData()) log('Demo data refreshed for today.');
+    if (refreshDemoData(true)) log('Demo data refreshed for today.');
     return;
   }
 
