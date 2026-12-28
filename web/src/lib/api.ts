@@ -127,6 +127,9 @@ export function openStream() {
   return () => { stopped = true; ctl.abort(); };
 }
 
+/** A key for the `once` field of a write: the server carries out a write with the same key a single time. */
+export const newKey = () => crypto.randomUUID();
+
 /** Loads a resource and reloads it when a matching live event arrives or the window regains focus. */
 export function useData<T = any>(url: string | null, events: string[] = [], match?: (data: any) => boolean) {
   const [data, setData] = useState<T | null>(null);
@@ -156,7 +159,9 @@ export function useData<T = any>(url: string | null, events: string[] = [], matc
     document.addEventListener('visibilitychange', onFocus);
     return () => { clearTimeout(timer); window.removeEventListener('educrm', onEvent); document.removeEventListener('visibilitychange', onFocus); };
   }, [reload, key]);
-  return { data, error, reload };
+  // `loading`: nothing to show yet and nothing has failed. `stale`: what is on screen is from an earlier load, because the
+  // latest one failed. A screen shows <Waiting> until there is data; the shell says when the connection is in trouble.
+  return { data, error, reload, loading: !!url && data === null && error === null, stale: data !== null && error !== null };
 }
 
 const MESSAGES: Record<string, string> = {
@@ -170,6 +175,8 @@ const MESSAGES: Record<string, string> = {
   empty_message: 'Write a message first.',
   slot_taken: 'That time overlaps another session.',
   bad_time: 'Choose a time in the future.',
+  too_long: 'That is too long. Shorten it and try again.',
+  busy: 'The server is busy for a moment. Try again shortly.',
   reason_required: 'Give a reason of at least 8 characters.',
   reveal_limit: 'You have reached today\'s limit for revealing contact details.',
   consent_required: 'Confirm that the student agreed to be contacted.',

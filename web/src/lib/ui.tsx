@@ -1,5 +1,6 @@
 import { MessageCircle, ChevronDown, FileText, Globe, Mail, MapPin, MessageSquare, PenLine, Phone, Video, X } from 'lucide-react';
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ComponentType, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ComponentType, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
+import { explain, newKey } from './api';
 import { initials } from './fmt';
 
 export const cx = (...xs: (string | false | null | undefined)[]) => xs.filter(Boolean).join(' ');
@@ -105,6 +106,50 @@ export function Toasts() {
     };
   }, []);
   return <div className="toasts" role="status" aria-live="polite">{items.map((t) => <div className="toast" key={t.id}>{t.text}</div>)}</div>;
+}
+
+/**
+ * Runs a save, a send or any other action one at a time. A second click while the first is still on its way does
+ * nothing, so nothing is recorded twice. A failure is explained in a toast unless `quiet` is set. `run` resolves to
+ * true when the action went through, so a dialog closes and a form clears only then.
+ */
+export function useAction<A extends unknown[]>(fn: (...args: A) => Promise<unknown>, opts: { quiet?: boolean } = {}): [run: (...args: A) => Promise<boolean>, busy: boolean] {
+  const [busy, setBusy] = useState(false);
+  const running = useRef(false);
+  const latest = useRef(fn);
+  latest.current = fn;
+  const quiet = useRef(opts.quiet);
+  quiet.current = opts.quiet;
+  const shown = useRef(true);
+  useEffect(() => { shown.current = true; return () => { shown.current = false; }; }, []);
+  const run = useCallback(async (...args: A) => {
+    if (running.current) return false;
+    running.current = true;
+    setBusy(true);
+    try { await latest.current(...args); return true; }
+    catch (e) { if (!quiet.current) toast(explain(e)); return false; }
+    finally { running.current = false; if (shown.current) setBusy(false); }
+  }, []);
+  return [run, busy];
+}
+
+/** The `once` key of a form: the same for every send of this form, so a repeat is ignored by the server. `renew` after a
+ *  save that went through, when the form stays open for another entry. */
+export function useOnce(): [key: string, renew: () => void] {
+  const [key, setKey] = useState(newKey);
+  return [key, useCallback(() => setKey(newKey()), [])];
+}
+
+/** Shown in place of a screen's content when it could not be loaded: what is missing, why, and a way to try again. */
+export function LoadError({ error, onRetry, what }: { error: unknown; onRetry: () => void; what: string }) {
+  return <div className="empty load-error" role="alert"><b>Couldn't load {what}</b>{explain(error)}<div><button className="btn sm" onClick={onRetry}>Try again</button></div></div>;
+}
+/** A quiet placeholder while the first answer is on its way. It holds the space; the words are for screen readers. */
+export const Loading = ({ what }: { what?: string }) => <div className="loading" role="status" aria-live="polite"><span>Loading{what ? ` ${what}` : ''}</span></div>;
+/** What a screen shows until its data arrives: the placeholder, or the error with a way to try again. Null once there is data. */
+export function Waiting({ of, what }: { of: { data: unknown; error: unknown; reload: () => void }; what: string }) {
+  if (of.data !== null && of.data !== undefined) return null;
+  return of.error ? <LoadError error={of.error} onRetry={of.reload} what={what} /> : <Loading what={what} />;
 }
 
 export function Field({ label, children }: { label: string; children: ReactNode }) {

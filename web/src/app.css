@@ -60,6 +60,9 @@ a.btn{cursor:pointer}
 /* lists and tables */
 .empty{padding:40px 16px;text-align:center;font-size:13px;color:var(--text-2)}
 .empty b{display:block;font:700 15px/22px var(--display);color:var(--text);margin-bottom:2px}
+.load-error .btn{margin-top:12px}
+.loading{min-height:160px}
+.loading span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .pages{display:flex;align-items:center;gap:8px;padding:10px 16px;border-top:1px solid var(--line);font-size:13px;color:var(--text-2)}
 .tbl tbody tr.go{cursor:pointer}
 .tbl td.wrap{white-space:normal;min-width:200px}
