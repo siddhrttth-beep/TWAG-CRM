@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { closeSync, existsSync, ftruncateSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readlinkSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, ftruncateSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { createServer, request, type IncomingHttpHeaders, type Server } from 'node:http';
 import { connect, type AddressInfo, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -160,6 +160,7 @@ before(async () => {
 after(() => {
   for (const s of open) s.destroy();
   for (const s of [server, site]) { s.close(); s.closeAllConnections(); }
+  rmSync(folder, { recursive: true, force: true });
 });
 
 // ── Static files ─────────────────────────────────────────────────────────────────────────────────────────────────
@@ -649,8 +650,10 @@ test('a flood of addresses cannot grow the limiter without end, or make it forge
 
 // ── What the container runs ──────────────────────────────────────────────────────────────────────────────────────
 const ROOT = join(import.meta.dirname, '..');
-test('the image build makes a plain-JavaScript server that starts and answers, with the web app compressed beside it', { skip: !existsSync(join(ROOT, 'web', 'dist', 'index.html')) && 'the web app is not built (cd web && npm run build)' }, () => {
-  const out = join(mkdtempSync(join(tmpdir(), 'educrm-build-')), 'out');
+test('the image build makes a plain-JavaScript server that starts and answers, with the web app compressed beside it', { skip: !existsSync(join(ROOT, 'web', 'dist', 'index.html')) && 'the web app is not built (cd web && npm run build)' }, (t) => {
+  const scratch = mkdtempSync(join(tmpdir(), 'educrm-build-'));
+  t.after(() => rmSync(scratch, { recursive: true, force: true }));
+  const out = join(scratch, 'out');
   const run = (script: string) => spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', join(ROOT, 'scripts', script), out], { encoding: 'utf8' });
   const built = run('build.mjs');
   assert.equal(built.status, 0, built.stdout + built.stderr);
