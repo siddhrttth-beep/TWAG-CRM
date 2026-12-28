@@ -12,6 +12,7 @@ services:
       paths:
         - server/**
         - web/**
+        - scripts/**
         - Dockerfile
         - package.json
     envVars:

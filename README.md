@@ -95,6 +95,12 @@ With Docker:
 docker build -t educrm . && docker run -p 8080:8080 -v educrm-data:/data -e EDUCRM_DEMO=1 educrm
 ```
 
+The image does its slow work once, when it is built, because the smallest hosts give it a tenth of a processor. `scripts/build.mjs` takes the TypeScript types out of the server, so a start does not, and puts a Brotli and a gzip copy beside every web file, so the server never compresses while someone waits. `scripts/check.mjs` then starts the finished image and fails the build unless it answers, so a build that cannot start never replaces the one that is live. The same two steps without Docker, after building the web app:
+
+```bash
+npm run build -- /tmp/educrm-build && node scripts/check.mjs /tmp/educrm-build
+```
+
 `render.yaml` deploys the same image on Render in demo mode. Render's free plan has no persistent disk, so the database starts fresh on each deploy; a real office needs a plan with a disk mounted at `/data`, or its own server.
 
 **Keeping the free demo awake.** Render's free plan stops a web service after 15 minutes without a visitor, needs up to a minute to start it again, and starts it from an empty disk. Two things prevent that:

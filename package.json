@@ -9,6 +9,7 @@
     "dev": "node --disable-warning=ExperimentalWarning --watch server/index.ts --demo",
     "serve": "node --disable-warning=ExperimentalWarning server/index.ts",
     "seed": "node --disable-warning=ExperimentalWarning server/seed.ts --demo",
+    "build": "node --disable-warning=ExperimentalWarning scripts/build.mjs",
     "test": "node --disable-warning=ExperimentalWarning --test \"test/*.test.ts\""
   }
 }

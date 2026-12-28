@@ -2,8 +2,9 @@
 // The server runs in this process against a throwaway database, the way test/api.test.ts runs it; the static-file
 // checks use a made-up web folder, so they do not depend on the web app having been built.
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { closeSync, existsSync, ftruncateSync, mkdirSync, mkdtempSync, openSync, readdirSync, readlinkSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, ftruncateSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readlinkSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { createServer, request, type IncomingHttpHeaders, type Server } from 'node:http';
 import { connect, type AddressInfo, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -644,4 +645,35 @@ test('a flood of addresses cannot grow the limiter without end, or make it forge
   for (let i = 0; i < 5; i++) policy.loginFailed('203.0.113.9|someone@office.example');
   assert.equal(policy.loginAllowed('203.0.113.9|someone@office.example'), false);
   assert.equal(policy.loginAllowed('203.0.113.9|other@office.example'), true);
+});
+
+// ── What the container runs ──────────────────────────────────────────────────────────────────────────────────────
+const ROOT = join(import.meta.dirname, '..');
+test('the image build makes a plain-JavaScript server that starts and answers, with the web app compressed beside it', { skip: !existsSync(join(ROOT, 'web', 'dist', 'index.html')) && 'the web app is not built (cd web && npm run build)' }, () => {
+  const out = join(mkdtempSync(join(tmpdir(), 'educrm-build-')), 'out');
+  const run = (script: string) => spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', join(ROOT, 'scripts', script), out], { encoding: 'utf8' });
+  const built = run('build.mjs');
+  assert.equal(built.status, 0, built.stdout + built.stderr);
+  // Every source file has its twin, line for line, and nothing in the build still asks for a .ts file.
+  const sources = readdirSync(join(ROOT, 'server')).filter((f) => f.endsWith('.ts'));
+  assert.deepEqual(readdirSync(join(out, 'server')).sort(), sources.map((f) => f.replace(/\.ts$/, '.js')).sort());
+  for (const f of sources) {
+    const js = readFileSync(join(out, 'server', f.replace(/\.ts$/, '.js')), 'utf8');
+    assert.ok(!/\.ts['"]/.test(js), `${f} still names a .ts file`);
+    assert.equal(js.split('\n').length, readFileSync(join(ROOT, 'server', f), 'utf8').split('\n').length, `${f} keeps its line numbers`);
+  }
+  assert.equal(JSON.parse(readFileSync(join(out, 'package.json'), 'utf8')).type, 'module');
+  // Every compressed copy unpacks to exactly the file it stands in for, and every page, script and style sheet big
+  // enough to gain from one has both.
+  const web = readdirSync(join(out, 'web', 'dist'), { recursive: true, encoding: 'utf8' });
+  const copies = web.filter((f) => /\.(br|gz)$/.test(f));
+  for (const f of copies) {
+    const unpack = f.endsWith('.br') ? brotliDecompressSync : gunzipSync;
+    assert.ok(unpack(readFileSync(join(out, 'web', 'dist', f))).equals(readFileSync(join(out, 'web', 'dist', f.replace(/\.(br|gz)$/, '')))), f);
+  }
+  for (const f of web.filter((x) => /\.(html|js|css)$/.test(x) && statSync(join(out, 'web', 'dist', x)).size > 500)) assert.ok(copies.includes(f + '.br') && copies.includes(f + '.gz'), `${f} has both copies`);
+  // The check the image build runs on the finished image passes; a folder that already holds a build is not built over.
+  const checked = run('check.mjs');
+  assert.equal(checked.status, 0, checked.stdout + checked.stderr);
+  assert.notEqual(run('build.mjs').status, 0);
 });
