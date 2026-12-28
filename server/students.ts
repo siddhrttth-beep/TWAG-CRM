@@ -157,7 +157,7 @@ export function addInteraction(n: NewInteraction): string {
   const id = newId('int');
   // A time handed in by a provider is kept only if it is one a calendar can show. Anything else, such as a whole
   // number past 2^53 that could never be read back, becomes now.
-  const at = typeof n.at === 'number' && n.at > 0 && n.at <= 8.64e15 ? Math.round(n.at) : Date.now();
+  const at = typeof n.at === 'number' && n.at > 0 && n.at <= 8.64e15 ? n.at : Date.now();
   tx(() => {
     run('INSERT INTO interactions(id,student_id,channel,direction,kind,body,meta,status,actor_id,provider_ref,at) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
       id, n.studentId, n.channel, n.direction, n.kind, n.body ?? '', JSON.stringify(n.meta || {}), n.status ?? null, n.actorId ?? null, n.ref ?? null, at);
