@@ -178,11 +178,11 @@ on('GET', '/api/today', (req) => {
 const single = <T>(req: Req, make: () => T): T => once(req.user.id, `${req.method} ${req.path}`, req.body.once, make);
 
 /**
- * Timeline entries in someone's scope, for counting what happened lately. Recent entries are a small part of the
- * table, so a manager's and a team lead's are found by time first; a counsellor has few students, so theirs are
- * found through the students.
+ * Timeline entries in someone's scope, for counting what happened lately. With `byTime` the entries of the period are
+ * found first and each is then checked against the scope; without it the person's students are found first and their
+ * entries after. A manager's scope is everyone, so no student is looked up at all.
  */
-const entriesIn = (u: Req['user']) => (u.role === 'manager' ? 'interactions i' : `interactions i ${u.role === 'lead' ? 'CROSS JOIN' : 'JOIN'} students s ON s.id=i.student_id`);
+const entriesIn = (u: Req['user'], byTime: boolean) => (u.role === 'manager' ? 'interactions i' : `interactions i ${byTime ? 'CROSS JOIN' : 'JOIN'} students s ON s.id=i.student_id`);
 
 /**
  * The overview: a few counts for the first screen, in the caller's own scope (a counsellor's students, a team lead's
@@ -215,7 +215,8 @@ on('GET', '/api/overview', (req) => {
     `SELECT a.start_at startAt FROM appointments a JOIN students s ON s.id=a.student_id WHERE ${sc.sql} AND ${u.role === 'counsellor' ? 'a.owner_id=? AND' : ''} a.start_at>=? AND a.start_at<? AND a.status<>'cancelled' ORDER BY a.start_at`,
     ...sc.params, ...(u.role === 'counsellor' ? [u.id] : []), today, today + DAY);
   const byChannel = new Map(all<{ channel: string; n: number }>(
-    `SELECT i.channel, COUNT(*) n FROM ${entriesIn(u)} WHERE i.at>=? AND i.direction<>'internal' AND i.kind<>'system' AND ${sc.sql} GROUP BY i.channel`, now - 7 * DAY, ...sc.params).map((r) => [r.channel, r.n]));
+    // A team is most of the office, so a week of entries is the shorter list to start from; a counsellor's own students are few.
+    `SELECT i.channel, COUNT(*) n FROM ${entriesIn(u, u.role === 'lead')} WHERE i.at>=? AND i.direction<>'internal' AND i.kind<>'system' AND ${sc.sql} GROUP BY i.channel`, now - 7 * DAY, ...sc.params).map((r) => [r.channel, r.n]));
   const out: Record<string, unknown> = {
     role: u.role,
     zone: config.zone, // the days below are office days; the chart labels them in office time
@@ -325,7 +326,8 @@ on('GET', '/api/walkins/today', (req) => {
        FROM appointments a JOIN students s ON s.id=a.student_id LEFT JOIN users o ON o.id=a.owner_id
       WHERE a.kind='visit' AND a.status IN('booked','tentative','done') AND a.start_at>=? AND a.start_at<? AND ${sc.sql} ORDER BY a.start_at LIMIT 40`, start, start, start + DAY, ...sc.params)
     .map((r) => ({ ...r, arrived: !!r.arrived }));
-  const week = get<{ n: number }>(`SELECT COUNT(*) n FROM ${entriesIn(req.user)} WHERE i.channel='walkin' AND i.kind='visit' AND i.at>=? AND ${sc.sql}`, start - 6 * DAY, ...sc.params)!.n;
+  // A week's walk-ins are a handful of rows, so they are found by time for everyone.
+  const week = get<{ n: number }>(`SELECT COUNT(*) n FROM ${entriesIn(req.user, true)} WHERE i.channel='walkin' AND i.kind='visit' AND i.at>=? AND ${sc.sql}`, start - 6 * DAY, ...sc.params)!.n;
   auditOnce(req.ctx, 'walkin.view', 'today', { detail: `${rows.length} walk-ins, ${expected.length} booked visits today` });
   return { rows, expected, week, courses: courseList(), colleges: collegeList() };
 });
