@@ -625,7 +625,8 @@ const NOTE = 'The family asks for the fee in three parts.';
 test('raising, passing up and settling an escalation each reach whoever has that record open, and nobody else', async () => {
   const s = db.get<any>("SELECT id, name FROM students WHERE owner_id='u_c1' AND lost_at IS NULL AND id NOT IN (SELECT student_id FROM escalations) LIMIT 1");
   const streams = { owner: await listen(c1), lead: await listen(lead), manager: await listen(manager), other: await listen(c2) };
-  const heard = async () => { await soon(); return Object.values(streams).map((x) => x.count('interaction', s.id)); };
+  // Events that follow one another inside a second reach a screen together, so each step waits that long.
+  const heard = async () => { await soon(1200); return Object.values(streams).map((x) => x.count('interaction', s.id)); };
   const queues = () => Object.values(streams).map((x) => x.count('queue'));
 
   let raised: any;
@@ -870,13 +871,21 @@ test('the booking page says nothing about a session it could not have handed out
   assert.deepEqual(count(), before);
 });
 
-test('the booking page keeps its limits: six bookings and sixty looks at the times in ten minutes from one address', async () => {
-  const IP = '49.36.20.6';
-  const posts: number[] = [];
-  for (let i = 0; i < 7; i++) posts.push((await call(null, 'POST', '/public/book', { name: 'X', phone: '1' }, IP)).status);
-  assert.deepEqual(posts, [400, 400, 400, 400, 400, 400, 429]);
-  assert.equal((await call(null, 'POST', '/public/book', { name: 'X', phone: '1' }, IP)).json.error, 'slow_down');
-  const looks: number[] = [];
-  for (let i = 0; i < 61; i++) looks.push((await call(null, 'GET', '/public/book/options', undefined, IP)).status);
-  assert.deepEqual([looks.filter((x) => x === 200).length, looks.at(-1)], [60, 429]);
+test('a real office\'s booking page takes six bookings and sixty looks at the times in ten minutes from one address; the demo, shown to a room, takes more', async () => {
+  const post = async (ip: string, change = {}) => { const r = await call(null, 'POST', '/public/book', { name: 'Limit Test', phone: '5550077009', kind: 'visit', consent: true, startAt: 5, ...change }, ip); return r.status; };
+  const { config } = await import('../server/config.ts');
+  config.demo = false;
+  try {
+    const IP = '49.36.20.6';
+    for (let i = 0; i < 9; i++) assert.equal(await post(IP, { phone: '1' }), 400, 'a mistyped number uses up nothing');
+    const posts: number[] = [];
+    for (let i = 0; i < 7; i++) posts.push(await post(IP));
+    assert.deepEqual(posts, [409, 409, 409, 409, 409, 409, 429]);
+    const looks: number[] = [];
+    for (let i = 0; i < 61; i++) looks.push((await call(null, 'GET', '/public/book/options', undefined, IP)).status);
+    assert.deepEqual([looks.filter((x) => x === 200).length, looks.at(-1)], [60, 429]);
+  } finally { config.demo = true; }
+  const room: number[] = [];
+  for (let i = 0; i < 20; i++) room.push(await post('49.36.20.7'));
+  assert.ok(room.every((x) => x === 409), 'the twentieth visitor on one network is not turned away');
 });

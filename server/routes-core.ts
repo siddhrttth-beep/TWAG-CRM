@@ -415,7 +415,7 @@ on('PATCH', '/api/walkins/visits/:id', (req) => {
     if (course !== (s.course || '')) (set.course = course || null, changed.push('course'));
     const college = typeof b.college === 'string' ? knownCollege(typed(b.college, 60, 'college')) : (s.college || '');
     if (college !== (s.college || '')) (set.college = college || null, changed.push('college'));
-    if (sent('phone')) rateLimit(`create:${req.user.id}`, 30, 10 * 60_000); // the same ceiling as new entries, so a correction cannot be used to test numbers
+    if (sent('phone')) rateLimit(`create:${viewerKey(req.ctx)}`, 30, 10 * 60_000); // the same ceiling as new entries, so a correction cannot be used to test numbers
     const phone = mobile(b.phone);
     if (phone) {
       const other = get<{ id: string }>('SELECT id FROM students WHERE phone_idx=?', blind(phone));
@@ -480,7 +480,7 @@ on('POST', '/api/students', (req) => {
   const purpose = redact(typed(b.purpose, 500, 'purpose')) || 'Visited the campus';
   const channels = consentFor(b.channels, ['call', 'whatsapp', 'sms', 'email']);
   return single(req, () => {
-    rateLimit(`create:${req.user.id}`, 30, 10 * 60_000);
+    rateLimit(`create:${viewerKey(req.ctx)}`, 30, 10 * 60_000);
     const match = findByContact(phone, email);
     const visit = (studentId: string, body: string) => addInteraction({ studentId, channel: 'walkin', direction: 'in', kind: 'visit', body, status: 'completed', actorId: req.user.id, quiet: true });
     if (match && !canSee(req.user, match)) {

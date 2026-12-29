@@ -8,7 +8,7 @@ import { blind, hashPassword, newId, normEmail, normPhone, sha256, token } from 
 import { all, get, run, setSetting, setting, tx } from './db.ts';
 import { channelHealth } from './gateway.ts';
 import { on } from './http.ts';
-import { clientIp, officeCidrs } from './net.ts';
+import { clientIp, clientKey, officeCidrs } from './net.ts';
 import { once } from './once.ts';
 import { rateLimit, resumeUser } from './policy.ts';
 import { DAY, dayStart } from './routes-core.ts';
@@ -334,8 +334,9 @@ function openSlots(now = Date.now(), kept = officeHours(now)) {
 }
 
 // `zone` names the office's time zone, so the page can show every day and time as the office reads them.
+// The public demo is shown to a roomful of people on one address, so there, and only there, an address may do more.
 on('GET', '/public/book/options', { gate: 'public' }, (req) => {
-  rateLimit(`bookopt:${clientIp(req.node)}`, 60, 10 * 60_000);
+  rateLimit(`bookopt:${clientKey(clientIp(req.node))}`, config.demo ? 600 : 60, 10 * 60_000);
   return { courses: courseList(), colleges: collegeList(), days: openSlots(), zone: config.zone };
 });
 
@@ -343,7 +344,6 @@ on('GET', '/public/book/options', { gate: 'public' }, (req) => {
 const whole = (v: unknown) => (typeof v === 'number' ? v : typeof v === 'string' && /^\d{1,16}$/.test(v) ? Number(v) : NaN);
 
 on('POST', '/public/book', { gate: 'public' }, (req) => {
-  rateLimit(`book:${clientIp(req.node)}`, 6, 10 * 60_000);
   const b = req.body;
   const name = str(b.name, 60);
   const given = str(b.phone, 20);
@@ -354,6 +354,8 @@ on('POST', '/public/book', { gate: 'public' }, (req) => {
   if (phone.length !== 10) throw new HttpError(400, 'bad_phone');
   if (!b.consent) throw new HttpError(400, 'consent_required');
   if (!Number.isSafeInteger(startAt)) throw new HttpError(400, 'bad_time');
+  // Counted once the form is in order, so a mistyped number does not use up a booking.
+  rateLimit(`book:${clientKey(clientIp(req.node))}`, config.demo ? 60 : 6, 10 * 60_000);
   return once(clientIp(req.node), `POST /public/book ${blind(phone)} ${startAt}`, b.once, () => tx(() => {
     let s = findByContact(phone);
     const now = Date.now();

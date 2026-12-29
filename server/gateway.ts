@@ -8,7 +8,7 @@ import { autoAssign } from './allocate.ts';
 import { maskEmail, maskPhone, newId, redact, seal, token, unseal } from './crypto.ts';
 import { all, get, run, setSetting, setting } from './db.ts';
 import { publish, tellVisitor } from './sse.ts';
-import { tellStudent, addInteraction, createStudent, findByContact } from './students.ts';
+import { tellStudent, addInteraction, canSee, createStudent, findByContact } from './students.ts';
 import { HttpError, type Channel, type Ctx, type Student } from './types.ts';
 
 export type Inbound =
@@ -30,6 +30,13 @@ type Adapter = {
 };
 
 const env = (k: string) => process.env[k] || '';
+
+// A webhook body is whatever was posted to it. An adapter takes text, numbers and lists out of it and nothing else: a
+// field of any other shape counts as missing, so a malformed body is ignored instead of failing halfway through.
+const txt = (v: unknown): string | undefined => (typeof v === 'string' ? v : typeof v === 'number' && Number.isFinite(v) ? String(v) : undefined);
+const num = (v: unknown): number => (typeof v === 'number' || typeof v === 'string' ? Number(v) : NaN);
+const list = (v: unknown): any[] => (Array.isArray(v) ? v : []);
+const count = (v: unknown): number => (Number.isFinite(num(v)) ? num(v) : 0);
 
 // ── Provider keys ────────────────────────────────────────────────────────────────────────────────────────────────
 // A manager pastes a provider's keys in Settings › Setup. They are kept sealed (AES-256-GCM) in the database, used only
@@ -60,18 +67,23 @@ export const CONNECT: Record<string, { provider: string; where: string; fields: 
 };
 let keyCache: Record<string, Record<string, string>> | null = null;
 const storedKeys = () => (keyCache ??= (() => { try { const v = setting('channel_keys'); return v ? JSON.parse(unseal(v)) : {}; } catch { return {}; } })());
+/** A channel that can be connected. The name arrives in a request, so only the list's own entries count: `constructor` is not a channel. */
+const connectable = (channel: string) => (Object.hasOwn(CONNECT, channel) ? CONNECT[channel] : undefined);
 /** One value for a channel: what the manager saved, or else the environment variable of the same meaning. */
-export const cred = (channel: string, key: string) => storedKeys()[channel]?.[key] || env(CONNECT[channel]?.fields.find((f) => f.key === key)?.env || '');
+export const cred = (channel: string, key: string) => {
+  const field = connectable(channel)?.fields.find((f) => f.key === key);
+  return field ? storedKeys()[channel]?.[key] || env(field.env) : '';
+};
 const hasKeys = (channel: string) => CONNECT[channel].fields.every((f) => f.optional || !!cred(channel, f.key));
 /** What a browser may know: which fields are filled, plain values as they are, secrets as their last four characters. */
 export function connectionOf(channel: string) {
-  const c = CONNECT[channel];
+  const c = connectable(channel);
   if (!c) return null;
   return { provider: c.provider, where: c.where, connected: hasKeys(channel), fields: c.fields.map((f) => { const v = cred(channel, f.key); return { key: f.key, label: f.label, secret: !!f.secret, optional: !!f.optional, hint: f.hint || '', set: !!v, shown: !v ? '' : f.secret ? `••••${v.slice(-4)}` : v }; }) };
 }
 /** Saves a channel's keys. A field left blank keeps the value already saved, so one key can be replaced on its own. */
 export function connectChannel(channel: string, values: Record<string, unknown>) {
-  const c = CONNECT[channel];
+  const c = connectable(channel);
   if (!c) throw new HttpError(400, 'cannot_connect_channel');
   const next = { ...storedKeys() };
   const mine = { ...(next[channel] || {}) };
@@ -86,7 +98,7 @@ export function connectChannel(channel: string, values: Record<string, unknown>)
   keyCache = null;
 }
 export function disconnectChannel(channel: string) {
-  if (!CONNECT[channel]) throw new HttpError(400, 'cannot_connect_channel');
+  if (!connectable(channel)) throw new HttpError(400, 'cannot_connect_channel');
   const next = { ...storedKeys() };
   delete next[channel];
   setSetting('channel_keys', seal(JSON.stringify(next)));
@@ -108,13 +120,18 @@ export const adapters: Record<Channel, Adapter> = {
     label: 'WhatsApp', provider: 'WhatsApp Cloud API (Meta)', source: 'WhatsApp',
     parse(p) {
       const out: Inbound[] = [];
-      for (const entry of p?.entry || []) for (const change of entry.changes || []) {
-        const v = change.value || {};
-        const names = new Map<string, string>((v.contacts || []).map((c: any) => [c.wa_id, c.profile?.name]));
-        for (const m of v.messages || []) {
-          out.push({ type: 'event', phone: m.from, name: names.get(m.from), kind: 'message', body: m.text?.body ?? `[${m.type}]`, ref: m.id, at: Number(m.timestamp) * 1000 || undefined });
+      for (const entry of list(p?.entry)) for (const change of list(entry?.changes)) {
+        const v = change?.value || {};
+        const names = new Map(list(v.contacts).map((c): [string | undefined, string | undefined] => [txt(c?.wa_id), txt(c?.profile?.name)]));
+        for (const m of list(v.messages)) {
+          const from = txt(m?.from);
+          out.push({ type: 'event', phone: from, name: from && names.get(from), kind: 'message', body: txt(m?.text?.body) ?? `[${txt(m?.type) || 'message'}]`, ref: txt(m?.id), at: Math.round(num(m?.timestamp) * 1000) });
         }
-        for (const s of v.statuses || []) out.push({ type: 'status', ref: s.id, status: s.status });
+        for (const s of list(v.statuses)) {
+          const ref = txt(s?.id);
+          const status = txt(s?.status);
+          if (ref && status) out.push({ type: 'status', ref, status: status.slice(0, 20) });
+        }
       }
       return out;
     },
@@ -135,7 +152,7 @@ export const adapters: Record<Channel, Adapter> = {
   sms: {
     label: 'SMS', provider: 'SMS gateway (Twilio-style fields)', source: 'SMS',
     live: () => hasKeys('sms'),
-    parse: (p) => (p?.Body ? [{ type: 'event', phone: p.From, kind: 'message', body: String(p.Body), ref: p.MessageSid }] : []),
+    parse: (p) => (txt(p?.Body) ? [{ type: 'event', phone: txt(p.From), kind: 'message', body: txt(p.Body)!, ref: txt(p.MessageSid) }] : []),
     build: (to, msg) => ({ url: 'https://sms-provider.example/messages', payload: { To: `+91${to.phone}`, From: env('SMS_SENDER') || 'EDUCRM', Body: msg.body } }),
     sample: (w, text) => ({ MessageSid: `SM${token().slice(0, 16)}`, From: `+91${w.phone}`, To: '+911140000000', Body: text }),
   },
@@ -143,10 +160,10 @@ export const adapters: Record<Channel, Adapter> = {
     label: 'Calls', provider: 'Cloud telephony (Exotel-style fields)', source: 'Phone call',
     live: () => hasKeys('call'),
     parse(p) {
-      if (!p?.CallSid) return [];
+      const ref = txt(p?.CallSid);
+      if (!ref) return [];
       const done = p.CallType === 'completed';
-      const secs = Number(p.DialCallDuration || 0);
-      return [{ type: 'event', phone: p.CallFrom, kind: 'call', body: '', status: done ? 'completed' : 'missed', meta: { durationSec: secs }, ref: p.CallSid }];
+      return [{ type: 'event', phone: txt(p.CallFrom), kind: 'call', body: '', status: done ? 'completed' : 'missed', meta: { durationSec: count(p.DialCallDuration) }, ref }];
     },
     // Click-to-call: the provider rings the counsellor's desk phone, then the student. The browser never receives the number.
     build: (to) => ({ url: 'https://telephony-provider.example/calls/connect', payload: { From: env('DESK_NUMBER') || '{counsellor-desk-line}', To: `0${to.phone}`, CallerId: env('CALLER_ID') || '{virtual-number}' } }),
@@ -156,29 +173,31 @@ export const adapters: Record<Channel, Adapter> = {
     label: 'Email', provider: 'Inbound email webhook (SendGrid-style fields)', source: 'Email',
     live: () => hasKeys('email'),
     parse(p) {
-      if (!p?.from) return [];
-      const m = String(p.from).match(/^(.*?)<([^>]+)>\s*$/);
-      const body = p.subject ? `${p.subject}\n\n${p.text || ''}` : String(p.text || '');
-      return [{ type: 'event', email: (m ? m[2] : p.from).trim(), name: m?.[1].trim().replace(/^"|"$/g, '') || undefined, kind: 'message', body: body.trim(), meta: { subject: p.subject ? redact(String(p.subject).slice(0, 200)) : undefined }, ref: p['Message-Id'] || p.message_id || undefined }];
+      const from = txt(p?.from);
+      if (!from) return [];
+      const m = from.match(/^(.*?)<([^>]+)>\s*$/);
+      const subject = txt(p.subject);
+      const body = subject ? `${subject}\n\n${txt(p.text) || ''}` : txt(p.text) || '';
+      return [{ type: 'event', email: (m ? m[2] : from).trim(), name: m?.[1].trim().replace(/^"|"$/g, '') || undefined, kind: 'message', body: body.trim(), meta: { subject: subject ? redact(subject.slice(0, 200)) : undefined }, ref: txt(p['Message-Id']) || txt(p.message_id) }];
     },
     build: (to, msg) => ({ url: 'https://email-provider.example/send', payload: { to: to.email, from: env('MAIL_FROM') || 'admissions@college.example', subject: msg.subject || 'From the admissions office', text: msg.body } }),
     sample: (w, text) => ({ from: `${w.name} <${w.email}>`, to: 'admissions@college.example', subject: 'Admission enquiry', text }),
   },
   chat: {
     label: 'Web chat', provider: 'Built in', source: 'Web chat',
-    parse: (p) => (p?.text ? [{ type: 'event', studentId: p.studentId, phone: p.phone, name: p.name, course: p.course, kind: 'message', body: String(p.text) }] : []),
+    parse: (p) => (txt(p?.text) ? [{ type: 'event', studentId: txt(p.studentId), phone: txt(p.phone), name: txt(p.name), course: txt(p.course), kind: 'message', body: txt(p.text)! }] : []),
     live: () => true,
     sample: (w, text) => ({ studentId: w.studentId, name: w.name, phone: w.phone, text }),
   },
   video: {
     label: 'Video', provider: 'Jitsi Meet (open source)', source: 'Video session',
-    parse: (p) => (p?.studentId ? [{ type: 'event', studentId: p.studentId, kind: 'session', body: p.notes || 'Video session', status: 'completed', meta: { minutes: Number(p.minutes || 0), room: p.room } }] : []),
+    parse: (p) => (txt(p?.studentId) ? [{ type: 'event', studentId: txt(p.studentId), kind: 'session', body: txt(p.notes) || 'Video session', status: 'completed', meta: { minutes: count(p.minutes), room: txt(p.room) } }] : []),
     live: () => true,
     sample: (w) => ({ studentId: w.studentId, room: `educrm-${token().slice(0, 10)}`, minutes: 25, notes: 'Joined from the link. Walked through the curriculum and fees.' }),
   },
   walkin: {
     label: 'Walk-ins', provider: 'Walk-in form', source: 'Walk-in',
-    parse: (p) => (p?.name || p?.studentId ? [{ type: 'event', studentId: p.studentId, phone: p.phone, email: p.email, name: p.name, course: p.course, kind: 'visit', body: p.purpose || 'Visited the campus', status: 'completed', meta: { minutes: Number(p.minutes || 0) } }] : []),
+    parse: (p) => (txt(p?.name) || txt(p?.studentId) ? [{ type: 'event', studentId: txt(p.studentId), phone: txt(p.phone), email: txt(p.email), name: txt(p.name), course: txt(p.course), kind: 'visit', body: txt(p.purpose) || 'Visited the campus', status: 'completed', meta: { minutes: count(p.minutes) } }] : []),
     live: () => true,
     sample: (w) => ({ studentId: w.studentId, name: w.name, phone: w.phone, course: 'BBA', purpose: 'Came to reception to ask about hostel fees.', minutes: 20 }),
   },
@@ -191,7 +210,7 @@ export type Extra = { id: string; label: string; provider: string };
 export const extraChannels = (): Extra[] => { try { return JSON.parse(setting('extra_channels', '[]')) as Extra[]; } catch { return []; } };
 const custom = (x: Extra): Adapter => ({
   label: x.label, provider: x.provider || 'Webhook', source: x.label,
-  parse: (p) => (p?.text || p?.body ? [{ type: 'event', phone: p.phone || p.from, email: p.email, name: p.name, kind: 'message', body: String(p.text || p.body).slice(0, 2000), ref: p.id ? String(p.id) : undefined }] : []),
+  parse: (p) => (txt(p?.text) || txt(p?.body) ? [{ type: 'event', phone: txt(p.phone) || txt(p.from), email: txt(p.email), name: txt(p.name), kind: 'message', body: (txt(p.text) || txt(p.body))!.slice(0, 2000), ref: txt(p.id) || undefined }] : []),
   sample: (w, text) => ({ id: `msg_${token().slice(0, 12)}`, from: w.phone, name: w.name, text }),
 });
 export function adapterFor(channel: string): Adapter | undefined {
@@ -202,18 +221,33 @@ export function adapterFor(channel: string): Adapter | undefined {
 
 export const channelMode = (c: Channel) => (adapters[c].live?.() ? 'live' : 'simulated');
 
+const MONTH = 30 * 86_400_000;
+/**
+ * When a provider says a message was sent. Its word is taken for a whole number of milliseconds inside the last month
+ * and not ahead of this clock. Anything else (missing, mistyped or made up) is not believed and the message is filed
+ * under now, so one odd timestamp cannot put a line years out of place or store a number the database cannot read back.
+ */
+const sentAt = (t: unknown) => (typeof t === 'number' && Number.isSafeInteger(t) && t <= Date.now() && t > Date.now() - MONTH ? t : undefined);
+
+/** A delivery receipt changes one tick on one timeline. Screens that only list students can tell it from a new message. */
+function tellReceipt(studentId: string) {
+  const s = get<Student>('SELECT * FROM students WHERE id=?', studentId);
+  if (s) publish('interaction', { studentId, receipt: true }, (u) => canSee(u, s));
+}
+
 /** Inbound: provider webhook or simulator → normalise → find or create the student → one timeline. */
 export function receive(name: string, payload: unknown): { studentId: string; created: boolean }[] {
   const a = adapterFor(name);
   const channel = name as Channel;
   if (!a) throw new HttpError(404, 'unknown_channel');
   const out: { studentId: string; created: boolean }[] = [];
+  const touched: Student[] = [];
   for (const item of a.parse(payload)) {
     if (item.type === 'status') {
       const i = get<{ student_id: string }>('SELECT student_id FROM interactions WHERE provider_ref=?', item.ref);
       if (i) {
         run('UPDATE interactions SET status=? WHERE provider_ref=?', item.status, item.ref);
-        tellStudent(i.student_id);
+        tellReceipt(i.student_id);
       }
       continue;
     }
@@ -224,11 +258,14 @@ export function receive(name: string, payload: unknown): { studentId: string; cr
     if (!s) {
       s = createStudent({ name: item.name || 'New enquiry', phone: item.phone, email: item.email, course: item.course, source: a.source, consentChannels: [channel] });
       autoAssign(s);
+      s = get<Student>('SELECT * FROM students WHERE id=?', s.id)!; // as it is now, with the counsellor it was just given
     }
-    addInteraction({ studentId: s.id, channel, direction: 'in', kind: item.kind, body: item.body, status: item.status, meta: item.meta, ref: item.ref, at: item.at && item.at <= Date.now() ? item.at : undefined });
+    addInteraction({ studentId: s.id, channel, direction: 'in', kind: item.kind, body: item.body, status: item.status, meta: item.meta, ref: item.ref, at: sentAt(item.at) });
     out.push({ studentId: s.id, created });
+    touched.push(s);
   }
-  if (out.length) publish('queue', {});
+  // The lists that changed belong to the people who may open these students; nobody else's screen needs to reload.
+  if (touched.length) publish('queue', {}, (u) => touched.some((s) => canSee(u, s)));
   return out;
 }
 
@@ -248,15 +285,47 @@ export function send(ctx: Ctx, s: Student, channel: Channel, body: string, subje
   const to = { phone: s.phone_enc ? unseal(s.phone_enc) : undefined, email: s.email_enc ? unseal(s.email_enc) : undefined };
   if (channel === 'email' ? !to.email : channel !== 'chat' && !to.phone) throw new HttpError(409, 'no_address');
   const ref = `out_${token().slice(0, 18)}`;
-  const id = addInteraction({ studentId: s.id, channel, direction: 'out', kind: 'message', body: text, status: 'sent', actorId: ctx.user?.id, ref, meta: subject ? { subject } : {} });
+  const at = Date.now();
+  // A chat reply is "waiting" until the visitor's page has it: there is no provider to hand it to, only that page.
+  let status = channel === 'chat' ? 'waiting' : 'sent';
+  const id = addInteraction({ studentId: s.id, channel, direction: 'out', kind: 'message', body: text, status, actorId: ctx.user?.id, ref, at, meta: subject ? { subject } : {} });
   if (channel === 'chat') {
-    // Only the browser that started this enquiry holds its chat token, so only that browser receives the reply.
+    // Only the browser that started this enquiry holds its chat token, so only that browser receives the reply. It is
+    // marked delivered when that page is open right now. Otherwise it waits on the record, the counsellor is told so,
+    // and the page collects it when the visitor comes back (see chatMissed and chatHistory).
     const chat = get<{ token_hash: string }>('SELECT token_hash FROM chats WHERE student_id=? ORDER BY created_at LIMIT 1', s.id);
-    if (chat) tellVisitor(chat.token_hash, text, Date.now());
+    if (chat && tellVisitor(chat.token_hash, text, at)) {
+      status = 'delivered';
+      run('UPDATE interactions SET status=? WHERE id=?', status, id);
+    }
   }
   else dispatch(channel, id, ref, to, { body: text, subject });
   audit(ctx, 'message.send', { type: 'student', id: s.id, name: s.name, detail: adapters[channel].label });
-  return { id };
+  return { id, status };
+}
+
+// ── The website chat, from the visitor's side ────────────────────────────────────────────────────────────────────
+// A visitor's page may be closed, asleep or on a dropped connection when the counsellor answers. The reply is on the
+// record either way; these three let the page collect what it missed and let the record say whether it has.
+const CHAT_LINES = "student_id=? AND channel='chat' AND kind='message'";
+/** The visitor's own conversation, oldest first: who said it, what, and when. Notes, system lines and every other
+ *  channel stay out, and a number or address the visitor typed comes back masked, as it does everywhere else. */
+export function chatHistory(studentId: string) {
+  const lines = all<{ id: string; direction: string; text: string; at: number }>(`SELECT id, direction, body text, at FROM interactions WHERE ${CHAT_LINES} AND direction IN('in','out') ORDER BY at DESC, rowid DESC LIMIT 200`, studentId).reverse();
+  return {
+    rows: lines.map((m) => ({ direction: m.direction, text: m.direction === 'in' ? redact(m.text || '') : m.text || '', at: m.at })),
+    replies: lines.filter((m) => m.direction === 'out').map((m) => m.id), // for chatReached; never sent to the page
+  };
+}
+/** Replies a page opening its stream has not been shown: those still waiting, and those written after the last one it
+ *  says it received (a reply written to a connection that had already died was never seen). Oldest first and fifty at
+ *  a time; what is left over stays waiting, and the page's history has it. */
+export const chatMissed = (studentId: string, lastSeen: number | null) =>
+  all<{ id: string; text: string; at: number }>(`SELECT id, body text, at FROM interactions WHERE ${CHAT_LINES} AND direction='out' AND (status='waiting' OR at>?) ORDER BY at, rowid LIMIT 50`, studentId, lastSeen ?? Number.MAX_SAFE_INTEGER);
+/** The visitor's page has just been handed these replies, and only these: any other still waits, and still says so. */
+export function chatReached(studentId: string, replies: string[]) {
+  if (!replies.length) return;
+  if (run(`UPDATE interactions SET status='delivered' WHERE ${CHAT_LINES} AND direction='out' AND status='waiting' AND id IN(SELECT value FROM json_each(?))`, studentId, JSON.stringify(replies)).changes) tellReceipt(studentId);
 }
 
 function dispatch(channel: Channel, interactionId: string, ref: string, to: { phone?: string; email?: string }, msg: { body: string; subject?: string }) {
@@ -282,7 +351,7 @@ function setStatus(ref: string, status: string, providerRef?: string) {
   const i = get<{ student_id: string }>('SELECT student_id FROM interactions WHERE provider_ref=?', ref);
   if (!i) return;
   run('UPDATE interactions SET status=?, provider_ref=COALESCE(?,provider_ref) WHERE provider_ref=?', status, providerRef ?? null, ref);
-  tellStudent(i.student_id);
+  tellReceipt(i.student_id);
 }
 
 /** Click-to-call by student id. */
