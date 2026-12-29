@@ -1,6 +1,7 @@
 // Live updates over server-sent events. Events carry ids, never contact details; screens refetch what they are allowed to see.
 import type { ServerResponse } from 'node:http';
 import { get } from './db.ts';
+import { limits } from './limits.ts';
 import type { User } from './types.ts';
 
 type Client = { res: ServerResponse; user: User; deviceId: string | null; sid: string; held: Set<string>; quietUntil: number; timer: NodeJS.Timeout | null };
@@ -11,6 +12,8 @@ const MAX_STREAMS_PER_CHAT = 3;
  *  script cannot pile up sockets on one sign-in. */
 export const MAX_STREAMS_PER_DEVICE = 8;
 export const MAX_STREAMS_PER_USER = 24;
+/** All staff streams together. A guard for the server's memory, far above what an office or a full room opens. */
+export const MAX_STREAMS_IN_ALL = 2000;
 // A reader that has stopped taking data (a phone asleep on a dead link) would otherwise have every later event kept in
 // memory for it. Past this much unsent text the stream is closed; the browser reconnects and reloads when it is back.
 const MAX_UNSENT = 64 * 1024;
@@ -47,13 +50,14 @@ function remove(c: Client, broken = false) {
 }
 /**
  * A stream does not outlive its sign-in. Before anything is sent on it, and every 25 seconds while nothing is, the
- * session it was opened with is looked up again: signing out, a session that has run out or an account that is no
- * longer active ends the stream, even where the route that ended the session did not name it. The same look reads
+ * session it was opened with is looked up again: signing out, a session that has run out or been left idle for longer
+ * than the office allows (the rule every request is held to), or an account that is no longer active ends the stream, even where the route that ended the session did not name it. The same look reads
  * the person's role and team as they are now, so who an event concerns is not decided on what they were an hour ago.
  */
 function signedIn(c: Client): boolean {
   if (!c.sid) return true;
-  const who = get<User>("SELECT u.id,u.name,u.email,u.role,u.team,u.desk,u.courses,u.status,u.presence,u.paused_at FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.id=? AND s.expires_at>? AND u.status='active'", c.sid, Date.now());
+  const now = Date.now();
+  const who = get<User>("SELECT u.id,u.name,u.email,u.role,u.team,u.desk,u.courses,u.status,u.presence,u.paused_at FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.id=? AND s.expires_at>? AND s.last_at>=? AND u.status='active'", c.sid, now, now - limits().idleMinutes * 60_000);
   if (who) c.user = who;
   return !!who;
 }
@@ -78,7 +82,7 @@ export function subscribeStaff(res: ServerResponse, user: User, deviceId: string
     if (c.user.id === user.id) mine++;
     if (deviceId && c.deviceId === deviceId) here++;
   }
-  if (mine >= perUser || here >= MAX_STREAMS_PER_DEVICE) return false;
+  if (mine >= perUser || here >= MAX_STREAMS_PER_DEVICE || staff.size >= MAX_STREAMS_IN_ALL) return false;
   if (!open(res)) return true;
   const c: Client = { res, user, deviceId, sid, held: new Set(), quietUntil: 0, timer: null };
   staff.add(c);
@@ -118,20 +122,22 @@ export function endStreams() {
 }
 
 /**
- * A visitor's stream belongs to one chat token. Returns false when that chat already has as many streams as it may.
- * `missed` is what this page has not been shown yet; it is written to this stream alone, before anything live.
+ * A visitor's stream belongs to one chat token. `missed` is what this page has not been shown yet; it is written to
+ * this stream alone, before anything live. Returns how many of those were written, from the first: 0 when the
+ * connection had already gone, null when that chat has as many streams as it may.
  */
-export function subscribeVisitor(res: ServerResponse, chat: string, missed: { text: string; at: number }[] = []): boolean {
+export function subscribeVisitor(res: ServerResponse, chat: string, missed: { text: string; at: number }[] = []): number | null {
   const set = visitors.get(chat) || new Set<ServerResponse>();
-  if (set.size >= MAX_STREAMS_PER_CHAT) return false;
-  if (!open(res)) return true;
-  for (const m of missed) write(res, frame('reply', { text: m.text, at: m.at }, m.at));
+  if (set.size >= MAX_STREAMS_PER_CHAT) return null;
+  if (!open(res)) return 0;
+  let written = 0;
+  while (written < missed.length && write(res, frame('reply', { text: missed[written].text, at: missed[written].at }, missed[written].at))) written++;
   set.add(res);
   visitors.set(chat, set);
   const gone = () => { set.delete(res); if (!set.size && visitors.get(chat) === set) visitors.delete(chat); };
   res.on('close', gone);
   res.on('error', gone);
-  return true;
+  return written;
 }
 /**
  * A counsellor's reply goes to the streams of one chat token: the one that opened the enquiry. No other visitor hears

@@ -310,16 +310,22 @@ export function send(ctx: Ctx, s: Student, channel: Channel, body: string, subje
 const CHAT_LINES = "student_id=? AND channel='chat' AND kind='message'";
 /** The visitor's own conversation, oldest first: who said it, what, and when. Notes, system lines and every other
  *  channel stay out, and a number or address the visitor typed comes back masked, as it does everywhere else. */
-export const chatHistory = (studentId: string) =>
-  all<{ direction: string; text: string; at: number }>(`SELECT direction, body text, at FROM interactions WHERE ${CHAT_LINES} AND direction IN('in','out') ORDER BY at DESC, rowid DESC LIMIT 200`, studentId)
-    .reverse().map((m) => ({ direction: m.direction, text: m.direction === 'in' ? redact(m.text || '') : m.text || '', at: m.at }));
+export function chatHistory(studentId: string) {
+  const lines = all<{ id: string; direction: string; text: string; at: number }>(`SELECT id, direction, body text, at FROM interactions WHERE ${CHAT_LINES} AND direction IN('in','out') ORDER BY at DESC, rowid DESC LIMIT 200`, studentId).reverse();
+  return {
+    rows: lines.map((m) => ({ direction: m.direction, text: m.direction === 'in' ? redact(m.text || '') : m.text || '', at: m.at })),
+    replies: lines.filter((m) => m.direction === 'out').map((m) => m.id), // for chatReached; never sent to the page
+  };
+}
 /** Replies a page opening its stream has not been shown: those still waiting, and those written after the last one it
- *  says it received (a reply written to a connection that had already died was never seen). */
+ *  says it received (a reply written to a connection that had already died was never seen). Oldest first and fifty at
+ *  a time; what is left over stays waiting, and the page's history has it. */
 export const chatMissed = (studentId: string, lastSeen: number | null) =>
-  all<{ text: string; at: number }>(`SELECT body text, at FROM interactions WHERE ${CHAT_LINES} AND direction='out' AND (status='waiting' OR at>?) ORDER BY at, rowid LIMIT 50`, studentId, lastSeen ?? Number.MAX_SAFE_INTEGER);
-/** The visitor's page has just been handed everything on the conversation: nothing is waiting for it any more. */
-export function chatReached(studentId: string) {
-  if (run(`UPDATE interactions SET status='delivered' WHERE ${CHAT_LINES} AND direction='out' AND status='waiting'`, studentId).changes) tellReceipt(studentId);
+  all<{ id: string; text: string; at: number }>(`SELECT id, body text, at FROM interactions WHERE ${CHAT_LINES} AND direction='out' AND (status='waiting' OR at>?) ORDER BY at, rowid LIMIT 50`, studentId, lastSeen ?? Number.MAX_SAFE_INTEGER);
+/** The visitor's page has just been handed these replies, and only these: any other still waits, and still says so. */
+export function chatReached(studentId: string, replies: string[]) {
+  if (!replies.length) return;
+  if (run(`UPDATE interactions SET status='delivered' WHERE ${CHAT_LINES} AND direction='out' AND status='waiting' AND id IN(SELECT value FROM json_each(?))`, studentId, JSON.stringify(replies)).changes) tellReceipt(studentId);
 }
 
 function dispatch(channel: Channel, interactionId: string, ref: string, to: { phone?: string; email?: string }, msg: { body: string; subject?: string }) {

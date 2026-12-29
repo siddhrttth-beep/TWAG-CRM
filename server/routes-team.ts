@@ -1,6 +1,6 @@
 // Pipeline, calendar, team view, access log, security settings, the channel gateway and the public website chat.
 import { audit, verifyChain } from './audit.ts';
-import { assign, assignable, assignWaiting, candidates, suggest } from './allocate.ts';
+import { assign, assignable, assignWaiting, autoAssign, candidates, suggest } from './allocate.ts';
 import { config } from './config.ts';
 import { newId, redactDeep, sameSecret, sha256, token, unseal } from './crypto.ts';
 import { all, get, run, setSetting, setting } from './db.ts';
@@ -14,9 +14,8 @@ import { openAlerts, rateLimit, resumeUser } from './policy.ts';
 import { auditOnce, DAY, dayStart, load } from './routes-core.ts';
 import { STAFF } from './seed.ts';
 import { dropDevice, MAX_STREAMS_PER_USER, publish, subscribeStaff, subscribeVisitor } from './sse.ts';
-import { autoAssign } from './allocate.ts';
 import { addInteraction, canSee, createStudent, findByContact, findStudent, row, scope } from './students.ts';
-import { CHANNELS, HttpError, RANK, seesAll, STAGES, type Channel, type Student, type User } from './types.ts';
+import { HttpError, RANK, seesAll, STAGES, type Student, type User } from './types.ts';
 
 const str = (v: unknown, max = 200) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 /** A number a browser sent. Anything that is not a number or a string is not a number, whatever it could be turned into. */
@@ -30,7 +29,6 @@ const ADMINS = ['manager'] as const;
 const SAMPLE_LOGINS = new Set(['manager', 'lead', 'counsellor'].map((r) => `${r}@educrm.test`));
 const sharedLogin = (u: User) => config.demo && SAMPLE_LOGINS.has(u.email) && STAFF.some((s) => s[0] === u.id);
 const allowanceOf = (req: Req) => (sharedLogin(req.user) && req.ctx.device ? `${req.user.id}|${req.ctx.device.id}` : req.user.id);
-const MAX_STREAMS_SHARED_LOGIN = 300;
 
 /** Tells the screens of everyone who may open this student that a list they are on has changed. Nobody else is woken. */
 const tellQueue = (...students: Student[]) => publish('queue', {}, (u) => students.some((s) => canSee(u, s)));
@@ -463,9 +461,11 @@ on('POST', '/api/simulate/:channel', (req) => {
   if (!config.demo && RANK[req.user.role] < RANK.manager) throw new HttpError(403, 'forbidden');
   // Every test message makes a student, timeline lines and a log entry. Someone trying the channels sends a handful;
   // a loop sending thousands would fill every queue and slow every list for the whole office. So it is counted per
-  // person (per browser on the demo's shared sign-ins), with one ceiling for everybody on top.
+  // person (per browser on the demo's shared sign-ins): a burst, and a share of ten minutes that no single person can
+  // go past. The ceiling for everybody sits far above a roomful of people trying it, and counts only made-up leads.
   rateLimit(`sim:${allowanceOf(req)}`, 30, 60_000);
-  rateLimit('sim:all', 300, 10 * 60_000);
+  rateLimit(`sim10:${allowanceOf(req)}`, 60, 10 * 60_000);
+  if (!req.body.studentId) rateLimit('sim:all', 1500, 10 * 60_000);
   const channel = req.params.channel;
   const adapter = adapterFor(channel);
   if (!adapter) throw new HttpError(404, 'unknown_channel');
@@ -490,8 +490,9 @@ on('POST', '/api/simulate/:channel', (req) => {
 
 on('GET', '/api/events', (req: Req) => {
   // One tab holds one stream. A browser or a person already holding as many as allowed is asked to wait: the page
-  // keeps retrying by itself and gets its stream when another tab closes.
-  const perUser = sharedLogin(req.user) ? MAX_STREAMS_SHARED_LOGIN : MAX_STREAMS_PER_USER;
+  // keeps retrying by itself and gets its stream when another tab closes. A sample sign-in is a roomful of people, so
+  // it has no limit per person, or one visitor could take the live updates of everyone else on it.
+  const perUser = sharedLogin(req.user) ? Infinity : MAX_STREAMS_PER_USER;
   if (!subscribeStaff(req.res, req.user, req.ctx.device?.id ?? null, req.sid, perUser)) throw new HttpError(429, 'slow_down');
   return STREAM;
 });
@@ -505,9 +506,6 @@ on('GET', '/public/time', { gate: 'public' }, () => { get('SELECT 1'); return { 
 // It can only add an enquiry and read replies to its own conversation.
 on('POST', '/public/chat/start', { gate: 'public' }, (req) => {
   const ip = clientIp(req.node);
-  // One address may start a dozen chats in ten minutes. The public demo is shown to a roomful of people who all come
-  // from one address, so there, and only there, the allowance is wider; the ceiling across all addresses is the same.
-  rateLimit(`chat:${ip}`, config.demo ? 60 : 12, 10 * 60_000);
   const name = str(req.body.name, 60);
   const given = str(req.body.phone, 20).replace(/\D/g, '');
   const phone = given.slice(-10);
@@ -515,6 +513,10 @@ on('POST', '/public/chat/start', { gate: 'public' }, (req) => {
   if (name.length < 2 || !given || !text) throw new HttpError(400, 'bad_form');
   if (phone.length !== 10) throw new HttpError(400, 'bad_phone'); // a number was typed, and it is not ten digits: say which field
   if (!req.body.consent) throw new HttpError(400, 'consent_required');
+  // One address may start a dozen chats in ten minutes. The public demo is shown to a roomful of people who all come
+  // from one address, so there, and only there, the allowance is wider; the ceiling across all addresses is the same.
+  // Counted once the form is in order, so a mistyped number does not use up a start.
+  rateLimit(`chat:${ip}`, config.demo ? 60 : 12, 10 * 60_000);
   // A second click on Start, or the form sent again after a slow answer, gets the first chat back and opens nothing
   // new. The repeat must come from the same address with the same form as well as the same key, because what is
   // handed back is the token to that conversation.
@@ -554,8 +556,9 @@ on('GET', '/public/chat/history', { gate: 'public' }, (req) => {
   const id = chatStudent(req.query.get('token'));
   if (!id) throw new HttpError(401, 'chat_ended');
   rateLimit(`chatread:${id}`, 60, 5 * 60_000);
-  const rows = chatHistory(id);
-  chatReached(id); // every reply is in this answer, so none is waiting for the visitor any more
+  if (req.method === 'HEAD') return {}; // the answer to a probe has no body, so nothing in it has reached anyone
+  const { rows, replies } = chatHistory(id);
+  chatReached(id, replies); // these are in this answer, so they no longer wait for the visitor
   return { rows };
 });
 on('GET', '/public/chat/stream', { gate: 'public' }, (req) => {
@@ -565,7 +568,10 @@ on('GET', '/public/chat/stream', { gate: 'public' }, (req) => {
   // waiting because no page was open, are sent first, so a dropped connection or a closed page loses nothing.
   const last = req.node.headers['last-event-id'];
   const seen = typeof last === 'string' && /^\d{1,15}$/.test(last) ? Number(last) : null;
-  if (!subscribeVisitor(req.res, sha256(str(req.query.get('token'), 80)), chatMissed(id, seen))) throw new HttpError(429, 'slow_down'); // three open streams per chat
-  chatReached(id);
+  if (req.method === 'HEAD') return {}; // a probe reads no body: it takes no place and is handed no reply
+  const missed = chatMissed(id, seen);
+  const written = subscribeVisitor(req.res, sha256(str(req.query.get('token'), 80)), missed);
+  if (written === null) throw new HttpError(429, 'slow_down'); // three open streams per chat
+  chatReached(id, missed.slice(0, written).map((m) => m.id));
   return STREAM;
 });

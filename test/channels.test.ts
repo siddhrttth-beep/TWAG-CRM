@@ -183,6 +183,12 @@ test('a live stream ends when its sign-in ends, and follows a change of team', a
   db.run('UPDATE sessions SET expires_at=1 WHERE device_id=?', d.id);
   sse.checkStreams(); // what the 25-second timer runs when nothing is being published
   assert.equal(await within(b.ended), true, 'a session that has run out closes the stream');
+  // A session left idle for longer than the office allows: the next request would be refused, so the stream ends too.
+  assert.equal((await call(d, 'POST', '/api/auth/login', { email: 'sneha@educrm.test', password: cfg.config.demoPassword })).status, 200);
+  const idle = await events(d);
+  db.run('UPDATE sessions SET last_at=? WHERE device_id=?', Date.now() - 61 * 60_000, d.id);
+  sse.checkStreams();
+  assert.equal(await within(idle.ended), true, 'an idle session closes the stream');
   // A team lead moved to another team stops hearing about the old one.
   const l = await events(lead);
   await soon();
@@ -320,6 +326,28 @@ test('a chat reply sent while the visitor is away waits for them, arrives when t
   await soon(150);
   assert.equal(frames(fresh, 'reply').length, 0);
   for (const x of [staff, again, earlier, fresh]) x.stop();
+});
+
+test('a reply is marked delivered only when it was handed over: not by a probe, and not when there were more than one page could be sent', async () => {
+  const started = await open('POST', '/public/chat/start', chatForm({ name: 'Long Absent Visitor', phone: '5550067811' }));
+  const token = started.json.token as string;
+  const s = db.get<any>("SELECT * FROM students WHERE name='Long Absent Visitor'");
+  const waiting = () => db.get<any>("SELECT COUNT(*) n FROM interactions WHERE student_id=? AND channel='chat' AND direction='out' AND status='waiting'", s.id).n;
+  assert.equal((await call(manager, 'POST', `/api/students/${s.id}/send`, { channel: 'chat', body: 'Reply number 0' })).json.status, 'waiting');
+  for (const path of ['history', 'stream']) {
+    const probe = await fetch(`${base}/public/chat/${path}?token=${encodeURIComponent(token)}`, { method: 'HEAD', signal: AbortSignal.timeout(2000) });
+    assert.equal(probe.status, 200, `HEAD ${path} is answered and ends`);
+    assert.equal(waiting(), 1, `HEAD ${path} has shown the visitor nothing`);
+  }
+  assert.equal((await call(manager, 'POST', `/api/students/${s.id}/send`, { channel: 'chat', body: 'Still away?' })).json.status, 'waiting', 'a probe is not an open page');
+  const { addInteraction } = await import('../server/students.ts');
+  for (let i = 2; i < 55; i++) addInteraction({ studentId: s.id, channel: 'chat', direction: 'out', kind: 'message', body: `Reply number ${i}`, status: 'waiting' });
+  const back = await visitorStream(token);
+  assert.equal(await until(() => frames(back, 'reply').length === 50), true);
+  assert.equal(waiting(), 5, 'the five that did not fit still say they are waiting');
+  assert.equal((await open('GET', `/public/chat/history?token=${encodeURIComponent(token)}`)).json.rows.filter((r: any) => r.direction === 'out').length, 55);
+  assert.equal(waiting(), 0, 'the history had them all');
+  back.stop();
 });
 
 test('the chat history is the visitor\'s own conversation and nothing else on the record', async () => {
@@ -650,6 +678,12 @@ test('the channel simulator is counted per person, and per browser for the demo\
     assert.equal((await flood(m1, 31))[30], 429);
     assert.equal((await call(m2, 'POST', '/api/simulate/sms', {})).status, 429, 'a real office counts the person');
   } finally { cfg.config.demo = true; }
+  // Over ten minutes nobody takes more than a share of sixty, and that leaves the others' untouched.
+  const { rateLimit } = await import('../server/policy.ts');
+  const sneha = await desk('sneha@educrm.test');
+  for (let i = 0; i < 59; i++) rateLimit(`sim10:${(await call(sneha, 'GET', '/api/me')).json.id}`, 60, 600_000);
+  assert.deepEqual(await flood(sneha, 2), [200, 429]);
+  assert.equal((await call(rahul, 'POST', '/api/simulate/sms', {})).status, 200);
   // The same test message sent twice with one key makes one lead.
   const once = randomUUID();
   const made = [await call(manager, 'POST', '/api/simulate/whatsapp', { once }), await call(manager, 'POST', '/api/simulate/whatsapp', { once })];
