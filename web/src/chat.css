@@ -1,7 +1,7 @@
 .site{background:var(--surface)}
 .site header{display:flex;align-items:center;gap:12px;min-height:64px;padding:12px 32px;border-bottom:1px solid var(--line);flex-wrap:wrap}
 .site header nav{display:flex;gap:4px}
-.site header nav a{height:32px;padding:0 10px;display:inline-flex;align-items:center;border-radius:8px;font-size:14px;font-weight:500;color:var(--text-2)}
+.site header nav a{height:44px;padding:0 12px;display:inline-flex;align-items:center;border-radius:8px;font-size:14px;font-weight:500;color:var(--text-2)}
 .site header nav a:hover{background:var(--hover)}
 .site header nav a[aria-current="page"]{color:var(--text);background:var(--fill)}
 .site header .sp{flex:1}
@@ -10,24 +10,25 @@
 .site main{max-width:560px;padding:72px 32px}
 .site main h1{font-size:36px;line-height:44px;margin-bottom:16px}
 .site main p{font-size:16px;line-height:26px;color:var(--text-2)}
-.widget{position:fixed;right:24px;bottom:24px;width:min(360px,calc(100vw - 32px));max-height:calc(100vh - 48px);display:flex;flex-direction:column;gap:14px;padding:20px;border-radius:16px;background:var(--surface);box-shadow:0 0 0 1px var(--line),0 24px 60px rgba(20,20,30,.16)}
+.widget{position:fixed;right:24px;bottom:24px;width:min(400px,calc(100vw - 32px));max-height:calc(100vh - 121px);overflow-y:auto;display:flex;flex-direction:column;gap:14px;padding:20px;border-radius:16px;background:var(--surface);box-shadow:0 0 0 1px var(--line),0 24px 60px rgba(20,20,30,.16)}
 .widget h2{font:700 16px/22px var(--display)}
 .widget form{display:flex;flex-direction:column;gap:12px}
 .widget label{display:flex;flex-direction:column;gap:6px;font-size:12px;font-weight:500;color:var(--text-2)}
-.widget input:not([type=checkbox]),.widget textarea{height:36px;padding:0 10px;border:1px solid var(--line-2);border-radius:8px;font:inherit;font-size:14px;color:var(--text);font-weight:400}
-.widget textarea{height:auto;padding:8px 10px;resize:none}
+.widget input:not([type=checkbox]),.widget textarea{height:44px;padding:0 12px;border:1px solid var(--line-2);border-radius:8px;font:inherit;font-size:16px;color:var(--text);font-weight:400;background:var(--surface);width:100%;min-width:0}
+.widget textarea{height:auto;padding:10px 12px;line-height:22px;resize:none}
 .widget .check{flex-direction:row;align-items:flex-start;gap:10px;font-size:13px;font-weight:400}
-.widget .check input{width:16px;height:16px;margin-top:2px;accent-color:var(--text);flex:none}
-.widget .err{font-size:13px;color:var(--coral-ink)}
-.widget .btn{height:36px}
+.widget .check input{width:20px;height:20px;margin-top:0;accent-color:var(--text);flex:none}
 .widget .log{display:flex;flex-direction:column;gap:10px;height:280px;overflow:auto}
 .widget .msg{max-width:84%}
+.widget .bubble{overflow-wrap:anywhere;white-space:pre-wrap}
+.widget .log .sub{margin-top:auto}
 .widget #send{flex-direction:row;gap:8px}
-.widget #send input{flex:1;min-width:0}
+.widget #send input{flex:1;width:auto}
+.widget #send .btn{flex:none}
 
 .site main p+p{margin-top:20px}
 .widget .check span,.book .check span{flex:1}
-.fine{font-size:12px;line-height:17px;color:var(--text-3)}
+.site .fine,.site main .fine{font-size:12px;line-height:17px;color:var(--text-3)}
 .site main.book{max-width:680px;padding:48px 32px 64px;margin:0 auto}
 .book h1{font-size:28px;line-height:36px;margin-bottom:6px}
 .book .lead{margin-bottom:28px}
@@ -36,21 +37,24 @@
 .book legend,.book label{font-size:13px;font-weight:500;color:var(--text-2);padding:0}
 .book legend{margin-bottom:8px}
 .book label{display:flex;flex-direction:column;gap:6px;min-width:0}
-.book input:not([type=checkbox]),.book select{height:40px;padding:0 12px;border:1px solid var(--line-2);border-radius:8px;font:inherit;font-size:15px;font-weight:400;color:var(--text);background:var(--surface);width:100%;min-width:0}
-.book select{-webkit-appearance:none;appearance:none;background-image:linear-gradient(45deg,transparent 50%,var(--text-3) 50%),linear-gradient(135deg,var(--text-3) 50%,transparent 50%);background-position:calc(100% - 17px) 17px,calc(100% - 12px) 17px;background-size:5px 5px;background-repeat:no-repeat;padding-right:32px}
+.book input:not([type=checkbox]),.book select{height:44px;padding:0 12px;border:1px solid var(--line-2);border-radius:8px;font:inherit;font-size:16px;font-weight:400;color:var(--text);background:var(--surface);width:100%;min-width:0}
+.book select{-webkit-appearance:none;appearance:none;background-image:linear-gradient(45deg,transparent 50%,var(--text-3) 50%),linear-gradient(135deg,var(--text-3) 50%,transparent 50%);background-position:calc(100% - 17px) 19px,calc(100% - 12px) 19px;background-size:5px 5px;background-repeat:no-repeat;padding-right:32px}
 .book .pair{display:grid;grid-template-columns:1fr 1fr;gap:14px}
 .book .chips{gap:8px}
-.book .chip{height:36px;padding:0 14px;font-size:14px}
+.book .chip{height:44px;padding:0 14px;font-size:14px}
 .book .chips.slots{display:grid;grid-template-columns:repeat(auto-fill,minmax(92px,1fr))}
 .book .slots .chip{justify-content:center;padding:0;white-space:nowrap;min-width:0}
 .book .check{flex-direction:row;align-items:flex-start;gap:10px;font-size:14px;font-weight:400;line-height:20px;color:var(--text)}
-.book .check input{width:16px;height:16px;margin-top:2px;accent-color:var(--text);flex:none}
-.book .btn{height:40px;padding:0 18px;font-size:15px}
-.book .err{font-size:14px;color:var(--coral-ink)}
+.book .check input{width:20px;height:20px;margin-top:0;accent-color:var(--text);flex:none}
+.book .btn{padding:0 18px;font-size:15px}
+.book .slots+.err{margin-top:8px}
+.book legend+.fine{margin:-4px 0 8px}
 .booked{display:flex;flex-direction:column;align-items:flex-start;gap:12px;padding-top:24px}
 .booked .tick{width:36px;height:36px;border-radius:50%;background:var(--mint-mid);position:relative}
 .booked .tick::after{content:"";position:absolute;left:13px;top:8px;width:8px;height:15px;border:solid #fff;border-width:0 3px 3px 0;transform:rotate(45deg)}
 .booked .when{font:600 18px/26px var(--display);color:var(--text)}
+.booked h1:focus{outline:0}
+.booked .fine{margin-top:-8px}
 @media(max-width:560px){.book .pair{grid-template-columns:1fr}.site header{padding:12px 16px}.site main.book{padding:32px 16px 48px}.site header>span:not(.sp){display:none}}
 .book .chips{display:flex;flex-wrap:wrap}
 .book .chip{display:inline-flex;align-items:center;border-radius:8px;border:1px solid var(--line-2);font-weight:500;color:var(--text-2);background:var(--surface);cursor:pointer}
@@ -75,3 +79,34 @@
 .site .btn.primary:hover{background:#126B33}
 .site input,.site select,.site textarea{border-radius:10px;caret-color:#15803D}
 .site :focus-visible{outline-color:#15803D}
+
+/* What both pages share: a field with its own message under it, the lines that say what is happening, and buttons a
+   thumb can hit. Every button, link and box a visitor presses is at least 44px tall, and text in a box is 16px so a
+   phone does not zoom in on it. */
+.site .btn{height:44px;padding:0 16px;font-size:14px}
+.site .btn:disabled,.site .btn:disabled:hover{opacity:.6;cursor:default}
+.site .btn.primary:disabled:hover{background:#15803D}
+.site .seg{padding:2px;border-radius:10px}
+.site .seg button{height:44px;padding:0 14px;border-radius:8px}
+.site .field{display:flex;flex-direction:column;gap:6px;min-width:0}
+.site .err,.site main .err{font-size:13px;line-height:19px;color:var(--coral-ink)}
+.site .state,.site main .state{font-size:13px;line-height:19px;color:var(--text-2)}
+.site .note{padding:10px 12px;border-radius:10px;background:var(--fill);font-size:13px;line-height:19px;color:var(--text)}
+.site .field [aria-invalid="true"]{border-color:var(--coral-mid)}
+.book>p+div{margin-top:16px}
+.book form p,.book form p+div{margin-top:0}
+.widget #link{font-size:12px;line-height:17px;color:var(--text-3)}
+/* Beside the text on a wide screen, where it stays clear of the header (121px is the header and a 24px gap above and
+   below) and scrolls inside itself if the window is shorter than the form; a laptop window gets a two-line question
+   box so that the whole form fits. Under the text on anything narrower, where a floating box would cover it. */
+@media(min-width:1024px) and (max-height:680px){.widget textarea{height:64px}}
+@media(max-width:1023px){
+  .site main:not(.book){padding:40px 32px 24px}
+  .widget{position:static;width:auto;max-width:560px;max-height:none;overflow:visible;margin:0 32px 48px}
+}
+@media(max-width:560px){
+  .site header nav{order:1;flex-basis:100%}
+  .site main:not(.book){padding:32px 16px 24px}
+  .site main:not(.book) h1{font-size:30px;line-height:38px}
+  .widget{margin:0 16px 32px}
+}
