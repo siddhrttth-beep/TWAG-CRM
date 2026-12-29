@@ -55,7 +55,7 @@ const shot = (p, name, sel) => (sel ? p.locator(sel).first().screenshot({ path: 
 
   // 4 · manager settles it; counsellor gets the decision
   const m = await signIn(b, 'Manager', '203.0.113.33');
-  ok('manager: Team shows a waiting count in the menu', await m.locator('.nav a[data-nav="team"] .n.new').count() === 1);
+  ok('manager: Team shows a waiting count in the menu', await within(async () => await m.locator('.nav a[data-nav="team"] .n.new').count() === 1));
   await m.goto(`${BASE}/#/team`); await m.waitForSelector('.esc-list');
   await m.click('.esc-list button:has-text("Decide")'); await m.fill('.dialog textarea', 'Approved: three parts, the first before 10 January.'); await m.click('.dialog button:has-text("Send decision")'); await m.waitForTimeout(600);
   ok('manager: it moves to settled', /settled by Priya Menon/.test(await m.locator('.esc-list').innerText()));
@@ -94,7 +94,7 @@ const shot = (p, name, sel) => (sel ? p.locator(sel).first().screenshot({ path: 
   await m.locator('.card:has(.rules) button:has-text("Edit"), .card:has(.rules) button[aria-label*="Edit"]').first().click(); await m.waitForSelector('.rules.editing');
   await m.selectOption('#limit-summaryDownload', '1'); await m.fill('#limit-revealSeconds', '15'); await shot(m, 'm-limits-edit', '.card:has(.rules)');
   await m.locator('.card:has(.rules) button:has-text("Save")').click(); await m.waitForTimeout(600);
-  ok('limits: saved', /15/.test(await m.locator('.rules').innerText()) && /On/.test(await m.locator('.rules').innerText()));
+  ok('limits: saved', await within(async () => { const now = await m.locator('.rules:not(.editing)').innerText({ timeout: 500 }); return /15/.test(now) && /On/.test(now); }));
   await m.goto(`${BASE}/#/overview`); await m.waitForSelector('.overview'); ok('overview: the counts-only download appears once switched on', await within(async () => await m.locator('.head button:has-text("Summary")').count() === 1)); await shot(m, 'm-overview');
   // 8 · night mode
   await m.click('.me'); await m.click('[role="menu"] button:has-text("Night mode")'); await m.waitForTimeout(300);
