@@ -1,1 +1,48 @@
 /* Rules for the working screens: Today, Walk-ins, Students, a student's record, Pipeline and the session dialog. */
+
+/* Long unbroken text, such as a pasted link in a note or a name typed without spaces, wraps inside its card instead of
+   pushing the page sideways. */
+.event p,.task,.sys,.closed-note span,.card.esc .card-b,.dialog-h h2,.toast{overflow-wrap:anywhere}
+.id-top>div{min-width:0}
+.id-top h1,.id-top .sub{overflow-wrap:anywhere}
+.closed-note span{min-width:0}
+.props.wrap dd{overflow-wrap:anywhere}
+.slot>span{min-width:0}
+.slot b,.slot small{overflow-wrap:anywhere}
+.results button{min-width:0}
+.results .nm{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.results small{flex:0 1 auto;min-width:0;max-width:45%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.results .pill{flex:none}
+
+/* Something is on its way to the server: what it is about to change is dimmed and cannot be clicked a second time. */
+.tbl[aria-busy="true"] tbody,.results[aria-busy="true"]{opacity:.55}
+.id-row[aria-busy="true"],.deal[aria-busy="true"],.tbl td[aria-busy="true"]{opacity:.55;pointer-events:none}
+
+/* What is wrong with a field, under the field. */
+.field>small.err{font-size:12.5px;line-height:16px}
+.field input[aria-invalid="true"]{border-color:var(--coral-ink)}
+.next-form .err{margin:0}
+.filters .filter-note{align-self:center}
+
+/* Quick search and the student picker: a search that failed says so on one line, with a way to try again. */
+.palette .hint.failed{color:var(--coral-ink)}
+.hint .link,.err .link{display:inline;margin-left:4px}
+
+/* The session dialog: the day has a line of its own, because "Tomorrow, Wed, 30 Dec" does not fit a third of it. */
+.three.when{grid-template-columns:repeat(2,minmax(0,1fr))}
+.three.when>:first-child{grid-column:1/-1}
+
+/* The reply box at its limit. */
+.composer .limit{padding:0 8px 4px;font-size:12px;line-height:16px;color:var(--text-3)}
+.composer .limit.over{color:var(--coral-ink)}
+
+/* Walk-ins on a phone: the time and the name keep the first line, with the pencil beside them; who the visitor is
+   with, or that they are still waiting, goes on a line of its own instead of squeezing the name to a few letters. */
+@media(max-width:560px){
+  .desk .li{grid-template-columns:64px minmax(0,1fr) auto}
+  .desk .li.visit{align-items:start}
+  .desk .li.visit>:nth-child(3){grid-column:2/-1;grid-row:2}
+  .desk .li.visit>:nth-child(4){grid-column:3;grid-row:1}
+  .desk .li.visit>span:empty{display:none}
+  .desk .li small{white-space:normal;overflow-wrap:anywhere}
+}
