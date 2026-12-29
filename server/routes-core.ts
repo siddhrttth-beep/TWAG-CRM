@@ -19,17 +19,33 @@ import { CHANNELS, HttpError, RANK, STAGES, type Channel, type Ctx, type Student
 import { escalationOf } from './escalate.ts';
 import { extraChannels } from './gateway.ts';
 import { unreadMessages, unreadNotices, waitingOnMe } from './routes-work.ts';
+import { checkPasswordAsync, decoyHash } from './crypto.ts';
+import { listReviewerAddress } from './perimeter.ts';
+import { enrolAccepted, enrolRefused, enrolTry, guardListViews, heldUntil, logSearch, signInTry, viewerKey } from './policy.ts';
+import { dropDevice } from './sse.ts';
 const str = (v: unknown, max = 200) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 export const dayStart = (t = Date.now()) => { const d = new Date(t); d.setHours(0, 0, 0, 0); return d.getTime(); };
 export const DAY = 86_400_000;
 
-const seen = new Map<string, number>();
-/** Logs a screen view once per window, so live refreshes of the same screen do not flood the log. */
-export function auditOnce(ctx: Ctx, action: string, key: string, o: AuditOpts = {}, ms = 5 * 60_000) {
-  const k = `${ctx.user?.id}|${action}|${key}`;
-  if ((seen.get(k) || 0) > Date.now() - ms) return;
-  seen.set(k, Date.now());
+const seen = new Map<string, number>(); // newest last
+const SEEN_MAX = 20_000;
+/**
+ * Logs a screen view once per window, so live refreshes of the same screen do not flood the log. Returns true when it
+ * wrote a row. No caller asks for a window longer than the viewing window, so nothing older than that is remembered.
+ */
+export function auditOnce(ctx: Ctx, action: string, key: string, o: AuditOpts = {}, ms = 5 * 60_000): boolean {
+  const k = `${viewerKey(ctx)}|${action}|${key}`;
+  const now = Date.now();
+  if ((seen.get(k) || 0) > now - ms) return false;
+  const old = now - Math.max(config.viewWindowMs, 5 * 60_000);
+  for (const [first, at] of seen) {
+    if (at > old && seen.size < SEEN_MAX) break;
+    seen.delete(first);
+  }
+  seen.delete(k);
+  seen.set(k, now);
   audit(ctx, action, o);
+  return true;
 }
 
 /** Loads a student for the signed-in user, or refuses and logs the attempt. */
@@ -55,9 +71,8 @@ on('GET', '/api/gate', { gate: 'open' }, (req) => {
 
 on('POST', '/api/gate/enrol', { gate: 'open' }, (req) => {
   const ins = req.inspection!;
-  rateLimit(`enrol:${req.ctx.ip}`, 10, 10 * 60_000);
   const label = str(req.body.label, 40) || 'Office device';
-  if (ins.network && ins.device) return { deviceId: ins.ctx.device!.id, label: ins.ctx.device!.label }; // nothing to do
+  if (ins.network && ins.device) return { deviceId: ins.ctx.device!.id, label: ins.ctx.device!.label }; // nothing to do, and nothing to count
   // The key is checked before anything else, so a call that cannot register a device changes nothing at all.
   const jwk = req.body.publicKey;
   let key = '';
@@ -66,23 +81,34 @@ on('POST', '/api/gate/enrol', { gate: 'open' }, (req) => {
     key = JSON.stringify({ kty: 'EC', crv: 'P-256', x: jwk.x, y: jwk.y });
     try { createPublicKey({ key: JSON.parse(key), format: 'jwk' }); } catch { throw new HttpError(400, 'bad_key'); }
   }
-  const code = get<any>('SELECT * FROM enrol_codes WHERE code_hash=?', sha256(str(req.body.code, 40).toUpperCase()));
+  const entered = str(req.body.code, 40).toUpperCase();
+  enrolTry(req.ctx.ip, entered); // an address that has sent too many wrong codes is refused before this one is looked at
+  const code = get<any>('SELECT * FROM enrol_codes WHERE code_hash=?', sha256(entered));
   if (!code || (code.expires_at && code.expires_at < Date.now()) || code.uses_left === 0) {
+    enrolRefused(req.ctx.ip);
     audit(req.ctx, 'device.enrol', { detail: 'Wrong or expired enrolment code', blocked: true, actor: 'Unregistered device' });
     throw new HttpError(403, 'bad_code');
   }
   if (!ins.network && !code.adds_network) {
+    enrolRefused(req.ctx.ip);
     audit(req.ctx, 'device.enrol', { detail: 'Outside the office network', blocked: true, actor: 'Unregistered device' });
     throw new HttpError(403, 'outside_network');
   }
+  enrolAccepted(req.ctx.ip);
   // One transaction: the use is spent, the network is added and the device is registered together, or none of it happens.
   return tx(() => {
     if (code.uses_left != null && !run('UPDATE enrol_codes SET uses_left=uses_left-1 WHERE code_hash=? AND uses_left>0', code.code_hash).changes) throw new HttpError(403, 'bad_code');
     if (!ins.network) {
-      run('INSERT OR IGNORE INTO networks(cidr,label,added_by,added_at) VALUES(?,?,?,?)', networkOf(req.ctx.ip), `Added with code "${code.label}"`, code.created_by, Date.now());
-      forgetCidrs();
+      // On the hosted demo the address joins the short list of reviewer addresses, which empties itself; when that list
+      // is full the device is registered all the same, because a registered device is let in from any address there.
+      let listed = true;
+      if (config.demoRoaming) listed = listReviewerAddress(req.ctx.ip, `Added with code "${code.label}"`);
+      else {
+        run('INSERT OR IGNORE INTO networks(cidr,label,added_by,added_at) VALUES(?,?,?,?)', networkOf(req.ctx.ip), `Added with code "${code.label}"`, code.created_by, Date.now());
+        forgetCidrs();
+      }
       req.ctx.office = true;
-      audit(req.ctx, 'network.add', { detail: `${req.ctx.ip} · code "${code.label}"`, actor: 'Enrolment code' });
+      if (listed) audit(req.ctx, 'network.add', { detail: `${req.ctx.ip} · code "${code.label}"`, actor: 'Enrolment code' });
     }
     if (ins.device) return { deviceId: ins.ctx.device!.id, label: ins.ctx.device!.label };
     const id = newId('dev');
@@ -93,30 +119,40 @@ on('POST', '/api/gate/enrol', { gate: 'open' }, (req) => {
 });
 
 // ── Sign-in ──────────────────────────────────────────────────────────────────────────────────────────────────────
-const DUMMY = hashPassword('not-a-real-password');
+// What a sign-in with an unknown email is checked against. Made from random bytes, so nothing is hashed at start.
+const DECOY = decoyHash();
 const me = (u: any, deviceLabel: string) => ({ id: u.id, name: u.name, email: u.email, role: u.role, team: u.team, desk: u.desk, presence: u.presence, device: deviceLabel, demo: config.demo });
 
-on('POST', '/api/auth/login', { gate: 'device' }, (req) => {
+on('POST', '/api/auth/login', { gate: 'device' }, async (req) => {
   const email = normEmail(str(req.body.email, 120));
-  const key = `${req.ctx.ip}|${email}`;
-  if (!loginAllowed(key)) throw new HttpError(429, 'slow_down');
-  const u = get<any>('SELECT * FROM users WHERE email=?', email);
-  if (u) demoAutoResume(u);
-  const ok = checkPassword(str(req.body.password, 200), u ? u.pass_hash : DUMMY) && !!u;
-  if (!ok) {
-    loginFailed(key);
+  const known = get<{ id: string; pass_hash: string }>('SELECT id, pass_hash FROM users WHERE email=?', email);
+  const attempt = signInTry(req.ctx, email, known);
+  // The hash runs off the main thread, so everyone else is still answered while it works. An unknown email costs the
+  // same hash as a known one.
+  let right: boolean | undefined; // stays undefined when the server was too busy to check it, which is not a failed try
+  try { right = (await checkPasswordAsync(str(req.body.password, 200), known ? known.pass_hash : DECOY)) && !!known; } finally { attempt.checked(right); }
+  if (!right) {
     audit(req.ctx, 'auth.signin', { detail: 'Wrong email or password', blocked: true, actor: email || 'Unknown' });
     throw new HttpError(401, 'bad_credentials');
   }
+  // Read after the check, not before it: the check takes a moment and the account may have been paused meanwhile.
+  const u = get<any>('SELECT * FROM users WHERE id=?', known!.id);
+  if (!u) throw new HttpError(401, 'bad_credentials');
+  demoAutoResume(u);
   if (u.status === 'paused') {
     audit({ ...req.ctx, user: u }, 'auth.signin', { detail: 'Account is paused', blocked: true });
     throw new HttpError(423, 'paused');
+  }
+  const liftsAt = heldUntil(u.id, req.ctx.device!.id);
+  if (liftsAt) {
+    audit({ ...req.ctx, user: u }, 'auth.signin', { detail: 'Account is paused on this device', blocked: true });
+    throw new HttpError(423, 'paused', { liftsAt });
   }
   if (u.status !== 'active') {
     audit({ ...req.ctx, user: u }, 'auth.signin', { detail: 'Account is deactivated', blocked: true });
     throw new HttpError(403, 'deactivated');
   }
-  loginOk(key);
+  attempt.signedIn();
   const t = token();
   const now = Date.now();
   run('INSERT INTO sessions(id,user_id,device_id,created_at,expires_at,last_at) VALUES(?,?,?,?,?,?)', sha256(t), u.id, req.ctx.device!.id, now, now + config.sessionMs, now);
@@ -131,6 +167,7 @@ on('POST', '/api/auth/logout', (req) => {
   run('DELETE FROM sessions WHERE id=?', req.sid);
   req.res.setHeader('Set-Cookie', 'sid=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0');
   audit(req.ctx, 'auth.signout');
+  dropDevice(req.ctx.device!.id); // a browser has one session at a time, so its live streams end with it
 });
 
 on('GET', '/api/me', (req) => {
@@ -255,12 +292,7 @@ on('GET', '/api/students', (req) => {
   if (college) (where.push('(s.college=? OR s.college_advised=?)'), params.push(college, college));
   const w = where.join(' AND ');
 
-  const recent = get<{ n: number }>("SELECT COUNT(*) n FROM audit WHERE actor_id=? AND action IN('students.list','students.search') AND result='allowed' AND at>?", u.id, Date.now() - config.viewWindowMs)!.n;
-  if (recent >= 80) {
-    audit(req.ctx, 'students.list', { detail: `List page ${recent + 1} in 10 minutes`, blocked: true });
-    pauseUser(u, `${u.name}'s account is paused`, `Paged through the student list ${recent + 1} times in 10 minutes.`);
-    throw new HttpError(423, 'paused');
-  }
+  guardListViews(req.ctx);
   const size = limits().pageSize;
   const total = get<{ n: number }>(`SELECT COUNT(*) n FROM students s WHERE ${w}`, ...params)!.n;
   const rows = all<Student>(
@@ -268,8 +300,9 @@ on('GET', '/api/students', (req) => {
       ORDER BY COALESCE(s.last_contact_at, s.created_at) DESC LIMIT ? OFFSET ?`, ...params, size, (page - 1) * size);
   const what = [filter !== 'all' && filter, stage, course, college].filter(Boolean).join(', ');
   // The log records that a search was made, never the number or address that was typed into it.
-  if (q) auditOnce(req.ctx, 'students.search', `${q}|${what}|${page}`, { detail: `"${redact(q)}" · ${total} results` }, 60_000);
-  else auditOnce(req.ctx, 'students.list', `${what}|${page}`, { detail: `Page ${page}${what ? ` · ${what}` : ''} · ${rows.length} rows` }, 60_000);
+  // A page or a term is logged, and counted, once per viewing window: a screen that reloads itself is not paging.
+  if (q) logSearch(req.sid, q, what, page, (action) => auditOnce(req.ctx, action, `${q}|${what}|${page}`, { detail: `"${redact(q)}" · ${total} results` }, config.viewWindowMs));
+  else auditOnce(req.ctx, 'students.list', `${what}|${page}`, { detail: `Page ${page}${what ? ` · ${what}` : ''} · ${rows.length} rows` }, config.viewWindowMs);
   return { total, page, pages: Math.max(1, Math.ceil(total / size)), rows: rows.map(row), courses: courseList(), colleges: collegeList(), assignees: assignable(u) };
 });
 

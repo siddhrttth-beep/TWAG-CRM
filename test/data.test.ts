@@ -555,12 +555,13 @@ test('adding a person, changing one and issuing a password are each one commit, 
   assert.deepEqual([refusedChange.status, refusedChange.json.error], [403, 'rank']);
   assert.equal(db.get<any>('SELECT name FROM users WHERE id=?', first.id).name, 'Divya R. Rao');
   // A value of the wrong kind is left alone, not crashed on.
-  for (const courses of [{ toString: 1 }, 7, null, true]) {
+  for (const courses of [{ length: 1 }, 7, null, true]) {
     const r = await call(manager, 'PATCH', `/api/staff/${first.id}`, { courses });
     assert.deepEqual([r.status, r.json.changed], [200, []]);
   }
   assert.equal(db.get<any>('SELECT courses FROM users WHERE id=?', first.id).courses, '["MBA"]');
-  assert.equal((await call(manager, 'POST', '/api/staff', { name: 'Odd Courses', email: 'odd.courses@educrm.test', role: 'counsellor', courses: { toString: 1 } })).status, 200);
+  assert.equal((await call(manager, 'POST', '/api/staff', { name: 'Odd Courses', email: 'odd.courses@educrm.test', role: 'counsellor', courses: { length: 1 } })).status, 200);
+  assert.deepEqual(await call(manager, 'PATCH', `/api/staff/${first.id}`, { courses: { toString: 1 } }).then((r) => [r.status, r.json.error]), [400, 'bad_json'], 'a key that changes how a value behaves is refused before the route');
 
   // Switched off, then on: the double click on "switch on" shows one temporary password, the one that works.
   const off = await writes(async () => assert.equal((await call(manager, 'PATCH', `/api/staff/${first.id}`, { status: 'off' })).status, 200));
@@ -841,7 +842,7 @@ test('a booking sent twice is one booking; a mistyped number, a time that is not
   assert.deepEqual(await wrong({ phone: '' }), [400, 'bad_form'], 'no number at all is an unfinished form');
   assert.deepEqual(await wrong({ name: 'N' }), [400, 'bad_form']);
   assert.deepEqual(await wrong({ consent: false }), [400, 'consent_required']);
-  for (const t of [1e17, 9007199254740993, startAt + 0.5, 'tomorrow', '', null, { toString: 1 }, [startAt]]) assert.deepEqual(await wrong({ startAt: t }), [400, 'bad_time'], JSON.stringify(t));
+  for (const t of [1e17, 9007199254740993, startAt + 0.5, 'tomorrow', '', null, { length: 1 }, [startAt]]) assert.deepEqual(await wrong({ startAt: t }), [400, 'bad_time'], JSON.stringify(t));
   for (const t of [startAt + 7 * 60_000, startAt - 30 * DAY, Date.now() + 60_000, 0, -5]) assert.deepEqual(await wrong({ startAt: t }), [409, 'slot_taken'], String(t));
   assert.equal(n("SELECT COUNT(*) n FROM students WHERE name='Never Booked'"), 0);
   assert.equal(auditLog.verifyChain().ok, true);

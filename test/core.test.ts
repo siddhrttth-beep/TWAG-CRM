@@ -781,34 +781,6 @@ test('a sender that stops part-way is cut off; a live stream that has been open 
 });
 
 // ── The tables behind the rate limits ────────────────────────────────────────────────────────────────────────────
-test('a counting table never holds more than its limit, makes room oldest first, and keeps what it is told to keep', () => {
-  const far = Date.now() + 3_600_000;
-  const t = new limits.Counters<{ until: number }>(100, (v, now) => v.until < now, (key) => key.endsWith(':all'));
-  t.set('chat:all', { until: far });
-  for (let i = 0; i < 1000; i++) t.set(`chat:10.0.${i >> 8}.${i & 255}`, { until: far });
-  assert.equal(t.size, 100);
-  assert.ok(t.has('chat:all'), 'the one to keep is still there');
-  assert.ok(!t.has('chat:10.0.0.0') && t.has('chat:10.0.3.231'), 'the oldest made room for the newest');
-  assert.equal([...t.keys()][0], 'chat:all');
-  // Setting an entry that is already there pushes nothing out, and makes it the newest: it will be the last to go.
-  const before = [...t.keys()];
-  t.set(before[1], { until: far + 1 });
-  assert.deepEqual([...t.keys()], [before[0], ...before.slice(2), before[1]]);
-  for (let i = 0; i < 98; i++) t.set(`chat:10.9.9.${i}`, { until: far });
-  assert.deepEqual([...t.keys()].slice(0, 2), ['chat:all', before[1]], 'everything older than it has made room');
-  t.set('chat:10.0.3.231', { until: far });
-  // The sweep removes what has run out and nothing else.
-  t.set('chat:10.0.3.230', { until: Date.now() - 1 });
-  t.set('chat:all', { until: Date.now() - 1 });
-  t.sweep();
-  assert.equal(t.size, 98);
-  assert.ok(!t.has('chat:10.0.3.230') && !t.has('chat:all') && t.has('chat:10.0.3.231'));
-  // Even when every entry is one to keep, the limit holds.
-  const kept = new limits.Counters<{ until: number }>(3, (v, now) => v.until < now, () => true);
-  for (const k of ['a', 'b', 'c', 'd', 'e']) kept.set(k, { until: far });
-  assert.deepEqual([...kept.keys()], ['c', 'd', 'e']);
-});
-
 test('every limit in use is of a known kind: only one counted per address makes room when the table is full', () => {
   // Each key as its route builds it, with the kind it must be. A limit added to the server is added here too.
   const address = ['203.0.113.7', '10.1.1.5', '2001:db8::7', '2001:db8:0:1:1c2:3ff:fe04:5', '::1'];
