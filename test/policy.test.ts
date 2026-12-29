@@ -93,6 +93,8 @@ async function listen(d: Device) {
   return got;
 }
 const soon = (ms = 60) => new Promise((r) => setTimeout(r, ms));
+/** Waits until something is true, for as long as a held-back live update can take to arrive. */
+async function until(check: () => boolean, ms = 3000) { for (const end = performance.now() + ms; !check() && performance.now() < end;) await soon(20); return check(); }
 const within = (p: Promise<unknown>, ms = 2000) => Promise.race([p.then(() => true), new Promise<boolean>((r) => setTimeout(() => r(false), ms))]);
 const status = (userId: string) => db.get<any>('SELECT status FROM users WHERE id=?', userId).status;
 const rows = (deviceId: string, action: string, result = 'allowed') => db.get<any>('SELECT COUNT(*) n FROM audit WHERE device_id=? AND action=? AND result=?', deviceId, action, result).n;
@@ -430,9 +432,8 @@ test('signing out ends that browser\'s live streams and no one else\'s', async (
   const out = await call(mineD, 'GET', '/api/me');
   assert.deepEqual([out.status, out.json.error], [401, 'signed_out']);
   await call(other, 'POST', '/api/me/presence', { presence: 'available' }); // publishes an event to open screens
-  await soon();
-  assert.equal(c.closed, false, 'the same person on another browser keeps theirs');
-  assert.match(c.text, /event: queue/);
+  assert.ok(await until(() => /event: queue/.test(c.text)), 'the same person on another browser keeps theirs');
+  assert.equal(c.closed, false);
   assert.doesNotMatch(a.text, /event: queue/);
   c.stop();
 });
@@ -786,8 +787,7 @@ test('the daily rebuild waits for a pause in the work, tells open screens, and k
     assert.doesNotMatch(stream.text, /event: reset/);
     mock.timers.tick(MIN);
     assert.equal(seed.refreshDemoData(), true, 'five quiet minutes: rebuilt');
-    await soon();
-    assert.match(stream.text, /event: reset\ndata: \{\}/, 'open screens are told to start again');
+    assert.ok(await until(() => /event: reset\ndata: \{\}/.test(stream.text)), 'open screens are told to start again');
 
     const rebuilt = db.all<any>('SELECT id, name FROM students ORDER BY id');
     assert.deepEqual(rebuilt, before.filter((s) => s.id !== typedIn.id), 'what strangers typed is gone; every sample student is back under the same id');
