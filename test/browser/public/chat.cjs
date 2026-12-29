@@ -340,32 +340,95 @@ run(async ({ server, browser, base }) => {
     equal(page.faults, [], 'page errors');
   });
 
-  await check('message: "Not sent", then the server\'s copy shows it, then Try again: it is still there once', async () => {
-    const talk = conversation();
+  /** A chat where every try of `text` reaches the server and no answer comes back, until the page says "Not sent". */
+  async function givenUp(talk, text, phone) {
     let history;
-    const page = await chatting(browser, base, { clock: true, size: [390, 844], phone: PHONE(17), before: async (p) => { history = await intercept(p, '/public/chat/history', talk.history); } });
+    const page = await chatting(browser, base, { clock: true, size: [390, 844], phone, before: async (p) => { history = await intercept(p, '/public/chat/history', talk.history); } });
     await until('the history to be asked for on opening', () => history.n >= 1);
-    let lost = true; // the server gets every try, and no answer finds its way back
-    const send = await intercept(page, '/public/chat/send', (route) => { talk.take(route); return lost ? cut(route) : json({})(route); });
-    await page.fill('#send input', 'Is the canteen open in the evening?');
+    const line = { lost: true };
+    const send = await intercept(page, '/public/chat/send', (route) => { talk.take(route); return line.lost ? cut(route) : json({})(route); });
+    await page.fill('#send input', text);
     await page.press('#send input', 'Enter');
     await until('the page to say it is trying again', async () => (await words(page, '#state')) === RETRYING);
     for (const [wait, n] of [[2000, 2], [5000, 3], [10000, 4]]) { await page.clock.fastForward(wait); await until(`try ${n}`, () => send.n === n); }
     await until('the page to stop trying', async () => (await words(page, '#problem')) === DOWN_SEND);
+    return { page, send, line };
+  }
+
+  await check('message: "Not sent", then the server\'s copy shows it was taken: the page says so no longer, and the box is emptied', async () => {
+    const talk = conversation();
+    const { page, send, line } = await givenUp(talk, 'Is the canteen open in the evening?', PHONE(17));
     talk.reply('Yes, until nine.'); // a counsellor has read it and answered, before the page knows it arrived
     await returned(page);
     await until('the server\'s copy on screen', async () => (await bubbles(page)).length === 3);
-    equal(await page.inputValue('#send input'), 'Is the canteen open in the evening?', 'the message box');
+    await until('the box to empty by itself', async () => (await page.inputValue('#send input')) === '');
+    equal(await words(page, '#problem'), '', 'the "Not sent" line');
+    equal(await words(page, '#send .btn'), 'Send', 'the button');
     await layout(page);
-    await shot(page, 'chat-message-taken-not-answered-390');
-    lost = false;
+    await shot(page, 'chat-message-taken-after-not-sent-390');
+    equal(send.n, 4, 'tries (none is needed after the server\'s copy showed the message)');
+    line.lost = false;
+    await page.fill('#send input', 'Thank you.');
+    await page.press('#send input', 'Enter');
+    await until('the next message', async () => (await bubbles(page)).length === 4);
+    await sleep(500);
+    equal(await bubbles(page), [`me: ${QUESTION}`, 'me: Is the canteen open in the evening?', 'them: Yes, until nine.', 'me: Thank you.'], 'the conversation');
+    truthy(send.bodies[4].once !== send.bodies[0].once, 'the next message must carry a key of its own');
+    equal(talk.said.length, 4, 'lines the server holds');
+    equal(page.faults, [], 'page errors');
+  });
+
+  await check('message: "Not sent", the box changed, then the server\'s copy shows the first words were taken: the new words stay in the box as another message', async () => {
+    const talk = conversation();
+    const { page, send, line } = await givenUp(talk, 'Is the canteen open?', PHONE(22));
+    await page.fill('#send input', 'Is the canteen open on Sundays too?');
+    await returned(page);
+    await until('the server\'s copy on screen', async () => (await bubbles(page)).length === 2);
+    await sleep(300);
+    equal(await bubbles(page), [`me: ${QUESTION}`, 'me: Is the canteen open?'], 'the conversation');
+    equal(await page.inputValue('#send input'), 'Is the canteen open on Sundays too?', 'the message box');
+    line.lost = false;
+    await page.press('#send input', 'Enter');
+    await until('the box to empty', async () => (await page.inputValue('#send input')) === '');
+    await sleep(500);
+    equal(await bubbles(page), [`me: ${QUESTION}`, 'me: Is the canteen open?', 'me: Is the canteen open on Sundays too?'], 'the conversation afterwards');
+    truthy(send.bodies[4].once !== send.bodies[0].once, 'the changed words must carry a key of their own');
+    equal(talk.said.map((m) => m.text), [QUESTION, 'Is the canteen open?', 'Is the canteen open on Sundays too?'], 'what the server holds');
+    equal(page.faults, [], 'page errors');
+  });
+
+  const hide = (text) => text.replace(/\d{5} ?\d{5}/g, '98\u2022\u2022\u2022 \u2022\u2022345');
+  await check('message: "Not sent", and the server\'s copy shows it with the number masked: the box is kept, and Try again shows it once in the visitor\'s words', async () => {
+    const talk = conversation({ mask: hide });
+    const { page, send, line } = await givenUp(talk, 'Call me on 98200 12345 after six', PHONE(23));
+    await returned(page);
+    await until('the server\'s copy on screen', async () => (await bubbles(page)).length === 2);
+    await sleep(300);
+    equal(await page.inputValue('#send input'), 'Call me on 98200 12345 after six', 'the message box (the page cannot tell a masked line is this message)');
+    equal(await words(page, '#problem'), DOWN_SEND, 'the "Not sent" line');
+    await layout(page);
+    await shot(page, 'chat-message-taken-masked-not-answered-390');
+    line.lost = false;
     await page.click('#send .btn');
     await until('the box to empty', async () => (await page.inputValue('#send input')) === '');
     await sleep(500);
-    equal(await bubbles(page), [`me: ${QUESTION}`, 'me: Is the canteen open in the evening?', 'them: Yes, until nine.'], 'the conversation (the message once, before its reply)');
+    equal(await bubbles(page), [`me: ${QUESTION}`, 'me: Call me on 98200 12345 after six'], 'the conversation (once, as typed)');
     equal(await words(page, '#problem'), '', 'the "Not sent" line afterwards');
     truthy(send.bodies.every((b) => b.once === send.bodies[0].once), 'every try must carry the same once key');
-    equal(talk.said.length, 3, 'lines the server holds');
+    equal(talk.said.length, 2, 'lines the server holds');
+    equal(page.faults, [], 'page errors');
+  });
+
+  await check('message: "Not sent", shown masked by the server\'s copy, then the chat is interrupted: it is carried over once, in the visitor\'s words', async () => {
+    const talk = conversation({ mask: hide });
+    const { page } = await givenUp(talk, 'Call me on 98200 12345 after six', PHONE(24));
+    await returned(page);
+    await until('the server\'s copy on screen', async () => (await bubbles(page)).length === 2);
+    for (const path of ['/public/chat/history', '/public/chat/stream', '/public/chat/send']) await intercept(page, path, refusal(401, 'chat_ended'));
+    await returned(page);
+    await page.waitForSelector('#start');
+    equal(await words(page, '#start .note'), INTERRUPTED, 'the note');
+    equal(await page.inputValue('textarea[name=text]'), `${QUESTION}\nCall me on 98200 12345 after six`, 'the question carried over');
     equal(page.faults, [], 'page errors');
   });
 
@@ -385,8 +448,7 @@ run(async ({ server, browser, base }) => {
     await page.press('#send input', 'Enter');
     await until('the box to empty', async () => (await page.inputValue('#send input')) === '');
     truthy(send.bodies[4].once && send.bodies[4].once !== send.bodies[0].once, 'changed words went out under the old key, so the server would never read them');
-    equal(await bubbles(page), [`me: ${QUESTION}`, 'me: Is there a hostel for girls, and what does it cost?'], 'the conversation');
-    await returned(page); // the server holds both: the first wording did arrive
+    // The server holds both, because the first wording did arrive. The page asks for its copy by itself and shows both.
     await until('the server\'s copy on screen', async () => (await bubbles(page)).length === 3);
     equal(await bubbles(page), [`me: ${QUESTION}`, 'me: Is there a hostel for girls?', 'me: Is there a hostel for girls, and what does it cost?'], 'the conversation as the server has it');
     await page.fill('#send input', 'Thank you');

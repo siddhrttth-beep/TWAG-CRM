@@ -172,45 +172,57 @@ function add(line: Line) {
 
 const own = () => log.filter((m) => m.me); // the visitor's lines, oldest first
 
+function emptyBox() {
+  typed = { text: '', once: newKey() };
+  remember('chat-typed', null);
+  const input = root.querySelector<HTMLInputElement>('#send input');
+  if (input) input.value = '';
+}
+
+/** The line on screen that is the message in the box, when there is one. A try whose answer was lost may have reached
+ *  the server, and the server's copy of the conversation, fetched since, then shows the message already: among the
+ *  visitor's lines past those that were there when it first went out, it is the one in the same words, or else the
+ *  first, which is how it looks when the server has masked a number in it. */
+function shownAlready(text: string) {
+  if (typed.sent !== text || typed.had === undefined) return undefined;
+  const past = own().slice(typed.had);
+  return past.find((m) => m.text === text) ?? past[0];
+}
+
 async function send() {
   const text = typed.text.trim();
   if (now.busy || !text) return; // one click, one message
   // A key belongs to the words it first went out with. When the answer to those never came, the server may hold them
   // all the same: the same words go again under the same key and add nothing. Changed words are another message and
   // get a key of their own, or the server would answer "done" for the old ones and never read these.
-  let again = typed.sent === text;
-  if (!again) {
-    if (typed.sent !== undefined) typed.once = newKey();
+  let unsure = typed.sent !== undefined; // something went out before and was never answered: the server may hold it
+  if (typed.sent !== text) {
+    if (unsure) typed.once = newKey();
     Object.assign(typed, { sent: text, had: own().length });
     remember('chat-typed', typed);
   }
-  const [mine, once, had] = [token, typed.once, typed.had];
+  const [mine, once] = [token, typed.once];
   const current = () => token === mine; // no longer true once the chat is found to be interrupted while this is on its way
   now.busy = true;
   now.problem = '';
   show();
   let code = '';
-  try { await patiently(() => call('POST', '/public/chat/send', { token: mine, text, once }), () => { again = true; if (current()) { now.retrying = true; show(); } }); } catch (e) { code = why(e); }
+  try { await patiently(() => call('POST', '/public/chat/send', { token: mine, text, once }), () => { unsure = true; if (current()) { now.retrying = true; show(); } }); } catch (e) { code = why(e); }
   if (!current()) return; // the start form is up by now, with this message in it
   now.busy = now.retrying = false;
   if (code === 'chat_ended') return interrupted();
   if (code) now.problem = code === DOWN ? 'downSend' : code === 'slow_down' ? 'errBusyMsg' : code === 'too_long' ? 'errLong' : 'errOurs';
   else {
-    // Only now, with the message accepted, does it leave the box.
-    typed = { text: '', once: newKey() };
-    remember('chat-typed', null);
-    const input = root.querySelector<HTMLInputElement>('#send input');
-    if (input) input.value = '';
-    // A try whose answer was lost may have reached the server, and the server's copy of the conversation, fetched
-    // since, then shows this message already: it is the first line of the visitor's past those that were there when
-    // it first went out. That line is this message, in the words typed here; it is not added a second time.
-    const shown = had === undefined ? undefined : own()[had];
+    // Only now, with the message accepted, does it leave the box. If the server's copy has shown it already, that line
+    // is this message, in the words typed here, and it is not added a second time.
+    const shown = shownAlready(text);
+    emptyBox();
     if (shown) {
       shown.text = text;
       remember('chat-log', log);
       paint();
     } else add({ me: true, text });
-    if (shown || again) sync(); // more than one try, or a copy fetched meanwhile: the server's copy settles what is on screen
+    if (shown || unsure) sync(); // more than one try, or a copy fetched meanwhile: the server's copy settles what is on screen
   }
   show(true);
 }
@@ -222,9 +234,11 @@ function interrupted() {
   if (!token) return;
   hangUp();
   lastId = '';
-  const waiting = log.slice(log.map((m) => m.me).lastIndexOf(false) + 1).map((m) => m.text);
   const boxed = typed.text.trim();
-  if (boxed && boxed !== waiting[waiting.length - 1]) waiting.push(boxed); // unless the server's copy already had it on screen
+  const shown = shownAlready(boxed); // then that line takes the words typed here, and they are not carried over twice
+  if (shown) shown.text = boxed;
+  const waiting = log.slice(log.map((m) => m.me).lastIndexOf(false) + 1).map((m) => m.text);
+  if (boxed && !shown) waiting.push(boxed);
   draft.text = waiting.join('\n');
   token = '';
   log = [];
@@ -270,6 +284,19 @@ function adopt(rows: Line[]) {
   log = rows;
 }
 
+/** A message the page stopped trying to send may have reached the server all the same. When the server's copy holds
+ *  it word for word, past the lines of the visitor's that were there when it first went out, it was sent: the page no
+ *  longer says otherwise, and the box is emptied unless the visitor has changed what is in it since. A try that is
+ *  still on its way settles this itself when it is answered. */
+function arrived(rows: Line[]) {
+  const { sent, had } = typed;
+  if (now.busy || sent === undefined || !rows.filter((r) => r.me).slice(had).some((r) => r.text === sent)) return;
+  if (typed.text.trim() === sent) emptyBox();
+  else remember('chat-typed', typed = { text: typed.text, once: newKey() });
+  now.problem = '';
+  show();
+}
+
 let asking = false;
 let askAgain = false;
 /** Replaces the conversation on screen with the server's copy: on opening the chat, whenever the live line comes back,
@@ -286,6 +313,7 @@ async function sync() {
     try { lines = await history(); } catch { if (token === mine) interrupted(); break; }
     if (token !== mine || (lines && version !== was)) askAgain = true;
     else if (lines) {
+      arrived(lines);
       adopt(lines);
       remember('chat-log', log);
       paint();
