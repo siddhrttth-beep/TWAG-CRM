@@ -15,13 +15,14 @@ const TYPES: Record<string, string> = {
 const PICTURES = new Set(['.png', '.svg', '.ico']);
 const MAX_KEPT_FILE = 1024 * 1024; // a larger file is sent from disk each time
 const MAX_KEPT = 32 * 1024 * 1024; // all files held in memory together
-const RECHECK_MS = 1000; // how often a rebuilt folder is noticed
+const RECHECK_MS = 1000; // how often a rebuilt folder is noticed, and one that could not be read is read again
 
 /** One way of sending a file: as it is, or one of the copies compressed when the image was built. */
 type Variant = { file: string; size: number; tag: string; data: Buffer | null };
 type Entry = { type: string; cache: string; plain: Variant; br?: Variant; gzip?: Variant };
-/** `seen` is when each folder and file found was last changed, so a rebuild shows as a difference. */
-type Folder = { files: Map<string, Entry>; seen: Map<string, number>; at: number };
+/** `seen` is when each folder and file found was last changed, so a rebuild shows as a difference. `fault` is what
+ *  stopped part of the folder from being read, if anything did: the list is then short and must not be kept. */
+type Folder = { files: Map<string, Entry>; seen: Map<string, number>; at: number; fault: unknown };
 
 const changedAt = (path: string) => { try { return statSync(path).mtimeMs; } catch { return -1; } };
 
@@ -37,7 +38,11 @@ function scan(dir: string): Folder {
   const seen = new Map([[dir, changedAt(dir)]]);
   const found = new Map<string, { path: string; at: number }>();
   let list: Dirent[] = [];
-  try { list = readdirSync(dir, { withFileTypes: true, recursive: true }); } catch { /* not built yet */ }
+  // A folder or file that is not there is simply absent: not built yet, or removed while the folder was being read.
+  // Any other failure (no file handle to spare at that moment, a disk fault) says nothing about what the folder holds.
+  let fault: unknown = null;
+  const failed = (e: unknown) => { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') fault ??= e; };
+  try { list = readdirSync(dir, { withFileTypes: true, recursive: true }); } catch (e) { failed(e); }
   for (const d of list) {
     const path = join(d.parentPath, d.name);
     const at = changedAt(path); // noted before the file is read, so one caught half-written is read again
@@ -54,8 +59,9 @@ function scan(dir: string): Folder {
       kept += data.length;
       // The tag is a fingerprint of the exact bytes sent, so each compressed copy has its own.
       return { file: path, size: data.length, tag: `"${createHash('sha256').update(data).digest('base64url').slice(0, 22)}"`, data };
-    } catch {
-      return null; // removed while the folder was being read
+    } catch (e) {
+      failed(e);
+      return null;
     }
   };
   const files = new Map<string, Entry>();
@@ -68,7 +74,7 @@ function scan(dir: string): Folder {
     const copy = (ext: string) => { const c = found.get(name + ext); return c && c.at >= f.at ? load(c.path) || undefined : undefined; };
     files.set(name, { type: TYPES[extname(name)] || 'application/octet-stream', cache: cacheFor(name), plain, br: copy('.br'), gzip: copy('.gz') });
   }
-  return { files, seen, at: Date.now() };
+  return { files, seen, at: Date.now(), fault };
 }
 
 /** How much the caller wants each encoding, from its Accept-Encoding header. "br;q=0" means "not that one". */
@@ -89,12 +95,18 @@ function sameAsHeld(header: string | undefined, tag: string): boolean {
 
 export function staticFiles(dir: string) {
   let folder: Folder | null = null;
-  /** The list of files, read on first use and again when the folder has been rebuilt since (checked once a second at most). */
+  /** The list of files, read on first use and again when the folder has been rebuilt since (checked once a second at
+   *  most). A list that came up short is not kept: in a container the folder never changes, so one failed read would
+   *  otherwise leave pages missing until the next restart. It is read again, at most once a second, until it is whole. */
   const current = (): Folder => {
     const now = Date.now();
     if (folder && now - folder.at < RECHECK_MS) return folder;
-    if (folder && [...folder.seen].every(([path, at]) => changedAt(path) === at)) { folder.at = now; return folder; }
-    return (folder = scan(dir));
+    if (folder && !folder.fault && [...folder.seen].every(([path, at]) => changedAt(path) === at)) { folder.at = now; return folder; }
+    const next = scan(dir);
+    // Said once when it starts and once when it is over, not once a second in between.
+    if (next.fault && !folder?.fault) console.error(`The web app folder could not be read in full (${(next.fault as Error).message || next.fault}). It is read again, at most once a second, until it can be.`);
+    if (!next.fault && folder?.fault) console.log('The web app folder was read in full again.');
+    return (folder = next);
   };
 
   return function serveStatic(path: string, node: IncomingMessage, res: ServerResponse) {
@@ -102,10 +114,16 @@ export function staticFiles(dir: string) {
       res.writeHead(405, { 'Content-Type': 'text/plain', Allow: 'GET, HEAD' });
       return void res.end('Method not allowed');
     }
-    const { files } = current();
+    const { files, fault } = current();
     // The app's screens have addresses of their own, so an address that is not a file is the app. One that names a
     // file type is a file, and a missing file is missing.
     const entry = files.get(path) || (extname(path) ? undefined : files.get('/index.html'));
+    if (!entry && fault) {
+      // The list is short, so this file may well exist. "Try again" is the honest answer, and unlike "not found" it
+      // is one that no browser or proxy keeps.
+      res.writeHead(503, { 'Content-Type': 'text/plain', 'Cache-Control': 'no-store', 'Retry-After': RECHECK_MS / 1000 });
+      return void res.end('Try again in a moment');
+    }
     if (!entry) {
       res.writeHead(404, { 'Content-Type': 'text/plain' });
       return void res.end('Not found');

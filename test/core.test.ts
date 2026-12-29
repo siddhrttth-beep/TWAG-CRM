@@ -2,14 +2,15 @@
 // The server runs in this process against a throwaway database, the way test/api.test.ts runs it; the static-file
 // checks use a made-up web folder, so they do not depend on the web app having been built.
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { closeSync, existsSync, ftruncateSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { closeSync, cpSync, existsSync, ftruncateSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { createServer, request, type IncomingHttpHeaders, type Server } from 'node:http';
 import { connect, type AddressInfo, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
+import { pathToFileURL } from 'node:url';
 import { brotliCompressSync, brotliDecompressSync, gunzipSync, gzipSync } from 'node:zlib';
 
 process.env.EDUCRM_DEMO = '1';
@@ -18,12 +19,15 @@ process.env.PORT = '0';
 process.env.EDUCRM_IP_HEADER = 'x-test-ip';
 process.env.EDUCRM_GATEWAY_KEY = 'test-gateway-key';
 
+const ROOT = join(import.meta.dirname, '..');
 const OFFICE = '10.1.1.5';
 let port = 0; // the app
 let sitePort = 0; // the made-up web folder
 let server: Server;
 let site: Server;
 let cfg: typeof import('../server/config.ts');
+let crypt: typeof import('../server/crypto.ts');
+let database: typeof import('../server/db.ts');
 let http: typeof import('../server/http.ts');
 let limits: typeof import('../server/limits.ts');
 let policy: typeof import('../server/policy.ts');
@@ -86,6 +90,17 @@ async function rawGet(to: number, path: string) {
   await until(() => c.closed, 3000, `an answer to ${path}`);
   return { status: c.status(), text: c.text, body: c.text.slice(c.text.indexOf('\r\n\r\n') + 4) };
 }
+/** One more GET on a connection that is already open, and the whole of its answer. */
+async function next(c: Raw, path: string) {
+  c.text = '';
+  await c.send(head('GET', path));
+  await until(() => {
+    const end = c.text.indexOf('\r\n\r\n');
+    const length = /\r\ncontent-length: (\d+)/i.exec(c.text.slice(0, end));
+    return end >= 0 && (length ? c.text.length >= end + 4 + Number(length[1]) : c.text.endsWith('0\r\n\r\n')); // a counted body, or one sent in chunks
+  }, 3000, `an answer to ${path}`);
+  return { status: c.status(), text: c.text };
+}
 /** Collects what the server writes to its error log while `fn` runs. */
 async function logged(fn: () => Promise<void>) {
   const lines: unknown[][] = [];
@@ -111,6 +126,16 @@ async function sign(d: Device, method: string, path: string, body = '') {
   const msg = `${method}\n${path}\n${ts}\n${nonce}\n${createHash('sha256').update(body).digest('hex')}`;
   const sig = await subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, d.keys.privateKey, Buffer.from(msg));
   return { 'x-device-id': d.id, 'x-ts': ts, 'x-nonce': nonce, 'x-sig': Buffer.from(sig).toString('base64'), ...(d.cookie ? { cookie: d.cookie } : {}) };
+}
+
+/** Registers a new device from the office network, the way the sign-in screen does. */
+async function enrolDevice(): Promise<Device> {
+  const keys = await subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign', 'verify']);
+  const d: Device = { keys, jwk: await subtle.exportKey('jwk', keys.publicKey), id: '', cookie: '' };
+  const enrol = await post('/api/gate/enrol', { code: cfg.config.demoEnrolCode, label: 'Core desk', publicKey: d.jwk });
+  assert.equal(enrol.status, 200, enrol.text);
+  d.id = enrol.json.deviceId;
+  return d;
 }
 
 // ── A made-up web folder ─────────────────────────────────────────────────────────────────────────────────────────
@@ -139,8 +164,22 @@ const bigFile = join(dist, 'assets', 'film-Gh78.bin');
 { const fd = openSync(bigFile, 'w'); ftruncateSync(fd, BIG); closeSync(fd); }
 symlinkSync(join(folder, 'secret.txt'), join(dist, 'link.txt'));
 
+/** A bare server over one folder, which hands each request to the static files the way server/http.ts does. */
+async function serveFolder(dir: string): Promise<Server> {
+  const files = (await import('../server/static.ts')).staticFiles(dir);
+  const s = createServer((req, res) => {
+    let path: string;
+    try { path = new URL(req.url || '/', 'http://local').pathname; } catch { res.writeHead(400); return void res.end(); }
+    files(path, req, res);
+  });
+  await new Promise<void>((r) => s.listen(0, '127.0.0.1', () => r()));
+  return s;
+}
+
 before(async () => {
   cfg = await import('../server/config.ts');
+  crypt = await import('../server/crypto.ts');
+  database = await import('../server/db.ts');
   http = await import('../server/http.ts');
   limits = await import('../server/limits.ts');
   policy = await import('../server/policy.ts');
@@ -148,19 +187,14 @@ before(async () => {
   server = (await import('../server/index.ts')).server;
   await new Promise<void>((r) => (server.listening ? r() : server.once('listening', () => r())));
   port = (server.address() as AddressInfo).port;
-  const files = (await import('../server/static.ts')).staticFiles(dist);
-  site = createServer((req, res) => {
-    let path: string;
-    try { path = new URL(req.url || '/', 'http://local').pathname; } catch { res.writeHead(400); return void res.end(); } // as server/http.ts does
-    files(path, req, res);
-  });
-  await new Promise<void>((r) => site.listen(0, '127.0.0.1', () => r()));
+  site = await serveFolder(dist);
   sitePort = (site.address() as AddressInfo).port;
 });
 after(() => {
   for (const s of open) s.destroy();
   for (const s of [server, site]) { s.close(); s.closeAllConnections(); }
-  rmSync(folder, { recursive: true, force: true });
+  database?.db.close();
+  for (const made of [folder, process.env.EDUCRM_DATA_DIR!]) rmSync(made, { recursive: true, force: true });
 });
 
 // ── Static files ─────────────────────────────────────────────────────────────────────────────────────────────────
@@ -301,12 +335,111 @@ test('a large file is sent from disk, and an abandoned download leaves nothing o
   await until(() => openFiles() === 0, 3000, 'every abandoned download to close its file');
 });
 
-test('a rebuilt web folder is noticed without a restart', async () => {
+test('a rebuilt web folder is noticed without a restart, and so is one built after the server started', async (t) => {
+  // Before the web app is built its folder is not there. Its pages are plainly missing, and that is not a fault to log.
+  const later = join(folder, 'built-later');
+  const unbuilt = await serveFolder(later);
+  t.after(() => { unbuilt.close(); unbuilt.closeAllConnections(); });
+  const unbuiltPort = (unbuilt.address() as AddressInfo).port;
+  const lines = await logged(async () => {
+    for (const path of ['/', '/assets/app.js']) {
+      const r = await ask(unbuiltPort, 'GET', path);
+      assert.deepEqual([r.status, r.text], [404, 'Not found'], path);
+    }
+  });
+  assert.deepEqual(lines, []);
   assert.equal((await ask(sitePort, 'GET', '/assets/new-Ij90.js')).status, 404);
   writeFileSync(join(dist, 'assets', 'new-Ij90.js'), 'export {};');
+  mkdirSync(later);
+  writeFileSync(join(later, 'index.html'), PAGE);
   await soon(1100);
   const r = await ask(sitePort, 'GET', '/assets/new-Ij90.js');
   assert.deepEqual([r.status, r.text], [200, 'export {};']);
+  const page = await ask(unbuiltPort, 'GET', '/');
+  assert.ok(page.status === 200 && page.body.equals(PAGE), `the folder built later is served (${page.status})`);
+});
+
+// A server of its own for the next test, which needs a process that has run out of file handles: this one may open
+// 64 in all. It serves a folder with server/static.ts and does four things when the test asks: uses up every handle
+// that is left, gives them back, treats one named file as unreadable (the way a disk fault would make it), and says
+// how many files it has read so far.
+const SHORT_OF_HANDLES = `
+  import fs from 'node:fs';
+  import { createServer } from 'node:http';
+  import { syncBuiltinESMExports } from 'node:module';
+  const [dir, staticFile] = process.argv.slice(-2);
+  const held = [];
+  let unreadable = '';
+  let reads = 0;
+  const read = fs.readFileSync;
+  fs.readFileSync = (path, ...rest) => {
+    reads++;
+    if (unreadable && String(path).endsWith(unreadable)) throw Object.assign(new Error('EIO: i/o error, read'), { code: 'EIO' });
+    return read(path, ...rest);
+  };
+  syncBuiltinESMExports(); // static.ts imports readFileSync by name; this is what makes that name the function above
+  const files = (await import(staticFile)).staticFiles(dir);
+  createServer((req, res) => {
+    const path = new URL(req.url, 'http://local').pathname;
+    if (path === '/test/hold') { try { for (;;) held.push(fs.openSync('/dev/null', 'r')); } catch { /* none left */ } return void res.end(String(held.length)); }
+    if (path === '/test/release') { for (const fd of held.splice(0)) fs.closeSync(fd); return void res.end('released'); }
+    if (path.startsWith('/test/unreadable/')) { unreadable = path.slice(17); return void res.end('set'); }
+    if (path === '/test/reads') return void res.end(String(reads));
+    files(path, req, res);
+  }).listen(0, '127.0.0.1', function () { console.log('port ' + this.address().port); });
+`;
+
+test('a web folder that could not be read is read again until it can be, and says "try again" meanwhile, not "not found"', { skip: process.platform === 'win32' && 'needs sh and ulimit' }, async (t) => {
+  const dir = join(folder, 'faulty');
+  mkdirSync(dir);
+  writeFileSync(join(dir, 'index.html'), PAGE);
+  writeFileSync(join(dir, 'app.js'), SCRIPT);
+  const child = spawn('sh', ['-c', 'ulimit -n 64 && exec "$0" "$@"', process.execPath, '--disable-warning=ExperimentalWarning', '--input-type=module', '-e', SHORT_OF_HANDLES, dir, pathToFileURL(join(ROOT, 'server', 'static.ts')).href]);
+  t.after(() => child.kill('SIGKILL'));
+  const said = { out: '', err: '' };
+  child.stdout.on('data', (b) => { said.out += b; });
+  child.stderr.on('data', (b) => { said.err += b; });
+  await until(() => /port \d+/.test(said.out) || child.exitCode !== null, 10_000, 'the second server to start');
+  assert.match(said.out, /port \d+/, said.err);
+  // Everything goes over this one connection: while the server has no handle left it cannot accept another.
+  const c = await raw(Number(/port (\d+)/.exec(said.out)![1]));
+  const body = (r: { text: string }) => r.text.slice(r.text.indexOf('\r\n\r\n') + 4);
+
+  // The first page request of this process comes at the worst moment: the folder cannot even be listed.
+  assert.ok(Number(body(await next(c, '/test/hold'))) > 0);
+  for (const path of ['/', '/app.js', '/students']) {
+    const r = await next(c, path);
+    assert.equal(r.status, 503, `${path}: ${r.text}`);
+    assert.match(r.text, /Retry-After: 1\r\n/);
+    assert.match(r.text, /Cache-Control: no-store\r\n/);
+    assert.match(r.text, /Try again in a moment/);
+  }
+  // The handles come back, but now one file cannot be read. The rest of the folder is served; that file, and
+  // anything else the short list does not hold, is still "try again".
+  await next(c, '/test/release');
+  await next(c, '/test/unreadable/app.js');
+  await soon(1100);
+  const page = await next(c, '/');
+  assert.equal(page.status, 200, page.text);
+  assert.equal(body(page), PAGE.toString());
+  assert.equal((await next(c, '/app.js')).status, 503);
+  assert.equal((await next(c, '/missing.js')).status, 503);
+  // The file can be read again: within a second it is served, and a file that is not there is plainly not there.
+  await next(c, '/test/unreadable/');
+  await soon(1100);
+  const script = await next(c, '/app.js');
+  assert.equal(script.status, 200, script.text);
+  assert.equal(body(script), SCRIPT.toString());
+  assert.equal((await next(c, '/missing.js')).status, 404);
+  // Once whole, the folder is kept as before: no file is read again for a request.
+  const reads = body(await next(c, '/test/reads'));
+  await soon(1100);
+  assert.equal((await next(c, '/app.js')).status, 200);
+  assert.equal(body(await next(c, '/test/reads')), reads);
+  // The host's log says it once when it starts and once when it is over.
+  assert.equal(said.err.match(/could not be read in full/g)?.length, 1, said.err);
+  assert.match(said.err, /EMFILE/);
+  assert.equal(said.out.match(/read in full again/g)?.length, 1, said.out);
 });
 
 test('the app answers its own pages with the security headers, whatever the request', async () => {
@@ -463,11 +596,7 @@ test('half-sent bodies cannot fill the memory: past the ceiling the oldest are g
 });
 
 test('a body that arrives in tiny pieces is put together exactly, and its signature still holds', async () => {
-  const keys = await subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign', 'verify']);
-  const d: Device = { keys, jwk: await subtle.exportKey('jwk', keys.publicKey), id: '', cookie: '' };
-  const enrol = await post('/api/gate/enrol', { code: cfg.config.demoEnrolCode, label: 'Core desk', publicKey: d.jwk });
-  assert.equal(enrol.status, 200, enrol.text);
-  d.id = enrol.json.deviceId;
+  const d = await enrolDevice();
   const body = JSON.stringify({ email: 'counsellor@educrm.test', password: cfg.config.demoPassword, note: 'é–日本'.repeat(40) });
   const bytes = Buffer.from(body);
   for (const framing of ['length', 'chunked'] as const) {
@@ -489,9 +618,34 @@ test('a body that arrives in tiny pieces is put together exactly, and its signat
   assert.deepEqual([me.status, me.json.email], [200, 'counsellor@educrm.test']);
 });
 
+test('a GET or HEAD is answered without waiting for a body, and a signed GET is checked as the empty request it is', async () => {
+  // Announced: 10,000 bytes. Sent: 1,000. No GET route takes a body, so nothing waits for the rest or holds what came.
+  for (const method of ['GET', 'HEAD']) {
+    const c = await raw(port);
+    await c.send(head(method, '/public/time', { 'Content-Length': 10_000 }) + 'x'.repeat(1000));
+    await until(() => c.status(), 1000, `an answer to a ${method} whose body never finishes`);
+    assert.equal(c.status(), 200, method);
+    c.socket.destroy();
+  }
+  // The browser signs a GET over an empty body. One that arrives with a body is still that request: the body is
+  // not read, so it cannot change what the signature is checked against.
+  const d = await enrolDevice();
+  const login = JSON.stringify({ email: 'counsellor@educrm.test', password: cfg.config.demoPassword });
+  const signedIn = await post('/api/auth/login', login, await sign(d, 'POST', '/api/auth/login', login));
+  assert.equal(signedIn.status, 200, signedIn.text);
+  d.cookie = /sid=[^;]+/.exec(String(signedIn.headers['set-cookie']))![0];
+  const extra = '{"email":"someone-else@educrm.test"}';
+  const me = await ask(port, 'GET', '/api/me', { ...(await sign(d, 'GET', '/api/me')), 'content-type': 'application/json', 'content-length': String(extra.length) }, extra);
+  assert.deepEqual([me.status, me.json?.email], [200, 'counsellor@educrm.test'], me.text);
+});
+
 test('JSON whose keys would change how the object behaves is refused as bad JSON, not a server error', async () => {
   const lines = await logged(async () => {
-    for (const body of ['{"token":"x","text":{"toString":1}}', '{"token":{"valueOf":"x"},"text":"hi"}', '{"__proto__":{"admin":true},"token":"x","text":"hi"}', '{"a":[{"b":{"toString":null}}]}']) {
+    const unsafe = [
+      '{"token":"x","text":{"toString":1}}', '{"token":{"valueOf":"x"},"text":"hi"}', '{"__proto__":{"admin":true},"token":"x","text":"hi"}', '{"a":[{"b":{"toString":null}}]}',
+      '{"token":"x","text":{"toStr\\u0069ng":1}}', '[[[{"__proto__":1}]]]', '[1,"two",null,{"a":[0,{"valueOf":{}}]}]', `{"a":${'['.repeat(3000)}{"__proto__":null}${']'.repeat(3000)}}`,
+    ];
+    for (const body of unsafe) {
       const r = await post('/public/chat/send', body);
       assert.deepEqual([r.status, r.json], [400, { error: 'bad_json' }], body);
     }
@@ -499,8 +653,35 @@ test('JSON whose keys would change how the object behaves is refused as bad JSON
     // Ordinary bodies, arrays included, go through to the route as before.
     assert.deepEqual((await post('/public/chat/send', { token: 'x', text: 'toString and valueOf are fine as words' })).json, { error: 'chat_ended' });
     assert.deepEqual((await post('/public/chat/send', '[1,2,3]')).json, { error: 'chat_ended' });
+    assert.deepEqual((await post('/public/chat/send', '{"token":"x","text":"hi","a":{"b":[null,{"c":"__proto__"}]}}')).json, { error: 'chat_ended' });
+    // Nesting as deep as a staff request can hold is looked through without running out of stack.
+    const deep = await post('/api/gate/enrol', '['.repeat(131_000) + ']'.repeat(131_000));
+    assert.equal(deep.status, 400, deep.text);
   });
   assert.deepEqual(lines, []);
+});
+
+test('looking through a large body for those keys costs little more than reading it', async () => {
+  // This is done for every request, before the sender has proved anything. Sixty thousand numbers are the worst case
+  // for a check made value by value, and one long string of the same size costs the same either way, so the first
+  // may not take many times the processor time of the second. Looked through after parsing it takes about twice as
+  // much; checked value by value it took more than ten times. Processor time, not time on the clock, so that a busy
+  // machine does not change the answer.
+  const numbers = `[${'123,'.repeat(60_000)}123]`;
+  const string = JSON.stringify({ code: 'x'.repeat(numbers.length - 11) });
+  assert.equal(numbers.length, string.length);
+  const took: Record<string, number[]> = { numbers: [], string: [] };
+  for (let i = 0; i < 15; i++) {
+    for (const [name, body] of [['numbers', numbers], ['string', string]] as const) {
+      const before = process.cpuUsage();
+      const r = await post('/api/gate/enrol', body, { 'x-test-ip': `198.51.100.${200 + i}` });
+      const used = process.cpuUsage(before);
+      took[name].push((used.user + used.system) / 1000);
+      assert.ok(r.status === 400 || r.status === 401 || r.status === 429, `${name}: ${r.status} ${r.text}`);
+    }
+  }
+  const median = (list: number[]) => [...list].sort((a, b) => a - b)[list.length >> 1];
+  assert.ok(median(took.numbers) < 5 * median(took.string), `numbers ${median(took.numbers).toFixed(2)} ms, string ${median(took.string).toFixed(2)} ms`);
 });
 
 // ── Every answer ends ────────────────────────────────────────────────────────────────────────────────────────────
@@ -628,6 +809,20 @@ test('a counting table never holds more than its limit, makes room oldest first,
   assert.deepEqual([...kept.keys()], ['c', 'd', 'e']);
 });
 
+test('every limit in use is of a known kind: only one counted per address makes room when the table is full', () => {
+  // Each key as its route builds it, with the kind it must be. A limit added to the server is added here too.
+  const address = ['203.0.113.7', '10.1.1.5', '2001:db8::7', '2001:db8:0:1:1c2:3ff:fe04:5', '::1'];
+  const perAddress = ['enrol', 'chat', 'book', 'bookopt'].flatMap((limit) => address.map((ip) => `${limit}:${ip}`));
+  const person = ['u_manager', 'u_c1', crypt.newId('u')];
+  const kept = ['chat:all', `chatmsg:${crypt.newId('stu')}`, ...['create', 'ce', 'net'].flatMap((limit) => person.map((id) => `${limit}:${id}`))];
+  for (const key of perAddress) assert.equal(limits.perAddress(key), true, `${key} is counted per address`);
+  for (const key of kept) assert.equal(limits.perAddress(key), false, `${key} is not tied to an address`);
+  // What tells them apart is a dot or a colon after the limit's name. The ids the server makes never have either.
+  for (let i = 0; i < 2000; i++) assert.doesNotMatch(crypt.newId('stu'), /[.:]/);
+  // An address the server could not work out leaves the key bare; it is one counter, and it stays.
+  assert.equal(limits.perAddress('chat:'), false);
+});
+
 test('a flood of addresses cannot grow the limiter without end, or make it forget a limit that is not tied to an address', () => {
   const slowDown = { status: 429, code: 'slow_down' };
   for (let i = 0; i < 3; i++) policy.rateLimit('coretest:all', 3, 600_000); // a ceiling across everyone, now used up
@@ -638,8 +833,8 @@ test('a flood of addresses cannot grow the limiter without end, or make it forge
   for (let i = 0; i < 25_000; i++) policy.rateLimit(`coretest:2001:db8:${(i >> 16).toString(16)}:${(i & 65535).toString(16)}::1`, 5, 600_000);
   const perCall = (performance.now() - t0) / 25_000;
   assert.ok(perCall < 0.05, `a new address costs the same when the table is full (${perCall.toFixed(4)} ms each)`);
-  assert.throws(() => policy.rateLimit('coretest:all', 3, 600_000), slowDown);
-  assert.throws(() => policy.rateLimit('coretest:u_someone', 1, 600_000), slowDown);
+  assert.throws(() => policy.rateLimit('coretest:all', 3, 600_000), slowDown, 'the ceiling across everyone is still in force');
+  assert.throws(() => policy.rateLimit('coretest:u_someone', 1, 600_000), slowDown, 'a signed-in person\'s own limit is still in force');
   // The table holds 20,000: the single address from before the flood has made room, so it is counted from one again.
   assert.doesNotThrow(() => policy.rateLimit('coretest:203.0.113.9', 5, 600_000));
   // The sign-in throttle uses the same kind of table: five wrong tries still lock that address and email.
@@ -649,7 +844,6 @@ test('a flood of addresses cannot grow the limiter without end, or make it forge
 });
 
 // ── What the container runs ──────────────────────────────────────────────────────────────────────────────────────
-const ROOT = join(import.meta.dirname, '..');
 test('the image build makes a plain-JavaScript server that starts and answers, with the web app compressed beside it', { skip: !existsSync(join(ROOT, 'web', 'dist', 'index.html')) && 'the web app is not built (cd web && npm run build)' }, (t) => {
   const scratch = mkdtempSync(join(tmpdir(), 'educrm-build-'));
   t.after(() => rmSync(scratch, { recursive: true, force: true }));
@@ -679,4 +873,19 @@ test('the image build makes a plain-JavaScript server that starts and answers, w
   const checked = run('check.mjs');
   assert.equal(checked.status, 0, checked.stdout + checked.stderr);
   assert.notEqual(run('build.mjs').status, 0);
+  // A checkout whose web folder is a link to one built elsewhere: the build gets a folder of its own, and the
+  // compressed copies go there, not through the link into the folder it points to.
+  const shared = join(scratch, 'shared-dist');
+  const linked = join(scratch, 'linked');
+  cpSync(join(ROOT, 'web', 'dist'), shared, { recursive: true });
+  for (const part of ['scripts', 'server', 'package.json']) cpSync(join(ROOT, part), join(linked, part), { recursive: true });
+  mkdirSync(join(linked, 'web'));
+  symlinkSync(shared, join(linked, 'web', 'dist'));
+  const listed = () => readdirSync(shared, { recursive: true, encoding: 'utf8' }).sort();
+  const before = listed();
+  const fromLink = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', join(linked, 'scripts', 'build.mjs'), join(scratch, 'out-linked')], { encoding: 'utf8' });
+  assert.equal(fromLink.status, 0, fromLink.stdout + fromLink.stderr);
+  assert.ok(lstatSync(join(scratch, 'out-linked', 'web', 'dist')).isDirectory(), 'the build has a web folder of its own');
+  assert.ok(existsSync(join(scratch, 'out-linked', 'web', 'dist', 'index.html.br')));
+  assert.deepEqual(listed(), before, 'nothing was written into the folder the link points to');
 });

@@ -96,12 +96,22 @@ function readBody(node: IncomingMessage, max: number): Promise<Buffer | null> {
 const UNSAFE_KEYS = new Set(['__proto__', 'toString', 'valueOf']);
 function parseJson(raw: Buffer): any {
   let body: unknown;
-  try {
-    body = JSON.parse(raw.toString('utf8'), (key, value) => { if (UNSAFE_KEYS.has(key)) throw new Error('unsafe key'); return value; });
-  } catch {
-    throw new HttpError(400, 'bad_json');
-  }
+  try { body = JSON.parse(raw.toString('utf8')); } catch { throw new HttpError(400, 'bad_json'); }
   if (body === null || typeof body !== 'object') throw new HttpError(400, 'bad_json');
+  // The keys are looked at after parsing. Having the parser call back for every value costs over ten times as much
+  // on a large array, and this runs before the sender has proved anything. A list of what is left to look at, rather
+  // than a function that calls itself, so that deep nesting cannot run out of stack.
+  const todo: any[] = [body];
+  for (let o = todo.pop(); o; o = todo.pop()) {
+    if (Array.isArray(o)) {
+      for (const item of o) if (item !== null && typeof item === 'object') todo.push(item);
+      continue;
+    }
+    for (const key of Object.keys(o)) { // JSON.parse makes "__proto__" an ordinary key of the object, so it is among them
+      if (UNSAFE_KEYS.has(key)) throw new HttpError(400, 'bad_json');
+      if (o[key] !== null && typeof o[key] === 'object') todo.push(o[key]);
+    }
+  }
   return body;
 }
 

@@ -3,7 +3,7 @@ import { audit } from './audit.ts';
 import { config } from './config.ts';
 import { newId } from './crypto.ts';
 import { all, get, run, tx } from './db.ts';
-import { Counters, viewLimitFor } from './limits.ts';
+import { Counters, perAddress, viewLimitFor } from './limits.ts';
 import { dropUser, publish } from './sse.ts';
 import { HttpError, type Ctx, type Student, type User } from './types.ts';
 
@@ -76,7 +76,6 @@ export function revealsToday(userId: string): number {
 
 /** A limit counted per address ("chat:203.0.113.7") comes from a stranger, who can have as many addresses as they like.
  *  Only those make room when the table is full; a limit across everyone or on a signed-in person stays. */
-const perAddress = (key: string) => /[.:]/.test(key.slice(key.indexOf(':') + 1));
 const buckets = new Counters<{ n: number; reset: number }>(20_000, (b, now) => b.reset < now, (key) => !perAddress(key));
 /** Simple fixed-window limiter for public endpoints. */
 export function rateLimit(key: string, max: number, windowMs: number) {

@@ -8,7 +8,7 @@
 //
 // The layout is the repository's own, because the server finds the web app relative to itself. Development and the
 // tests keep running the .ts sources; nothing here changes them. Node's built-in modules only.
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import { dirname, extname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -47,7 +47,9 @@ cpSync(join(root, 'package.json'), join(out, 'package.json'));
 // ── The web app ──────────────────────────────────────────────────────────────────────────────────────────────────
 const COMPRESSES = new Set(['.html', '.js', '.css', '.svg', '.json', '.webmanifest', '.txt']);
 const dist = join(out, 'web', 'dist');
-cpSync(join(root, 'web', 'dist'), dist, { recursive: true, filter: (from) => !(/\.(br|gz)$/.test(from) && existsSync(from.replace(/\.(br|gz)$/, ''))) });
+// Copied from the folder itself, also when web/dist is a link to one. A link would be copied as a link, and the
+// compressed copies below would then be written through it, into the folder this build was made from.
+cpSync(realpathSync(join(root, 'web', 'dist')), dist, { recursive: true, filter: (from) => !(/\.(br|gz)$/.test(from) && existsSync(from.replace(/\.(br|gz)$/, ''))) });
 let plain = 0;
 let smallest = 0;
 for (const file of filesIn(dist)) {
