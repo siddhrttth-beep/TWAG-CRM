@@ -89,8 +89,8 @@ const add = async (page, name, extra = {}) => (await call(page, 'POST', '/api/st
     let lost = 0;
     await c.route('**/api/calls/*/end', async (route) => { if (lost++) return route.fallback(); await route.fetch(); return route.abort('connectionreset'); });
     await c.click('.callbar .btn');
-    await c.waitForSelector('.toast');
-    const said = (await toasts(c)).join(' ');
+    await c.waitForSelector('.toast:has-text("saved")');
+    const said = (await toasts(c)).find((t) => t.includes('saved'));
     check('a lost answer is not reported as "not saved"', /may not have been saved/.test(said), said);
     if (await c.locator('.callbar .btn').count()) await c.click('.callbar .btn', { timeout: 1500 }).catch(() => {});
     await c.waitForSelector('.callbar', { state: 'detached' });

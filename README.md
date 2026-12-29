@@ -81,7 +81,7 @@ Needs Node.js 22.18 or newer. The server has no third-party packages; only the w
 ```bash
 cd web && npm ci && npm run build && cd ..
 npm start                # demo mode with sample data, http://localhost:8080
-npm test                 # 195 server tests
+npm test                 # 200 server tests
 node test/browser/all.cjs  # the browser checks: journeys, outages, restarts, every screen (needs Playwright, and web built)
 
 # a real office: no sample data; the first start prints one manager sign-in and one device code
