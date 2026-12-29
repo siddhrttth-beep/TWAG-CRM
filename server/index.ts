@@ -1,4 +1,5 @@
 import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { BootError, prepare } from './boot.ts';
 import { config } from './config.ts';
 import { db } from './db.ts';
@@ -20,14 +21,21 @@ try {
 }
 if (config.demo) setInterval(() => { if (refreshDemoData()) console.log('Demo data refreshed for today.'); }, 10 * 60_000).unref();
 
-export const server = createServer(handle);
-// The host's proxy keeps idle connections to this server open and reuses them. Node closes an idle connection after
-// 5 seconds by default; a request the proxy sends at that moment is reset and the visitor gets a 502. Outlive the proxy.
-server.keepAliveTimeout = 120_000;
-server.headersTimeout = 125_000;
+export const server = createServer({
+  // The host's proxy keeps idle connections to this server open and reuses them. Node closes an idle connection after
+  // 5 seconds by default; a request the proxy sends at that moment is reset and the visitor gets a 502. Outlive the proxy.
+  keepAliveTimeout: 120_000,
+  // A sender has one minute to finish a request it has started (Node allows five), and is checked every 5 seconds
+  // instead of every 30, so a half-sent upload cannot hold memory or a connection for long. The clock stops once the
+  // request is in: an idle connection waiting for its next request and a live stream being sent are not affected.
+  // Node's one-minute limit for the header lines is counted the same way, from the start of each request, so it
+  // does not have to outlast the keep-alive time and is left as it is.
+  requestTimeout: 60_000,
+  connectionsCheckingInterval: 5_000,
+}, handle);
 server.on('error', (e) => { console.error(e); process.exit(1); }); // cannot listen: say so and stop
 server.listen(config.port, () => {
-  console.log(`EduCRM listening on :${config.port}${config.demo ? ' (demo mode)' : ''}`);
+  console.log(`EduCRM listening on :${(server.address() as AddressInfo).port}${config.demo ? ' (demo mode)' : ''}`);
   keepAwake();
 });
 

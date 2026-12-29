@@ -45,3 +45,52 @@ export function setLimit(key: LimitKey, value: number) {
   setSetting(`limit_${key}`, String(value));
   cache = null;
 }
+
+// ── Counting tables ──────────────────────────────────────────────────────────────────────────────────────────────
+/**
+ * A table for the short-lived counters behind the rate limits and the sign-in throttle. Its keys are chosen by whoever
+ * is calling (an address, an email), so it must not be able to grow without end or cost more as it fills:
+ * - entries past their time are swept once a minute, not on the path of a request;
+ * - it never holds more than `max` entries. When it is full, the entry that has gone longest without being set makes
+ *   room (with one lifetime for all, that is the one nearest its end), skipping those `keep` names: counters that are
+ *   not tied to a caller's address (a ceiling across everyone, a signed-in person's own limit) must not be pushed out
+ *   by someone who keeps changing address. `perAddress` below tells the two kinds apart.
+ */
+export class Counters<V> extends Map<string, V> {
+  #max: number;
+  #expired: (value: V, now: number) => boolean;
+  #keep: (key: string) => boolean;
+  constructor(max: number, expired: (value: V, now: number) => boolean, keep: (key: string) => boolean = () => false) {
+    super();
+    this.#max = max;
+    this.#expired = expired;
+    this.#keep = keep;
+    setInterval(() => this.sweep(), 60_000).unref();
+  }
+  sweep(now = Date.now()) {
+    for (const [key, value] of this) if (this.#expired(value, now)) this.delete(key);
+  }
+  set(key: string, value: V) {
+    // An entry set again becomes the newest, so the order is always by when each was last set.
+    if (!this.delete(key) && this.size >= this.#max) {
+      let oldest: string | undefined;
+      for (const k of this.keys()) {
+        oldest ??= k;
+        if (!this.#keep(k)) { oldest = k; break; }
+      }
+      if (oldest !== undefined) this.delete(oldest); // every entry is one to keep: the bound still holds
+    }
+    return super.set(key, value);
+  }
+}
+
+/**
+ * True for a counter kept per caller address, such as "chat:203.0.113.7" or "book:2001:db8::7". What follows the
+ * limit's name is what the count is kept against, and of the things that is today (an address, the word "all", an id
+ * the server made) only an address has a dot or a colon in it. Anything else is taken as not tied to an address and
+ * is never pushed out of a full table. So the one way for a new limit to go wrong is a key that has a dot or a colon
+ * without being an address (an email, a time of day): it would make room the way an address does, and a flood of
+ * addresses could clear it. Give such a limit a key without them. test/core.test.ts lists every key in use with the
+ * kind it must be.
+ */
+export const perAddress = (key: string) => /[.:]/.test(key.slice(key.indexOf(':') + 1));
