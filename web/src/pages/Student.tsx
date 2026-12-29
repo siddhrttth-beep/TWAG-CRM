@@ -3,7 +3,7 @@ import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffec
 import type { Me } from '../App';
 import { api, ApiError, explain, serverNow, useData } from '../lib/api';
 import { at, CHANNEL, clock, dateShort, dayLabel, dayStart, due, KIND, parts, rupees, shortDate, STAGES } from '../lib/fmt';
-import { Avatar, ChannelIcon, CollegeField, CourseField, cx, Dialog, Field, go, Menu, OwnerPick, Pick, SelectField, toast, Stage, useAction, useOnce, Waiting, type Person } from '../lib/ui';
+import { Avatar, ChannelIcon, CollegeField, CourseField, cx, Dialog, Field, go, Menu, OwnerPick, Pick, SelectField, toast, Stage, useAction, useOnce, useOpen, Waiting, type Person } from '../lib/ui';
 import { EscalateDialog, EscalationNote, type EscalationInfo } from './Escalations';
 import { SessionDialog } from './Session';
 import { Problem, useEntryKey, useSave } from './Students';
@@ -123,7 +123,7 @@ export function Student({ me, id }: { me: Me; id: string }) {
 }
 
 function Record({ me, id, data, reload, queue }: { me: Me; id: string; data: Data; reload: () => Promise<void>; queue: Queue }) {
-  const [dialog, setDialog] = useState<'' | 'session' | 'visit' | 'consent' | 'erase' | 'enquiry' | 'lost' | 'pay' | 'escalate'>('');
+  const [dialog, setDialog, closeDialog] = useOpen<'' | 'session' | 'visit' | 'consent' | 'erase' | 'enquiry' | 'lost' | 'pay' | 'escalate'>('');
   const [more, setMore] = useState(false); // the rest of the enquiry, and the privacy card, open on request
   const [privacy, setPrivacy] = useState(false);
   const s = data.student;
@@ -218,14 +218,14 @@ function Record({ me, id, data, reload, queue }: { me: Me; id: string; data: Dat
           </div>
         </div>
       </div>
-      {dialog === 'session' && <SessionDialog student={s} onClose={() => setDialog('')} onDone={() => { setDialog(''); reload(); }} />}
-      {dialog === 'visit' && <VisitDialog id={id} onClose={() => setDialog('')} />}
-      {dialog === 'consent' && <ConsentDialog id={id} channels={s.consent.channels} onClose={() => setDialog('')} />}
-      {dialog === 'erase' && <EraseDialog id={id} name={s.name} onClose={() => setDialog('')} />}
-      {dialog === 'enquiry' && <EnquiryDialog s={s} fee={data.fees.quoted} courses={data.courses} colleges={data.colleges} onClose={() => setDialog('')} save={patch} />}
-      {dialog === 'escalate' && data.escalation && <EscalateDialog studentId={s.id} name={s.name} info={data.escalation} onClose={() => setDialog('')} onDone={() => { setDialog(''); reload(); }} />}
-      {dialog === 'lost' && <LostDialog name={s.name} reasons={data.lostReasons} onClose={() => setDialog('')} save={(lost) => patch({ lost })} />}
-      {dialog === 'pay' && <PaymentDialog id={id} fees={data.fees} onClose={() => setDialog('')} onDone={() => { setDialog(''); reload(); }} />}
+      {dialog === 'session' && <SessionDialog student={s} onClose={closeDialog} onDone={() => { closeDialog(); reload(); }} />}
+      {dialog === 'visit' && <VisitDialog id={id} onClose={closeDialog} />}
+      {dialog === 'consent' && <ConsentDialog id={id} channels={s.consent.channels} onClose={closeDialog} />}
+      {dialog === 'erase' && <EraseDialog id={id} name={s.name} onClose={closeDialog} />}
+      {dialog === 'enquiry' && <EnquiryDialog s={s} fee={data.fees.quoted} courses={data.courses} colleges={data.colleges} onClose={closeDialog} save={patch} />}
+      {dialog === 'escalate' && data.escalation && <EscalateDialog studentId={s.id} name={s.name} info={data.escalation} onClose={closeDialog} onDone={() => { closeDialog(); reload(); }} />}
+      {dialog === 'lost' && <LostDialog name={s.name} reasons={data.lostReasons} onClose={closeDialog} save={(lost) => patch({ lost })} />}
+      {dialog === 'pay' && <PaymentDialog id={id} fees={data.fees} onClose={closeDialog} onDone={() => { closeDialog(); reload(); }} />}
     </section>
   );
 }
@@ -304,11 +304,11 @@ function NextStep({ s, patch }: { s: Rec; patch: (b: object) => Promise<unknown>
           </div>
         </>) : (
           <form className="next-form" onSubmit={(e: FormEvent) => { e.preventDefault(); save(); }}>
-            <input className="input" value={text} onChange={(e) => setText(e.target.value)} placeholder="What happens next?" maxLength={160} required aria-label="Next step" />
+            <input className="input" value={text} onChange={(e) => { setText(e.target.value); setEditing(true); /* a step set by someone else meanwhile does not take the form away */ }} placeholder="What happens next?" maxLength={160} required aria-label="Next step" />
             <div className="btn-row">
               <Pick small label="Due" value={chosen[0]} onChange={setWhen} options={choices.map(([label]) => [label, label] as const)} />
               <span className="sp" />
-              {editing && <button type="button" className="btn sm ghost" onClick={() => setEditing(false)}>Cancel</button>}
+              {editing && <button type="button" className="btn sm ghost" onClick={() => { setEditing(false); setText(''); }}>Cancel</button>}
               <button className="btn sm primary" disabled={!text.trim() || saving} aria-busy={saving}>{saving ? 'Saving…' : 'Save'}</button>
             </div>
             {fail && <p className="err" role="alert">{fail.text}</p>}
@@ -343,9 +343,10 @@ function useHistory(id: string, data: Data, beforeAdding: () => void) {
   }, [older, data.timeline]);
   const earlier = older ? older.earlier : data.earlier ?? null;
   const [more, loading] = useChange(async () => {
+    const then = data.timeline; // an entry that slips out of the newest hundred while the answer is on its way is kept from here
     const r = await api<{ timeline: Item[]; earlier: string | null }>('GET', `/api/students/${id}?before=${encodeURIComponent(earlier!)}`);
     beforeAdding();
-    setOlder((o) => ({ rows: [...r.timeline, ...(o?.rows || [])], earlier: r.earlier }));
+    setOlder((o) => ({ rows: [...r.timeline, ...(o?.rows || then)], earlier: r.earlier }));
   });
   return { items, earlier, more, loading };
 }
@@ -405,10 +406,16 @@ function Conversation({ me, data, id, reload, onVisit }: { me: Me; data: Data; i
     setNotes('');
   };
   const wasOn = useRef('');
-  useEffect(() => { const was = wasOn.current; wasOn.current = callId || ''; if (was && !callId && !ended.includes(was)) closedElsewhere(); }, [callId]);
+  useEffect(() => { const was = wasOn.current; wasOn.current = callId || ''; 
+    if (!was || callId || ended.includes(was)) return;
+    // Ended from here after all, only the answer was lost: the notes are already on the timeline with the call.
+    if (notes.trim() && data.timeline.find((i) => i.id === was)?.body.trim() === notes.trim()) { setNotes(''); return; }
+    closedElsewhere();
+  }, [callId]);
+  const [endKey] = useEntryKey([callId, notes]); // an answer lost on the way back: pressing End call again gets that answer, not "no such call"
   const [endCall, ending] = useChange(async () => {
     if (!call) return;
-    try { await api('POST', `/api/calls/${call.id}/end`, { seconds: Math.max(0, Math.round((serverNow() - call.since) / 1000)), notes }); }
+    try { await api('POST', `/api/calls/${call.id}/end`, { seconds: Math.max(0, Math.round((serverNow() - call.since) / 1000)), notes, once: endKey }); }
     catch (e) {
       if (!(e instanceof ApiError && e.status === 404)) throw e; // any other failure: the bar and the notes stay for another try
       closedElsewhere();
@@ -420,9 +427,9 @@ function Conversation({ me, data, id, reload, onVisit }: { me: Me; data: Data; i
   });
   const [videoKey, renewVideo] = useOnce();
   const [startVideo, opening] = useChange(async () => {
-    const r = await api<{ room: string }>('POST', `/api/students/${id}/video`, { once: videoKey });
+    const r = await api<{ room: string; sentVia: string | null }>('POST', `/api/students/${id}/video`, { once: videoKey });
     window.open(r.room, '_blank', 'noopener');
-    toast('Video room opened. The join link was sent to the student.');
+    toast(r.sentVia ? `Video room opened. The join link went to the student by ${r.sentVia}.` : 'Video room opened. No link was sent: there is no number, or no consent for WhatsApp or SMS.');
     renewVideo();
     reload();
   });

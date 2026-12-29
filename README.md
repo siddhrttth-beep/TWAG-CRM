@@ -81,7 +81,8 @@ Needs Node.js 22.18 or newer. The server has no third-party packages; only the w
 ```bash
 cd web && npm ci && npm run build && cd ..
 npm start                # demo mode with sample data, http://localhost:8080
-npm test                 # 49 server tests
+npm test                 # 195 server tests
+node test/browser/all.cjs  # the browser checks: journeys, outages, restarts, every screen (needs Playwright, and web built)
 
 # a real office: no sample data; the first start prints one manager sign-in and one device code
 EDUCRM_MANAGER_EMAIL=you@office.example npm run serve
@@ -108,7 +109,7 @@ npm run build -- /tmp/educrm-build && node scripts/check.mjs /tmp/educrm-build
 - `EDUCRM_KEEP_AWAKE=1` makes the server ask for its own health page (`/public/time`) every 4 minutes at the address in `EDUCRM_PUBLIC_URL`, or `RENDER_EXTERNAL_URL`, which Render sets itself (`server/keepawake.ts`).
 - `.github/workflows/keep-awake.yml` asks for the same page from GitHub every 10 minutes and waits through a start, because only a request from outside can start a stopped service. GitHub runs schedules late when it is busy and switches them off after 60 days without a commit, so it is a backstop.
 
-What the free plan still cannot promise: Render may restart a free service at any time, and each restart or deploy begins with fresh demo data, so browsers register again. An always-on free service uses 744 of the workspace's 750 free hours a month, so it must be the only free web service there. A paid instance with a disk at `/data` removes all three limits.
+What the free plan still cannot promise: Render may restart a free service at any time, and each restart or deploy begins with fresh demo data, so each open browser registers itself again and asks for the sign-in once. An always-on free service uses 744 of the workspace's 750 free hours a month, so it must be the only free web service there. A paid instance with a disk at `/data` removes all three limits.
 
 ## Settings
 
@@ -126,6 +127,7 @@ What the free plan still cannot promise: Render may restart a free service at an
 | `EDUCRM_MANAGER_VIEW_LIMIT` | Starting value for the records a manager can open in ten minutes (20 to 300) | `120` |
 | `EDUCRM_PAGE_SIZE` | Starting value for rows per list page (10 to 100) | `25` |
 | `EDUCRM_IDLE_MINUTES` | Sign-out after no activity (5 to 240) | `60` |
+| `EDUCRM_AUDIT_RECHECK_SECONDS` | How often the access log's chain is checked again in the background | `60` |
 | `EDUCRM_AUDIT_KEY` | Base64 32-byte key for the access log's chain. Generated into the data folder if unset. | generated |
 | `EDUCRM_DATA_KEY`, `EDUCRM_INDEX_KEY` | Base64 32-byte keys for contact encryption and look-up. Generated into the data folder if unset. | generated |
 | `EDUCRM_GATEWAY_KEY` | Shared secret that provider webhooks must send in `x-gateway-key` | generated |
@@ -168,7 +170,7 @@ server/      Node.js server (TypeScript, run directly by Node)
   routes-*.ts    API
   seed.ts        synthetic data
 web/         React app (Vite) and the public chat and booking pages; src/tawg.css is the TAWG theme, day and night
-test/        end-to-end server tests
+test/        server tests; test/browser/ drives the real app in Chromium, faults of the host included
 docs/        architecture diagram, security note, cost sheet, stack brief, slides, screenshots
 ```
 

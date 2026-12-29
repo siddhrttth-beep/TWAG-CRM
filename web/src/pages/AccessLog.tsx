@@ -4,7 +4,6 @@ import type { Me } from '../App';
 import { api, useData } from '../lib/api';
 import { ago, dateShort, parts, ROLE } from '../lib/fmt';
 import { cx, Pages, Pick, Tile, toast, useAction, Waiting } from '../lib/ui';
-import { useFresh } from './Calendar';
 import { AlertCard, type Alert } from './Team';
 
 type Row = { seq: number; at: number; actorId: string | null; actor: string; role: string | null; device: string | null; network: string; action: string; targetId: string | null; target: string | null; detail: string | null; result: string };
@@ -16,7 +15,7 @@ const ACTION: Record<string, string> = {
   'student.view': 'Viewed student', 'student.create': 'Added student', 'student.stage': 'Changed stage', 'student.assign': 'Assigned student', 'student.erase': 'Erased student data',
   'students.list': 'Opened the student list', 'students.search': 'Searched students', 'students.refine': 'Narrowed a search', 'queue.view': 'Opened Today', 'pipeline.view': 'Opened the pipeline', 'calendar.view': 'Opened the calendar', 'team.view': 'Opened Team',
   'contact.reveal': 'Revealed contact', 'consent.update': 'Updated consent', 'message.send': 'Sent a message', 'call.start': 'Started a call', 'video.start': 'Started a video session',
-  'copy.blocked': 'Tried to copy', 'print.blocked': 'Tried to print', 'export.blocked': 'Tried to export',
+  'copy.blocked': 'Tried to copy', 'print.blocked': 'Tried to print', 'export.blocked': 'Tried to export', 'screen.error': 'A screen failed to open',
   'device.enrol': 'Registered a device', 'device.revoke': 'Revoked a device', 'device.code': 'Created an enrolment code', 'network.add': 'Added an office network', 'network.remove': 'Removed an office network',
   'alert.resolve': 'Reviewed an alert', 'settings.change': 'Changed a setting', 'gateway.simulate': 'Ran a channel test', 'walkin.view': 'Opened the walk-in list',
   'student.edit': 'Edited student details', 'student.match': 'Matched a number already on file', 'student.lost': 'Closed as lost', 'student.reopen': 'Reopened student',
@@ -53,11 +52,10 @@ export function AccessLog({ me, query }: { me: Me; query: URLSearchParams }) {
   if (blocked) params.set('result', 'blocked');
   const url = `/api/audit?${params}`;
   const all = useData<Data>(url, ['alert']);
-  const { data, reload } = all;
+  const { data, fresh, error, reload } = all;
   // The rows on screen stay while the next page or filter loads. If that load fails they are not the answer to what was
   // asked, so the reason takes their place; the alerts and the chain check above do not depend on the filters and stay.
-  const fresh = useFresh(all, url);
-  const list = fresh.data || (fresh.error ? null : data);
+  const list = fresh || !error ? data : null;
   const pick = (set: (v: any) => void) => (v: any) => { set(v); setPage(1); };
   const [verify, verifying] = useAction(async () => {
     const r = await api('POST', '/api/audit/verify');
@@ -66,7 +64,7 @@ export function AccessLog({ me, query }: { me: Me; query: URLSearchParams }) {
   });
   // The date under each time belongs to the rows on screen: it appears with the rows of a longer period, not while they load.
   const shown = useRef(days);
-  if (fresh.data) shown.current = days;
+  if (fresh) shown.current = days;
   const multiDay = shown.current !== '1';
 
   return (
@@ -86,8 +84,8 @@ export function AccessLog({ me, query }: { me: Me; query: URLSearchParams }) {
         <span className="sp" />
         <div className="seg"><button aria-pressed={!blocked} onClick={() => pick(setBlocked)(false)}>All</button><button aria-pressed={blocked} onClick={() => pick(setBlocked)(true)}>Blocked</button></div>
       </div>
-      <div className="card scroll" aria-busy={!!list && !fresh.data}>
-        {!list ? <Waiting of={fresh} what="the access log" /> : list.rows.length === 0 ? <div className="empty"><b>No entries</b>Nothing matches these filters.</div> : (
+      <div className="card scroll" aria-busy={!!list && !fresh}>
+        {!list ? <Waiting of={{ data: null, error, reload }} what="the access log" /> : list.rows.length === 0 ? <div className="empty"><b>No entries</b>Nothing matches these filters.</div> : (
           <table className="tbl">
             <thead><tr><th>Time</th><th>Person</th><th>Action</th><th>Student</th><th>Device</th><th>Network</th><th>Result</th></tr></thead>
             <tbody>{list.rows.map((r) => (

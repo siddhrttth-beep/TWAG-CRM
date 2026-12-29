@@ -126,9 +126,30 @@ function settle() {
   for (const w of watchers) w();
 }
 const announce = (event: string) => window.dispatchEvent(new CustomEvent('educrm', { detail: { event, data: {} } }));
-/** Tells every mounted useData to load again: sent when the connection or the live stream comes back, because the live
- *  events of the time in between were missed. */
-export const resync = () => announce('resync');
+// When every screen was last told to load again, and how long the next time has to wait after it.
+const CALM_MS = 60_000;
+let synced = -Infinity;
+let gap = 0;
+let next = 0;
+/**
+ * Tells every mounted useData to load again: sent when the connection or the live stream comes back, because the live
+ * events of the time in between were missed. The first time it is sent at once. A host that fails some requests and
+ * answers others makes the connection go and come back over and over, and reloading everything each time would be the
+ * flood that keeps a small server down, so until a minute has passed quietly each further time waits longer: 3 seconds
+ * after the one before it, then 6, up to 30.
+ */
+export function resync() {
+  if (next) return; // one is already on its way
+  const since = performance.now() - synced;
+  if (since > CALM_MS) gap = 0;
+  const send = () => {
+    next = 0;
+    synced = performance.now();
+    gap = Math.min(30_000, Math.max(3000, gap * 2));
+    announce('resync');
+  };
+  if (since >= gap) send(); else next = window.setTimeout(send, gap - since);
+}
 
 function trouble() {
   if (down) return;
@@ -352,14 +373,21 @@ export function keeping() { const from = era; return (url: string, data: unknown
  *  ones load. Any other change of address is another record, and nothing of the old one is shown under it. */
 const sameList = (a: string | null, b: string | null) => !!a && !!b && a.split('?')[0] === b.split('?')[0];
 
+/** What a screen holds: the address it last asked for, the rows it has, and the address those rows really came from. */
+type Loaded<T> = { url: string | null; data: T | null; from: string | null; error: ApiError | null };
+const NOTHING = { data: null, from: null };
+const remembered = <T>(url: string | null) => (url !== null && kept.has(url) ? { data: kept.get(url) as T, from: url } : null);
+const onScreen = <T>(s: Loaded<T>, url: string | null) => (s.url === url || (!(url !== null && kept.has(url)) && sameList(s.url, url)) ? { data: s.data, from: s.from } : remembered<T>(url) ?? NOTHING);
+
 /**
  * Loads a resource and reloads it when a matching live event arrives, the window comes back into view or the
  * connection returns. A load that failed because the server did not answer is tried again by itself, further apart
  * each time, for as long as the screen is open.
  * `data` stays null until the first answer; `error` is set when the latest load failed; keep showing `data` when `stale`.
+ * `fresh` says that `data` is an answer to this very address, and not the rows of the filter or week before it.
  */
 export function useData<T = any>(url: string | null, events: string[] = [], match?: (data: any) => boolean) {
-  const [state, setState] = useState<{ url: string | null; data: T | null; error: ApiError | null }>(() => ({ url, data: url !== null && kept.has(url) ? (kept.get(url) as T) : null, error: null }));
+  const [state, setState] = useState<Loaded<T>>(() => ({ url, ...(remembered<T>(url) ?? NOTHING), error: null }));
   const turn = useRef(0);
   const again = useRef({ timer: 0, tries: 0 });
   const reload = useCallback((): Promise<void> => {
@@ -372,11 +400,11 @@ export function useData<T = any>(url: string | null, events: string[] = [], matc
         if (from === era) keep(url, data);
         if (turn.current !== mine) return;
         again.current.tries = 0;
-        setState({ url, data, error: null });
+        setState({ url, data, from: url, error: null });
       },
       (error) => {
         if (turn.current !== mine) return;
-        setState((s) => ({ url, data: s.url === url ? s.data : kept.has(url) ? (kept.get(url) as T) : sameList(s.url, url) ? s.data : null, error }));
+        setState((s) => ({ url, ...onScreen(s, url), error }));
         // No answer, or a fault on the server's side: ask again by itself. A fault is given three more chances; an
         // answer such as "not found" or "not yours" is final.
         const faults = error instanceof ApiError && error.status >= 500 && !passing(error);
@@ -414,10 +442,9 @@ export function useData<T = any>(url: string | null, events: string[] = [], matc
   }, [reload, key]);
   // What is shown belongs to the address asked for now: the state when it is for this address, else what was kept for
   // it, else (the same list with other filters) the rows already on screen, else nothing.
-  const own = state.url === url;
-  const data = own ? state.data : url !== null && kept.has(url) ? (kept.get(url) as T) : sameList(state.url, url) ? state.data : null;
-  const error = own ? state.error : null;
+  const { data, from } = onScreen(state, url);
+  const error = state.url === url ? state.error : null;
   // `loading`: nothing to show yet and nothing has failed. `stale`: what is on screen is from an earlier load, because the
   // latest one failed. A screen shows <Waiting> until there is data; the shell says when the connection is in trouble.
-  return { data, error, reload, loading: !!url && data === null && error === null, stale: data !== null && error !== null };
+  return { data, fresh: data !== null && from === url, error, reload, loading: !!url && data === null && error === null, stale: data !== null && error !== null };
 }

@@ -21,7 +21,7 @@ import { unreadMessages, unreadNotices, waitingOnMe } from './routes-work.ts';
 import { dropDevice, publish } from './sse.ts';
 import {
   absent, addInteraction, canSee, claimCall, createStudent, emailTyped, findByContact, findStudent, mobile, moment, num, openCall, record, row, scope,
-  setStage, tellStudent, timeline, typed, wholeRupees,
+  setStage, tellStudent, timeline, typed, wholeRupees, tenDigits,
 } from './students.ts';
 import { CHANNELS, HttpError, STAGES, type Channel, type Ctx, type Student } from './types.ts';
 
@@ -329,8 +329,9 @@ on('GET', '/api/students', (req) => {
   const params: (string | number)[] = [...sc.params];
   if (q) {
     // A full number finds its student through the keyed index. Partial numbers cannot be searched, by design.
-    const digits = q.replace(/\D/g, '');
-    if (digits.length === 10 && digits.length === q.replace(/[\s+-]/g, '').length) (where.push('s.phone_idx=?'), params.push(blind(digits)));
+    // It is found however it was typed: with +91, 0091 or a leading 0, with spaces, dashes or brackets.
+    const digits = /^[\d\s()+.-]+$/.test(q) ? tenDigits(q) : '';
+    if (digits.length === 10) (where.push('s.phone_idx=?'), params.push(blind(digits)));
     else (where.push('s.name LIKE ?'), params.push(`%${q.replace(/[%_]/g, '')}%`));
   }
   if (filter === 'mine') (where.push('s.owner_id=?'), params.push(u.id));
@@ -527,7 +528,7 @@ on('POST', '/api/students', (req) => {
     if (!match) forgetCatalog();
     if (walkin) tellStudent(s.id);
     publish('queue', {});
-    return { id: s.id, existing: !!match };
+    return { id: s.id, existing: !!match, assigned: !!findStudent(s.id)?.owner_id };
   });
 });
 

@@ -3,7 +3,7 @@ import { useState, type FormEvent } from 'react';
 import type { Me } from '../App';
 import { api, useData } from '../lib/api';
 import { clock } from '../lib/fmt';
-import { Avatar, CollegeField, CourseField, Dialog, Field, Tile, toast, useAction, useOnce, Waiting } from '../lib/ui';
+import { Avatar, CollegeField, CourseField, Dialog, Field, Tile, toast, useAction, useOnce, useOpen, Waiting } from '../lib/ui';
 import { checkMobile, mobileDigits, useEntryKey, useSave } from './Students';
 
 const EMPTY = { name: '', phone: '', course: '', college: '', purpose: '', consent: false };
@@ -20,13 +20,13 @@ export function WalkIns({ me }: { me: Me }) {
   const { data, reload } = today;
   const [f, setF] = useState(EMPTY);
   const [round, setRound] = useState(0);
-  const [editing, setEditing] = useState<Visit | null>(null);
+  const [editing, setEditing, closeEditing] = useOpen<Visit | null>(null);
   const [once, renew] = useEntryKey(f);
   const set = (k: string) => (e: { target: { value: string } }) => setF((x) => ({ ...x, [k]: e.target.value }));
   const [register, busy, fail] = useSave(async () => {
     checkMobile(f.phone);
     const r = await api('POST', '/api/students', { ...f, phone: mobileDigits(f.phone), source: 'Walk-in', channels: ['call', 'whatsapp', 'sms'], once });
-    toast(r.existing ? `${f.name} was already on file. The visit is on their timeline.` : me.role === 'counsellor' ? `${f.name} is registered and added to your students.` : `${f.name} is registered. A counsellor has been told.`);
+    toast(r.existing ? `${f.name} was already on file. The visit is on their timeline.` : me.role === 'counsellor' ? `${f.name} is registered and added to your students.` : r.assigned ? `${f.name} is registered. A counsellor has been told.` : `${f.name} is registered and waits for a counsellor.`);
     setF(EMPTY);
     setRound((n) => n + 1);
     renew();
@@ -89,7 +89,7 @@ export function WalkIns({ me }: { me: Me }) {
           </>)}
         </div>
       </div>
-      {editing && <EditVisit v={editing} courses={data?.courses || []} colleges={data?.colleges || []} onClose={() => setEditing(null)} onDone={() => { setEditing(null); reload(); }} />}
+      {editing && <EditVisit v={editing} courses={data?.courses || []} colleges={data?.colleges || []} onClose={closeEditing} onDone={() => { closeEditing(); reload(); }} />}
     </section>
   );
 }

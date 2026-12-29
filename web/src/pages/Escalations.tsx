@@ -2,7 +2,8 @@ import { ArrowUp, Check } from 'lucide-react';
 import { useState } from 'react';
 import { api, ApiError, explain, useData } from '../lib/api';
 import { ago, span } from '../lib/fmt';
-import { cx, Dialog, Field, toast, useAction, useOnce, Waiting } from '../lib/ui';
+import { cx, Dialog, Field, toast, useAction, useOpen, Waiting } from '../lib/ui';
+import { useEntryKey } from './Students';
 
 export type Escalation = {
   id: string; studentId: string; studentName?: string; course?: string | null; raisedBy?: string; mine: boolean; level: 'lead' | 'manager'; holder: string;
@@ -15,12 +16,14 @@ const since = (t: number) => (ago(t) === 'Just now' ? 'just now' : `${ago(t)} ag
 const where = (e: Escalation) => (e.level === 'manager' ? 'With the manager' : `With ${e.holder}`);
 const left = (e: Escalation) => (e.dueAt ? (e.dueAt > Date.now() ? `${span(e.dueAt - Date.now())} before it moves to the manager` : 'Moving to the manager') : '');
 
+const GONE = 'This escalation is no longer waiting for you.';
+
 /** Raise a question one level: a counsellor to the team lead, a team lead to the manager. */
 export function EscalateDialog({ studentId, name, info, onClose, onDone }: { studentId: string; name: string; info: EscalationInfo; onClose: () => void; onDone: () => void }) {
   const [reason, setReason] = useState(info.reasons[0]);
   const [note, setNote] = useState('');
   const [error, setError] = useState('');
-  const [once] = useOnce();
+  const [once] = useEntryKey([reason, note]);
   const [raise, busy] = useAction(async () => {
     setError('');
     try { await api('POST', `/api/students/${studentId}/escalate`, { reason, note, once }); } catch (err) { setError(explain(err)); throw err; }
@@ -51,17 +54,17 @@ export function SettleDialog({ e, name, onClose, onDone }: { e: Escalation; name
   const [note, setNote] = useState('');
   const [error, setError] = useState('');
   // Deciding and passing on are different sends, each with its own key: a retry of one never passes for the other.
-  const [deciding] = useOnce();
-  const [passing] = useOnce();
+  const [deciding] = useEntryKey(['settle', note]);
+  const [passing] = useEntryKey(['pass', note]);
   const [send, busy] = useAction(async (path: 'settle' | 'pass') => {
     setError('');
     try {
-      await api('POST', `/api/escalations/${e.id}/${path}`, { note, once: path === 'settle' ? deciding : passing });
-      toast(path === 'settle' ? 'Decision sent.' : 'Passed to the manager.');
+      const r = await api<{ already?: boolean }>('POST', `/api/escalations/${e.id}/${path}`, { note, once: path === 'settle' ? deciding : passing });
+      toast(r.already ? GONE : path === 'settle' ? 'Decision sent.' : 'Passed to the manager.'); // decided a moment ago in another browser: that decision stands
     } catch (err) {
       // Decided or passed on a moment ago, by this person or another: there is nothing left to send.
       if (!(err instanceof ApiError && (err.status === 403 || err.status === 404 || err.code === 'already_escalated'))) { setError(explain(err)); throw err; }
-      toast('This escalation is no longer waiting for you.');
+      toast(GONE);
     }
     await onDone();
   }, { quiet: true });
@@ -82,7 +85,7 @@ export function SettleDialog({ e, name, onClose, onDone }: { e: Escalation; name
 
 /** On a student's record: the open escalation and what can be done with it, or the decision that came back. */
 export function EscalationNote({ info, name, onChange }: { info?: EscalationInfo; name: string; onChange: () => unknown }) {
-  const [settling, setSettling] = useState(false);
+  const [settling, setSettling, closeSettling] = useOpen(false);
   const e = info?.open || info?.last;
   if (!e) return null;
   const open = e.status === 'open';
@@ -95,7 +98,7 @@ export function EscalationNote({ info, name, onChange }: { info?: EscalationInfo
         <small>{open ? `${e.mine ? 'You' : e.raisedBy} · ${since(e.at)}${left(e) ? ` · ${left(e)}` : ''}` : `Settled ${since(e.resolvedAt || e.at)}`}</small>
         {open && e.canSettle && <button className="btn sm primary" onClick={() => setSettling(true)}>Decide</button>}
       </div>
-      {settling && <SettleDialog e={e} name={name} onClose={() => setSettling(false)} onDone={async () => { await onChange(); setSettling(false); }} />}
+      {settling && <SettleDialog e={e} name={name} onClose={closeSettling} onDone={async () => { await onChange(); closeSettling(); }} />}
     </div>
   );
 }
@@ -104,7 +107,7 @@ export function EscalationNote({ info, name, onChange }: { info?: EscalationInfo
 export function EscalationsCard({ hideEmpty }: { hideEmpty?: boolean }) {
   const q = useData<{ rows: Escalation[]; hours: number }>('/api/escalations', ['queue']);
   const { data, reload } = q;
-  const [settling, setSettling] = useState<Escalation | null>(null);
+  const [settling, setSettling, closeSettling] = useOpen<Escalation | null>(null);
   // Where the card is shown only when there is something in it, it does not flash while loading; a failed load is said either way.
   if (!data) return hideEmpty && !q.error ? null : <div className="card"><div className="card-h">Escalations</div><Waiting of={q} what="the escalations" /></div>;
   const open = data.rows.filter((e) => e.status === 'open');
@@ -130,7 +133,7 @@ export function EscalationsCard({ hideEmpty }: { hideEmpty?: boolean }) {
           ))}
         </div>
       )}
-      {settling && <SettleDialog e={settling} name={settling.studentName || 'Student'} onClose={() => setSettling(null)} onDone={async () => { await reload(); setSettling(null); }} />}
+      {settling && <SettleDialog e={settling} name={settling.studentName || 'Student'} onClose={closeSettling} onDone={async () => { await reload(); closeSettling(); }} />}
     </div>
   );
 }

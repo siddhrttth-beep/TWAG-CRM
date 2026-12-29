@@ -9,10 +9,10 @@ const { check, done, visitor, register, signIn, text, hash, until, inject, FAULT
 const NOT_ANSWERED = 'EduCRM is starting up and did not answer. Try again in a moment.';
 const AT_THE_GATE = { 'a JSON 500': 'The server hit a problem. Try again in a moment.', [SIGNED_OUT]: 'You were signed out. Sign in to carry on.' };
 const NOT_SAVED = {
-  'an HTML 502 page': 'EduCRM is restarting, so that was not saved. Try again in a moment.',
-  'an HTML 503 page': 'EduCRM is restarting, so that was not saved. Try again in a moment.',
-  'a reply cut off half way': 'EduCRM is restarting, so that was not saved. Try again in a moment.',
-  'a refused connection': 'The server could not be reached, so that was not saved. Try again.',
+  'an HTML 502 page': 'EduCRM is restarting, so that may not have been saved. Try again in a moment.',
+  'an HTML 503 page': 'EduCRM is restarting, so that may not have been saved. Try again in a moment.',
+  'a reply cut off half way': 'EduCRM is restarting, so that may not have been saved. Try again in a moment.',
+  'a refused connection': 'The server could not be reached, so that may not have been saved. Try again.',
   'a JSON 500': 'The server hit a problem. Try again in a moment.',
   [HUNG]: 'The server took too long to answer, so that may not have been saved. Check before you try again.',
 };

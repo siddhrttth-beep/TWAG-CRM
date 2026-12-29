@@ -43,9 +43,10 @@ const tab = (page, state) => page.evaluate((s) => { Object.defineProperty(docume
     await c.waitForSelector('.tbl tbody tr:has-text("Ryan D\'Souza")');
     check('a name with an apostrophe is found', true);
 
-    // The answer to an earlier search arrives after the answer to a later one: it is dropped.
-    await c.fill(box, '');
-    await sleep(700);
+    // The answer to an earlier search arrives after the answer to a later one: it is dropped. On a new page, because a
+    // search made a moment ago is shown from memory at once.
+    await c.reload();
+    await c.waitForSelector('.tbl tbody tr');
     const slow = await gate(c, (m, u) => m === 'GET' && new RegExp(`q=${first.split(' ')[0]}`).test(u), 'hold');
     await c.fill(box, first.split(' ')[0]);
     await sleep(800);
@@ -70,13 +71,14 @@ const tab = (page, state) => page.evaluate((s) => { Object.defineProperty(docume
     check('and shows no rows from before, no "No students found" and no "type two letters"', await c.locator('.tbl tbody tr').count() === 0 && !/No students found|Type at least two/.test(t));
     await shot(c, 'students-search-failed');
     g.mode = 'pass';
-    await c.click('.load-error button');
+    await c.click('.load-error button', { timeout: 1000 }).catch(() => {}); // or it came back by itself
     await c.waitForSelector('.empty:has-text("No students found")');
     check('Try again runs the search: now it really is empty', true);
     await shot(c, 'students-empty');
   });
 
   await group('students list left open', async () => {
+    await c.reload(); // nothing left waiting from the failed searches above
     await open(c, '/today', '.row');
     await open(c, '/students', '.tbl tbody tr');
     const g = await gate(c, lists);

@@ -75,6 +75,28 @@ async function liveUpdates(browser, base) {
   await ctx.close();
 }
 
+/** One request keeps failing while the rest of the server answers. The connection then seems to go and come back all the
+ *  time, and that must not turn into a flood: the screen says what failed, and the requests stay few. */
+async function oneFailing(browser, base) {
+  const { ctx, page } = await visitor(browser, { name: 'one failing' });
+  await register(page, base);
+  await signIn(page, 'Counsellor');
+  const seen = calls(page);
+  for (const [name, view, path] of [['Today', 'today', '/api/today'], ['Students', 'students', '/api/students']]) {
+    const broken = await inject(page, 'an HTML 502 page', (r) => new URL(r.url()).pathname === path);
+    await page.goto(`${base}/#/${view}`);
+    await page.reload(); // a new page has nothing kept to paint from
+    const failed = async () => (await text(page, '.view')).includes("Couldn't load");
+    check(`${name} fails alone: the screen says so within six seconds`, await until(failed, 6000), (await text(page, '.view')).slice(0, 120));
+    seen.length = 0;
+    await pause(6000);
+    check(`${name} fails alone: at most twenty requests in the next six seconds, all kinds together`, seen.length <= 20, `${seen.length} requests`);
+    await broken.lift();
+    check(`${name} comes back by itself`, await until(async () => !(await failed()), 20_000));
+  }
+  await ctx.close();
+}
+
 /** A silent stream is reopened, every screen then loads again, and a tab on screen keeps the server awake. */
 async function streamAndHeartbeat(browser, base) {
   const { ctx, page } = await visitor(browser, { name: 'stream' });
@@ -367,7 +389,7 @@ async function realOffice(browser) {
 (async () => {
   const server = await serve();
   const browser = await chromium.launch();
-  const parts = { startUp, liveUpdates, streamAndHeartbeat, tabs, signOut, pausedAccounts, refusedSignIn, shared, boundary, offline, clocks };
+  const parts = { startUp, liveUpdates, oneFailing, streamAndHeartbeat, tabs, signOut, pausedAccounts, refusedSignIn, shared, boundary, offline, clocks };
   try {
     for (const [name, run] of Object.entries(parts)) {
       if (process.env.ONLY && process.env.ONLY !== name) continue;

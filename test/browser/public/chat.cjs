@@ -102,7 +102,7 @@ run(async ({ server, browser, base }) => {
     await until('the page to say it is trying again', async () => (await words(page, '#state')) === RETRYING);
     truthy(await page.isDisabled('#start .btn'), 'the button is not switched off while the request is on its way');
     await shot(page, 'chat-start-retrying-1440');
-    for (const [wait, n] of [[2000, 2], [5000, 3], [10000, 4]]) { await page.clock.fastForward(wait); await until(`try ${n}`, () => start.n === n); }
+    for (const [wait, n] of [[2000, 2], [5000, 3], [10000, 4]]) { await sleep(150); await page.clock.fastForward(wait); await until(`try ${n}`, () => start.n === n); }
     await until('the page to stop trying', async () => (await words(page, '#problem')) === DOWN_FORM);
     equal(start.n, 4, 'tries');
     equal(await page.getAttribute('#problem', 'role'), 'alert', 'role of the message');
@@ -152,7 +152,7 @@ run(async ({ server, browser, base }) => {
     await fill(page);
     await page.click('#start .btn');
     await until('the page to say it is trying again', async () => (await words(page, '#state')) === RETRYING);
-    for (const [wait, n] of [[2000, 2], [5000, 3], [10000, 4]]) { await page.clock.fastForward(wait); await until(`try ${n}`, () => start.n === n); }
+    for (const [wait, n] of [[2000, 2], [5000, 3], [10000, 4]]) { await sleep(150); await page.clock.fastForward(wait); await until(`try ${n}`, () => start.n === n); }
     await until('the page to stop trying', async () => (await words(page, '#problem')) === DOWN_FORM);
     equal(await fields(page), { name: 'Asha Menon', phone: PHONE(1), text: QUESTION, consent: true }, 'the form');
   });
@@ -220,7 +220,7 @@ run(async ({ server, browser, base }) => {
     await until('the page to say it is trying again', async () => (await words(page, '#state')) === RETRYING);
     truthy(await page.isDisabled('#send .btn'), 'Send is not switched off while the message is on its way');
     await shot(page, 'chat-message-retrying-1440');
-    for (const [wait, n] of [[2000, 2], [5000, 3], [10000, 4]]) { await page.clock.fastForward(wait); await until(`try ${n}`, () => send.n === n); }
+    for (const [wait, n] of [[2000, 2], [5000, 3], [10000, 4]]) { await sleep(150); await page.clock.fastForward(wait); await until(`try ${n}`, () => send.n === n); }
     await until('the page to stop trying', async () => (await words(page, '#problem')) === DOWN_SEND);
     equal(await page.inputValue('#send input'), 'And what are the fees?', 'the message box');
     equal(await bubbles(page), [`me: ${QUESTION}`], 'the conversation');
@@ -350,7 +350,7 @@ run(async ({ server, browser, base }) => {
     await page.fill('#send input', text);
     await page.press('#send input', 'Enter');
     await until('the page to say it is trying again', async () => (await words(page, '#state')) === RETRYING);
-    for (const [wait, n] of [[2000, 2], [5000, 3], [10000, 4]]) { await page.clock.fastForward(wait); await until(`try ${n}`, () => send.n === n); }
+    for (const [wait, n] of [[2000, 2], [5000, 3], [10000, 4]]) { await sleep(150); await page.clock.fastForward(wait); await until(`try ${n}`, () => send.n === n); }
     await until('the page to stop trying', async () => (await words(page, '#problem')) === DOWN_SEND);
     return { page, send, line };
   }
@@ -441,7 +441,7 @@ run(async ({ server, browser, base }) => {
     const send = await intercept(page, '/public/chat/send', (route) => { talk.take(route); return lost ? cut(route) : json({})(route); });
     await page.fill('#send input', 'Is there a hostel for girls?');
     await page.press('#send input', 'Enter');
-    for (const [wait, n] of [[0, 1], [2000, 2], [5000, 3], [10000, 4]]) { await page.clock.fastForward(wait); await until(`try ${n}`, () => send.n === n); }
+    for (const [wait, n] of [[0, 1], [2000, 2], [5000, 3], [10000, 4]]) { await sleep(150); await page.clock.fastForward(wait); await until(`try ${n}`, () => send.n === n); }
     await until('the page to stop trying', async () => (await words(page, '#problem')) === DOWN_SEND);
     lost = false;
     await page.fill('#send input', 'Is there a hostel for girls, and what does it cost?');

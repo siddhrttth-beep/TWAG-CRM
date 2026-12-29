@@ -309,7 +309,7 @@ run('Saves', async () => {
     same(sent.note, 'Approved: three parts.', 'what was sent');
     const stale = second.waitForResponse((r) => /\/api\/escalations\/[^/]+\/settle$/.test(r.url()));
     await second.click('.dialog button.primary');
-    truthy((await stale).status() >= 400, 'the server accepted a second decision');
+    same((await (await stale).json()).already, true, 'the first decision stands'); // both browsers are the same person here; anyone else is refused
     await second.waitForSelector('.dialog', { state: 'detached' });
     same(await lastToast(second), 'This escalation is no longer waiting for you.', 'what the second browser says');
     same(second.faults, [], 'errors');

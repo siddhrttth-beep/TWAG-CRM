@@ -3,7 +3,7 @@ import { useState, type FormEvent } from 'react';
 import type { Me } from '../App';
 import { api, explain, useData } from '../lib/api';
 import { clock, ROLE } from '../lib/fmt';
-import { Avatar, ChoiceField, cx, Dialog, Field, Menu, SelectField, Tile, toast, useAction, useOnce, Waiting } from '../lib/ui';
+import { Avatar, ChoiceField, cx, Dialog, Field, Menu, SelectField, Tile, toast, useAction, useOnce, useOpen, Waiting } from '../lib/ui';
 import { ResumeDialog } from './Team';
 
 type Row = {
@@ -23,7 +23,7 @@ export function Staff({ me }: { me: Me }) {
   // 'alert' is the event for an account being paused or resumed; 'queue' covers new people, changed details and hand-overs.
   const q = useData<Data>('/api/staff', ['queue', 'alert']);
   const { data, reload } = q;
-  const [dialog, setDialog] = useState<{ kind: 'add' } | { kind: 'edit' | 'off' | 'resume'; row: Row } | null>(null);
+  const [dialog, setDialog, closeDialog] = useOpen<{ kind: 'add' } | { kind: 'edit' | 'off' | 'resume'; row: Row } | null>(null);
   const [issued, setIssued] = useState<Issued | null>(null);
   // The actions in a row's menu run one at a time: a second password, or a second switch, cannot start while the first is on its way.
   const [reset, resetting] = useAction(async (r: Row) => {
@@ -39,7 +39,7 @@ export function Staff({ me }: { me: Me }) {
     const out = await api('PATCH', `/api/staff/${r.id}`, { status: 'off' });
     toast(out.released ? `Account switched off. ${out.released} open students are back in Unassigned.` : 'Account switched off.');
     await reload();
-    setDialog(null);
+    closeDialog();
   });
   if (!data) return <section className="view"><div className="head"><h1><Tile />Staff</h1></div><Waiting of={q} what="the staff list" /></section>;
   const busy = resetting || switching;
@@ -88,12 +88,12 @@ export function Staff({ me }: { me: Me }) {
           ); })}</tbody>
         </table>
       </div>
-      {dialog?.kind === 'add' && <PersonDialog data={data} onClose={() => setDialog(null)} onDone={(made) => { setDialog(null); reload(); if (made) setIssued(made); }} />}
-      {dialog?.kind === 'edit' && <PersonDialog data={data} row={dialog.row} onClose={() => setDialog(null)} onDone={() => { setDialog(null); reload(); }} />}
-      {dialog?.kind === 'resume' && <ResumeDialog person={dialog.row} onClose={() => setDialog(null)} onDone={reload} />}
+      {dialog?.kind === 'add' && <PersonDialog data={data} onClose={closeDialog} onDone={(made) => { closeDialog(); reload(); if (made) setIssued(made); }} />}
+      {dialog?.kind === 'edit' && <PersonDialog data={data} row={dialog.row} onClose={closeDialog} onDone={() => { closeDialog(); reload(); }} />}
+      {dialog?.kind === 'resume' && <ResumeDialog person={dialog.row} onClose={closeDialog} onDone={reload} />}
       {dialog?.kind === 'off' && (
-        <Dialog title={`Switch off ${dialog.row.name}'s account`} onClose={() => setDialog(null)}
-          footer={<><button className="btn" onClick={() => setDialog(null)}>Cancel</button><button className="btn primary" disabled={switchingOff} aria-busy={switchingOff} onClick={() => switchOff(dialog.row)}>Switch off</button></>}>
+        <Dialog title={`Switch off ${dialog.row.name}'s account`} onClose={closeDialog}
+          footer={<><button className="btn" onClick={closeDialog}>Cancel</button><button className="btn primary" disabled={switchingOff} aria-busy={switchingOff} onClick={() => switchOff(dialog.row)}>Switch off</button></>}>
           <div className="dialog-b"><p className="sub">They are signed out at once and cannot sign in again.{dialog.row.open > 0 && ` Their ${dialog.row.open} open students go back to Unassigned for you to hand over.`} Their history stays on every record.</p></div>
         </Dialog>
       )}

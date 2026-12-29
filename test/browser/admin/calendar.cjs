@@ -323,5 +323,18 @@ run('Calendar', async () => {
     same(await overflow(phone), { sideways: 0, out: [] }, 'sideways overflow');
   });
 
+  await check('on a phone a manager and a team lead reach every button above the week, and no time is cut in half', async () => {
+    for (const role of ['Manager', 'Team lead']) {
+      const narrow = await open(role, { size: [360, 780] });
+      await visit(narrow, '/calendar');
+      await narrow.waitForSelector('.week .evt');
+      for (const b of await narrow.locator('.head .acts > *').all()) { const r = await b.boundingBox(); truthy(r.x >= 0 && r.x + r.width <= 360, `${role}: "${await b.innerText()}" ends at ${Math.round(r.x + r.width)} of 360`); }
+      same(await overflow(narrow), { sideways: 0, out: [] }, `${role}: sideways overflow`);
+      same(await narrow.locator('.evt.shared span:visible').count(), 0, `${role}: times in shared lanes`);
+      await shot(narrow, `calendar-360-day-${role === 'Manager' ? 'manager' : 'lead'}`);
+      same(narrow.faults, [], 'errors');
+    }
+  });
+
   await check('no script errors on the way', async () => { same([...india.faults, ...abroad.faults, ...phone.faults], [], 'errors'); });
 });

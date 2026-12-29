@@ -14,14 +14,14 @@ export function Palette({ onClose }: { onClose: () => void }) {
   useEffect(() => { setAt(0); }, [search.rows]);
   const open = (h?: Hit) => { if (!h) return; onClose(); go(`/student/${h.id}`); };
   const key = (e: React.KeyboardEvent) => {
-    if (e.key === 'Escape') onClose();
     if (e.key === 'ArrowDown') { e.preventDefault(); setAt((i) => Math.min(i + 1, Math.max(hits.length, 1) - 1)); }
     if (e.key === 'ArrowUp') { e.preventDefault(); setAt((i) => Math.max(i - 1, 0)); }
     // Enter opens a name only once the list is the answer to what is typed, never a hit left from a shorter search.
     if (e.key === 'Enter' && ready) open(hits[at]);
   };
   return (
-    <div className="scrim" style={{ placeItems: 'start center' }} onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+    <div className="scrim" style={{ placeItems: 'start center' }} onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}
+      onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); onClose(); } /* this search only, not the dialog it was opened over */ }}>
       <div className="palette" role="dialog" aria-label="Search students">
         <label className="search"><Search className="ic" /><input value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={key} placeholder="Search students by name or full number" maxLength={60} autoFocus /></label>
         {search.state === 'short' ? <p className="hint">Type at least two letters.</p>

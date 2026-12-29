@@ -49,7 +49,7 @@ function Conversation({ me, peer, share }: { me: string; peer: string; share: { 
   const [attached, setAttached] = useState(share);
   const [once, renew] = useOnce();
   const end = useRef<HTMLDivElement>(null);
-  useEffect(() => { end.current?.scrollIntoView({ block: 'end' }); }, [data?.rows.length]);
+  useEffect(() => { end.current?.scrollIntoView({ block: 'end' }); }, [data?.rows.at(-1)?.id]);
   // One send at a time, from the key or the button. What was typed is cleared only once it has gone; after a failure it is all still there.
   const [send, sending] = useAction(async () => {
     const sent = text;

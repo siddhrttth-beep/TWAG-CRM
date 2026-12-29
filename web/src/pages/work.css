@@ -35,6 +35,9 @@
 /* The top of a long conversation: the way to its earlier entries. */
 .thread .earlier{align-self:center;flex:none;padding:10px 12px 0;font-size:12.5px}
 
+/* On a phone the notes take a line of their own, so End call always stays on the screen. */
+@media (max-width:640px){.callbar{flex-wrap:wrap}.callbar .btn{margin-left:auto}.callbar input{order:1;flex-basis:100%}}
+
 /* The reply box at its limit. */
 .composer .limit{padding:0 8px 4px;font-size:12px;line-height:16px;color:var(--text-3)}
 .composer .limit.over{color:var(--coral-ink)}

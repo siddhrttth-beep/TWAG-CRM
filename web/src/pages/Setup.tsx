@@ -1,7 +1,7 @@
 import { Check, Copy, KeyRound, Plus, X } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { api, ApiError, explain, useData } from '../lib/api';
-import { ChannelIcon, cx, Dialog, Field, Tile, toast, useAction, useOnce, Waiting } from '../lib/ui';
+import { ChannelIcon, cx, Dialog, Field, Tile, toast, useAction, useOnce, useOpen, Waiting } from '../lib/ui';
 import { NewCode, NewNetwork } from './Devices';
 import { PersonDialog, type StaffData } from './Staff';
 
@@ -18,8 +18,8 @@ export function Setup() {
   const [college, setCollege] = useState('');
   const [once, renew] = useOnce();
   // Each line of the checklist is done here, in a dialog, without leaving the page.
-  const [doing, setDoing] = useState('');
-  const [keys, setKeys] = useState<Channel | null>(null); // the channel whose provider keys are being pasted
+  const [doing, setDoing, stopDoing] = useOpen('');
+  const [keys, setKeys, closeKeys] = useOpen<Channel | null>(null); // the channel whose provider keys are being pasted
   const [issued, setIssued] = useState<{ name: string; email: string; password: string } | null>(null);
   // The dialog that adds a person needs the teams and roles. They are asked for with the page, so the dialog opens
   // complete: its button waits until they are here, and if they could not be loaded the dialog says so.
@@ -45,7 +45,7 @@ export function Setup() {
   });
   if (!data) return <section className="view"><div className="head"><h1><Tile />Setup</h1></div><Waiting of={q} what="the setup checklist" /></section>;
   const DO: Record<string, string> = { network: 'Add a network', device: 'Register a device', person: 'Add a person', channel: 'Add a channel' };
-  const close = () => { setDoing(''); reload(); };
+  const close = () => { stopDoing(); reload(); };
   const done = data.steps.filter((s) => s.done).length;
   const copy = (text: string) => navigator.clipboard?.writeText(text).then(() => toast('Link copied.'), () => toast('Select the link and copy it.'));
   const links: [string, string, string][] = [['Web chat', 'Visitors message a counsellor from the website', data.links.chat], ['Booking page', 'Visitors pick a free time for a call, video session or campus visit', data.links.book]];
@@ -103,13 +103,13 @@ export function Setup() {
         </div>
         </div>
       </div>
-      {doing === 'network' && <NewNetwork onClose={() => setDoing('')} onDone={close} />}
+      {doing === 'network' && <NewNetwork onClose={stopDoing} onDone={close} />}
       {doing === 'device' && <NewCode onClose={close} />}
       {doing === 'person' && (staff.data
-        ? <PersonDialog data={staff.data} onClose={() => setDoing('')} onDone={(made) => { close(); if (made) setIssued(made); }} />
-        : <Dialog title="Add a person" onClose={() => setDoing('')}><div className="dialog-b"><Waiting of={staff} what="the teams and roles" /></div></Dialog>)}
-      {doing === 'channel' && <NewChannel onClose={() => setDoing('')} onDone={close} />}
-      {keys?.connect && <ConnectDialog channel={keys} onClose={() => setKeys(null)} onDone={() => { setKeys(null); reload(); }} />}
+        ? <PersonDialog data={staff.data} onClose={stopDoing} onDone={(made) => { close(); if (made) setIssued(made); }} />
+        : <Dialog title="Add a person" onClose={stopDoing}><div className="dialog-b"><Waiting of={staff} what="the teams and roles" /></div></Dialog>)}
+      {doing === 'channel' && <NewChannel onClose={stopDoing} onDone={close} />}
+      {keys?.connect && <ConnectDialog channel={keys} onClose={closeKeys} onDone={() => { closeKeys(); reload(); }} />}
       {issued && (
         <Dialog title={`Temporary password for ${issued.name}`} onClose={() => setIssued(null)} footer={<button className="btn primary" onClick={() => setIssued(null)}>Done</button>}>
           <div className="dialog-b"><p className="sub">Give this to them in person. It is shown once and only works on a registered office device. They sign in as {issued.email}.</p><div className="code">{issued.password}</div></div>

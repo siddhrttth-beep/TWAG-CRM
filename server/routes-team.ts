@@ -325,14 +325,14 @@ on('POST', '/api/audit/verify', { roles: [...LEADS] }, (req) => {
   return chainStatus(true);
 });
 
-/** The browser reports what it stopped (copying rows, printing). The server-side limits are the real control; this adds evidence. */
+/** The browser reports what it stopped (copying rows, printing) and a screen that failed. The server-side limits are the real control; this adds evidence. */
 on('POST', '/api/client-event', (req) => {
   rateLimit(`ce:${allowanceOf(req)}`, 30, 60_000);
-  const kinds: Record<string, string> = { copy: 'copy.blocked', print: 'print.blocked', export: 'export.blocked' };
+  const kinds: Record<string, string> = { copy: 'copy.blocked', print: 'print.blocked', export: 'export.blocked', error: 'screen.error' };
   const type = str(req.body.type, 12);
   if (!Object.hasOwn(kinds, type)) throw new HttpError(400, 'bad_event'); // `constructor` is a word every object knows, and not an event
   const action = kinds[type];
-  audit(req.ctx, action, { detail: str(req.body.detail, 160), blocked: true });
+  audit(req.ctx, action, { detail: str(req.body.detail, 160), blocked: type !== 'error' });
 });
 
 const rules = () => {

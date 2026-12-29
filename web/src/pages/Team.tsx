@@ -3,7 +3,7 @@ import { useState } from 'react';
 import type { Me } from '../App';
 import { api, ApiError, useData } from '../lib/api';
 import { ago, clock, rupeesShort, span } from '../lib/fmt';
-import { Avatar, ChannelIcon, cx, Dialog, PeopleMenu, Tile, toast, useAction, useOnce, Waiting } from '../lib/ui';
+import { Avatar, ChannelIcon, cx, Dialog, PeopleMenu, Tile, toast, useAction, useOnce, useOpen, Waiting } from '../lib/ui';
 import { EscalationsCard } from './Escalations';
 
 export type Alert = { id: string; kind: string; userId: string | null; title: string; detail: string; at: number };
@@ -62,7 +62,7 @@ export function ResumeDialog({ person, onClose, onDone }: { person: { id: string
 export function Team({ me }: { me: Me }) {
   const q = useData<Data>('/api/team', ['queue', 'alert', 'interaction']);
   const { data, reload } = q;
-  const [resuming, setResuming] = useState<Person | null>(null);
+  const [resuming, setResuming, closeResuming] = useOpen<Person | null>(null);
   // One hand-over at a time. The buttons stay off until the list is fresh, so a second click cannot land on a row that has already gone.
   const [assign, assigning] = useAction(async (body: object) => {
     const r = await api('POST', '/api/assign', body);
@@ -127,7 +127,7 @@ export function Team({ me }: { me: Me }) {
           </div>
         </div>
       </div>
-      {resuming && <ResumeDialog person={resuming} onClose={() => setResuming(null)} onDone={reload} />}
+      {resuming && <ResumeDialog person={resuming} onClose={closeResuming} onDone={reload} />}
     </section>
   );
 }

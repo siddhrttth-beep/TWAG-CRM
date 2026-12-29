@@ -13,6 +13,11 @@
 .daycol .evt{left:calc(var(--inl) + (100% - var(--inl) - var(--inr)) * var(--lane,0) / var(--of,1));right:auto;width:calc((100% - var(--inl) - var(--inr)) / var(--of,1))}
 .daycol .evt.shared{width:calc((100% - var(--inl) - var(--inr)) / var(--of,1) - 1px)}
 .daycol .evt.shared .ic{display:none} /* in a narrow lane the name needs the room; the colour still says what kind it is */
+/* The hour is on the scale at the left and the whole range is in the details, so a lane too thin for it leaves it out instead of cutting it in half. */
+.daycol .evt span{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.daycol .evt.narrow span{display:none}
+.daycol .evt.narrow b{text-overflow:clip}
+@media (max-width:760px){.daycol .evt.shared span{display:none}.daycol .evt b{text-overflow:clip}}
 /* While another week is on its way the grid is empty because nothing has arrived, not because nothing is booked: it is drawn fainter until it has. */
 .week.wait .grid{opacity:.5}
 @media(prefers-reduced-motion:no-preference){.week.wait .grid{transition:opacity .15s linear .2s}}

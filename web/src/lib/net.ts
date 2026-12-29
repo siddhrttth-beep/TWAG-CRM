@@ -108,7 +108,8 @@ export const MESSAGES: Record<string, string> = {
 };
 
 // What a person reads when the server could not be reached. A failed read loads again by itself; a failed write is
-// never sent twice, so its sentence says the change was not saved and leaves trying again to the person.
+// never sent twice, so its sentence says the change was not saved, or that it may not have been when the request could
+// have arrived before the connection went, and leaves trying again to the person.
 const READS: Record<string, string> = {
   unavailable: 'EduCRM is restarting. This will load by itself in a moment.',
   timeout: 'The server is taking a long time to answer. Still trying.',
@@ -116,9 +117,9 @@ const READS: Record<string, string> = {
   busy: 'The server is busy for a moment. Still trying.',
 };
 const WRITES: Record<string, string> = {
-  unavailable: 'EduCRM is restarting, so that was not saved. Try again in a moment.',
+  unavailable: 'EduCRM is restarting, so that may not have been saved. Try again in a moment.',
   timeout: 'The server took too long to answer, so that may not have been saved. Check before you try again.',
-  offline: 'The server could not be reached, so that was not saved. Try again.',
+  offline: 'The server could not be reached, so that may not have been saved. Try again.',
   busy: 'The server is busy for a moment, so that was not saved. Try again shortly.',
 };
 const NO_CONNECTION = { read: 'You are offline. This will load when the connection is back.', write: 'You are offline, so that was not saved. Try again when the connection is back.' };

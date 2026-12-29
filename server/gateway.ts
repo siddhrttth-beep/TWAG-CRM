@@ -389,7 +389,7 @@ export function startVideo(ctx: Ctx, s: Student) {
   if (via) send(ctx, s, via, `Your counsellor has started a video session. Join here: ${room}`);
   addInteraction({ studentId: s.id, channel: 'video', direction: 'out', kind: 'session', body: 'Video session started', status: 'started', actorId: ctx.user?.id, meta: { room, sentVia: via ? adapters[via].label : null } });
   audit(ctx, 'video.start', { type: 'student', id: s.id, name: s.name });
-  return { room };
+  return { room, sentVia: via ? adapters[via].label : null };
 }
 
 export function channelHealth() {

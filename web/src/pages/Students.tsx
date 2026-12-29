@@ -4,7 +4,7 @@ import type { Me } from '../App';
 import { api, ApiError, explain, keeping, newKey, recall } from '../lib/api';
 import { ago, due, sourceChannel, STAGES, waitTone } from '../lib/fmt';
 import { backoff, passing } from '../lib/net';
-import { Avatar, ChannelIcon, CollegeField, CourseField, cx, Dialog, Field, go, OwnerPick, Pages, type Person, Pick, SelectField, Stage, Tile, toast, useAction, Waiting } from '../lib/ui';
+import { Avatar, ChannelIcon, CollegeField, CourseField, cx, Dialog, Field, go, OwnerPick, Pages, type Person, Pick, SelectField, Stage, Tile, toast, plainClick, useAction, useOpen, Waiting } from '../lib/ui';
 import { openFrom } from './Today';
 
 type Row = { id: string; name: string; course: string | null; college: string | null; lostAt: number | null; phone: string | null; stage: string; ownerName: string | null; ownerId: string | null; source: string | null; lastContactAt: number | null; createdAt: number; nextStep: string | null; nextDueAt: number | null; waitingSince: number | null };
@@ -199,7 +199,7 @@ export function Students({ me, query }: { me: Me; query: URLSearchParams }) {
   const [course, setCourse] = useState('');
   const [college, setCollege] = useState('');
   const [page, setPage] = useState(1);
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding, closeAdding] = useOpen(false);
   const typed = q.trim().length >= 2 ? q.trim() : ''; // one letter matches almost everyone: it is not a search yet
   useEffect(() => {
     if (typed === term) return;
@@ -216,6 +216,8 @@ export function Students({ me, query }: { me: Me; query: URLSearchParams }) {
   const { data, reload } = list;
   // The rows on screen. A page that could not be loaded shows the reason, never the rows of the search before it, and
   // an empty page is only called empty once it is the page that was asked for.
+  // The last student of the last page was handed on or filtered out: show the page that is now the last.
+  useEffect(() => { if (data && list.fresh && data.page > Math.max(1, data.pages)) setPage(Math.max(1, data.pages)); }, [data, list.fresh]);
   const shown = list.error || (data && !list.fresh && data.rows.length === 0) ? null : data;
   const pick = (set: (v: string) => void) => (v: string) => { set(v); setPage(1); };
   const filters = me.role === 'counsellor' ? [] : me.role === 'lead' ? [['all', 'All'], ['mine', 'Mine'], ['unassigned', 'Unassigned']] : [['all', 'All'], ['unassigned', 'Unassigned']];
@@ -241,7 +243,7 @@ export function Students({ me, query }: { me: Me; query: URLSearchParams }) {
             <thead><tr><th>Student</th><th>Phone</th><th>Stage</th>{team && <th>Owner</th>}<th>Source</th><th>Last contact</th><th>Next step</th></tr></thead>
             <tbody>{shown.rows.map((r) => { const n = nextLabel(r); return (
               <tr key={r.id} className="go" onClick={() => openFrom(shown.rows.map((x) => x.id), r.id, 'students')}>
-                <td><span className="cell-id"><Avatar name={r.name} /><span><b>{r.name}</b><small>{[r.course || 'Course not set', r.college].filter(Boolean).join(' · ')}</small></span></span></td>
+                <td><span className="cell-id"><Avatar name={r.name} /><span><a className="plain" href={`#/student/${r.id}`} onClick={plainClick}><b>{r.name}</b></a><small>{[r.course || 'Course not set', r.college].filter(Boolean).join(' · ')}</small></span></span></td>
                 <td className="mono t">{r.phone || '–'}</td>
                 <td>{r.lostAt ? <span className="pill lost" title={`Lost at ${r.stage}`}>Lost</span> : <Stage stage={r.stage} />}</td>
                 {team && <OwnerCell r={r} people={shown.assignees} onDone={reload} />}
@@ -254,7 +256,7 @@ export function Students({ me, query }: { me: Me; query: URLSearchParams }) {
         ))}
         {shown && shown.total > 0 && <Pages page={shown.page} pages={shown.pages} total={shown.total} noun="students" onPage={setPage} />}
       </div>
-      {adding && <AddStudent courses={data?.courses || []} colleges={data?.colleges || []} onClose={() => setAdding(false)} onDone={(id) => { setAdding(false); go(`/student/${id}`); }} />}
+      {adding && <AddStudent courses={data?.courses || []} colleges={data?.colleges || []} onClose={closeAdding} onDone={(id) => { if (closeAdding()) go(`/student/${id}`); else { toast('That student was added.'); reload(); } }} />}
     </section>
   );
 }

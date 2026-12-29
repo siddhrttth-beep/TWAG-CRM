@@ -2,7 +2,7 @@ import { PenLine, Plus } from 'lucide-react';
 import { Fragment, useState, type FormEvent } from 'react';
 import { api, ApiError, explain, useData } from '../lib/api';
 import { ago, dateShort } from '../lib/fmt';
-import { cx, Dialog, Field, Tile, toast, useAction, useOnce, Waiting } from '../lib/ui';
+import { cx, Dialog, Field, Tile, toast, useAction, useOnce, useOpen, Waiting } from '../lib/ui';
 
 type Data = {
   devices: { id: string; label: string; status: string; enrolledAt: number; lastSeenAt: number | null; userAgent: string | null }[];
@@ -17,8 +17,8 @@ const browser = (ua: string | null) => { const u = ua || ''; const b = /Edg\//.t
 export function Devices() {
   const q = useData<Data>('/api/admin/security');
   const { data, reload } = q;
-  const [adding, setAdding] = useState(false);
-  const [network, setNetwork] = useState(false);
+  const [adding, setAdding, closeAdding] = useOpen(false);
+  const [network, setNetwork, closeNetwork] = useOpen(false);
   // Revoke and remove run one at a time, and their buttons stay off until the list is fresh: the row a second click
   // would land on has gone by then.
   const [revoke, revoking] = useAction(async (id: string, label: string) => {
@@ -62,8 +62,8 @@ export function Devices() {
           <Limits rules={r} onSaved={reload} />
         </div>
       </div>
-      {adding && <NewCode onClose={() => { setAdding(false); reload(); }} />}
-      {network && <NewNetwork onClose={() => setNetwork(false)} onDone={() => { setNetwork(false); reload(); }} />}
+      {adding && <NewCode onClose={() => { closeAdding(); reload(); }} />}
+      {network && <NewNetwork onClose={closeNetwork} onDone={() => { closeNetwork(); reload(); }} />}
     </section>
   );
 }

@@ -71,10 +71,15 @@ export function mobile(v: unknown): string | null {
   const raw = typeof v === 'number' ? String(v) : typeof v === 'string' ? v.trim() : null;
   if (raw === '') return null;
   if (raw === null || raw.length > 20 || !/^[\d\s()+.-]+$/.test(raw)) throw new HttpError(400, 'bad_phone');
-  const d = raw.replace(/\D/g, '');
-  const ten = d.length === 12 && d.startsWith('91') ? d.slice(2) : d.length === 14 && d.startsWith('0091') ? d.slice(4) : d.length === 11 && d.startsWith('0') ? d.slice(1) : d;
+  const ten = tenDigits(raw);
   if (ten.length !== 10) throw new HttpError(400, 'bad_phone');
   return ten;
+}
+
+/** The digits of a number without its country code (+91, 0091) or leading 0. Ten of them, when it is a whole number. */
+export function tenDigits(typed: string): string {
+  const d = typed.replace(/\D/g, '');
+  return d.length === 12 && d.startsWith('91') ? d.slice(2) : d.length === 14 && d.startsWith('0091') ? d.slice(4) : d.length === 11 && d.startsWith('0') ? d.slice(1) : d;
 }
 
 /** An email address as typed, in lower case; null when none was given. One that was given but is not an address is

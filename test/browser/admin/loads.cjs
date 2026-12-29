@@ -83,7 +83,7 @@ run('First loads that fail', async () => {
   const m = pages.Manager;
   await check('a conversation behind a failing host is not called "not available" either', async () => {
     for (const how of Object.keys(OUTAGES)) {
-      await visit(m, '/messages'); await m.waitForSelector('.people .li');
+      await fresh(m); await visit(m, '/messages'); await m.waitForSelector('.people .li'); // a conversation opened before is shown from memory, so each round starts without one
       const down = await outage(m, 'GET', /^\/api\/chat\/[^/]+$/, how);
       await m.locator('.people .li', { hasText: 'Anita Kapoor' }).click();
       await m.waitForSelector('.thread-card .load-error');
@@ -97,7 +97,7 @@ run('First loads that fail', async () => {
   });
 
   await check('a conversation that failed to load is not called "not available"; one that does not exist is', async () => {
-    await visit(m, '/messages'); await m.waitForSelector('.people .li');
+    await fresh(m); await visit(m, '/messages'); await m.waitForSelector('.people .li');
     const broken = await fail(m, 'GET', /^\/api\/chat\/[^/]+$/);
     await m.locator('.people .li').nth(1).click();
     await m.waitForSelector('.thread-card .load-error');
@@ -170,7 +170,7 @@ run('First loads that fail', async () => {
 
   await check('on a phone, in day and night, a failed screen fits and can be read', async () => {
     for (const s of SCREENS.filter((x) => x.role === 'Manager')) {
-      await visit(phone, '/pipeline'); await phone.waitForSelector('.view');
+      await fresh(phone);
       const broken = await fail(phone, 'GET', s.api);
       await visit(phone, s.hash);
       await phone.waitForSelector('.view .load-error');

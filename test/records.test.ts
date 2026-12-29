@@ -648,3 +648,52 @@ test('the record names the office time zone, and a change can also be told to on
   await reading;
   assert.match(heard, new RegExp(`event: interaction\\ndata: [^\\n]*${theirs}`), 'the previous owner named by the caller is told once more, so their screen lets go of it');
 });
+
+// ── What each screen is told ────────────────────────────────────────────────────────────────────────────────
+test('a student is found by their full number however it is typed, and part of a number finds nobody', async () => {
+  const phone = nextPhone();
+  const id = await student({ phone });
+  const found = async (q: string) => (await call(desk, 'GET', `/api/students?q=${encodeURIComponent(q)}`)).json.rows.map((r: any) => r.id);
+  for (const q of [phone, `+91 ${phone}`, `91${phone}`, `0091${phone}`, `0${phone}`, `${phone.slice(0, 5)} ${phone.slice(5)}`, `(+91) ${phone.slice(0, 5)}-${phone.slice(5)}`]) assert.deepEqual(await found(q), [id], q);
+  for (const q of [phone.slice(0, 9), phone.slice(4), `${phone}9`]) assert.deepEqual(await found(q), [], q);
+});
+
+test('a video session says how the link was sent, or that it was not', async () => {
+  const video = async (channels: string[]) => {
+    const id = await student();
+    assert.equal((await call(desk, 'POST', `/api/students/${id}/consent`, { channels })).status, 200);
+    const r = await call(desk, 'POST', `/api/students/${id}/video`, {});
+    assert.equal(r.status, 200, r.text);
+    assert.match(r.json.room, /^https:/);
+    return { via: r.json.sentVia, messages: entries(id, "kind='message'").length };
+  };
+  const sent = await video(['sms']);
+  assert.ok(sent.via && sent.messages === 1, JSON.stringify(sent));
+  assert.deepEqual(await video(['call', 'email']), { via: null, messages: 0 }, 'with no consent for either channel nothing goes out, and the screen is told so');
+});
+
+test('a walk-in registered by a team lead says whether a counsellor has it', async () => {
+  const walkIn = async () => (await call(lead, 'POST', '/api/students', { name: 'Asked At The Desk', phone: nextPhone(), consent: true, source: 'Walk-in' })).json;
+  assert.equal((await call(boss, 'POST', '/api/team/auto-assign', { on: false })).status, 200);
+  const waiting = await walkIn();
+  assert.deepEqual([waiting.assigned, stored(waiting.id).owner_id], [false, null]);
+  assert.equal((await call(boss, 'POST', '/api/team/auto-assign', { on: true })).status, 200);
+  const given = await walkIn();
+  assert.equal(given.assigned, !!stored(given.id).owner_id);
+  assert.equal(given.assigned, true);
+});
+
+test('a screen that failed is written to the access log as itself, not as a blocked copy', async () => {
+  const detail = `The today screen stopped: ${key()}`;
+  assert.equal((await call(desk, 'POST', '/api/client-event', { type: 'error', detail })).status, 200);
+  const row = db.get<any>("SELECT * FROM audit WHERE action='screen.error' ORDER BY seq DESC LIMIT 1");
+  assert.deepEqual([row?.detail, row?.result], [detail, 'allowed']);
+});
+
+test('ending a call again after its answer was lost gives the same answer and keeps one set of notes', async () => {
+  const id = await student();
+  const rung = (await call(desk, 'POST', `/api/students/${id}/call`, {})).json;
+  const body = { seconds: 40, notes: 'Wants the fee in two parts.', once: key() };
+  for (let i = 0; i < 2; i++) assert.equal((await call(desk, 'POST', `/api/calls/${rung.id}/end`, body)).status, 200);
+  assert.deepEqual(entries(id, "kind='call'").map((i: any) => [i.status, i.body]), [['completed', body.notes]]);
+});

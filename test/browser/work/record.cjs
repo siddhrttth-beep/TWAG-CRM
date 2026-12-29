@@ -108,8 +108,7 @@ function countThreadRenders() {
     await c.waitForSelector('.callbar');
     check('the call bar comes back after a reload', true);
     const other = await signIn('Counsellor');
-    await open(other, id);
-    await other.waitForSelector('.composer');
+    await open(other, `/student/${id}`, '.record');
     await sleep(500);
     check('another visitor on the same sample account does not see it', await other.locator('.callbar').count() === 0);
     await other.context().close();
@@ -120,6 +119,14 @@ function countThreadRenders() {
     await c.waitForSelector('.callbar', { state: 'detached' });
     check('a call ended elsewhere takes its bar with it, and the notes typed here are kept', await c.inputValue('.composer textarea') === 'Asked about the hostel.');
     await c.fill('.composer textarea', '');
+  });
+
+  await group('reveal: still there after 21 seconds, gone after 25', async () => {
+    if (!longReveal) throw new Error('the reveal did not start');
+    await until(longReveal + 21_500);
+    check('shown at 21.5 seconds (it used to go at 20 whatever the setting)', await l.locator('.reveal').count() === 1);
+    await until(longReveal + 26_500);
+    check('hidden at 26.5 seconds', await l.locator('.reveal').count() === 0 && await l.locator('.masked button').count() >= 1);
   });
 
   await group('typing a reply does not draw the thread again', async () => {
@@ -161,14 +168,6 @@ function countThreadRenders() {
     await live(c, 'interaction', { studentId: id });
     await c.waitForFunction(() => window.__thread.entries > 0);
     check('a reload of the record draws the thread again', true);
-  });
-
-  await group('reveal: still there after 21 seconds, gone after 25', async () => {
-    if (!longReveal) throw new Error('the reveal did not start');
-    await until(longReveal + 21_500);
-    check('shown at 21.5 seconds (it used to go at 20 whatever the setting)', await l.locator('.reveal').count() === 1);
-    await until(longReveal + 26_500);
-    check('hidden at 26.5 seconds', await l.locator('.reveal').count() === 0 && await l.locator('.masked button').count() >= 1);
   });
 
   await group('reveal: a shorter time', async () => {

@@ -90,7 +90,7 @@ button.pill{cursor:pointer}
 .masked button{display:inline-flex;align-items:center;gap:6px;font:inherit}
 .reveal{font-family:var(--mono);font-size:12.5px;background:var(--peach);color:var(--peach-ink);padding:1px 6px;border-radius:5px}
 .callbar{display:flex;align-items:center;gap:10px;padding:10px 12px;margin-bottom:10px;border-radius:10px;background:var(--sky);color:var(--sky-ink);font-size:13px;font-weight:500}
-.callbar input{flex:1;height:30px;padding:0 10px;border:0;border-radius:7px;background:color-mix(in srgb,var(--surface) 70%,transparent);font:inherit;font-size:13px;color:var(--text)}
+.callbar input{flex:1;min-width:0;height:30px;padding:0 10px;border:0;border-radius:7px;background:color-mix(in srgb,var(--surface) 70%,transparent);font:inherit;font-size:13px;color:var(--text)}
 .subject{display:block;width:100%;border:0;outline:0;border-bottom:1px solid var(--line);font:inherit;font-weight:600;padding:10px 8px 8px;background:none;color:var(--text)}
 .next-form{display:flex;flex-direction:column;gap:8px}
 .slot+.slot{margin-top:12px}
@@ -378,7 +378,7 @@ a.hbar:hover .name{color:var(--text)}
 @media(max-width:1020px){
   .side{position:sticky;top:0;height:100vh;height:100dvh;align-self:start}
   .split.wide{grid-template-columns:minmax(0,1fr)}
-  .head{flex-wrap:wrap;row-gap:10px}
+  .head,.head .acts{flex-wrap:wrap;row-gap:10px}
   .tabs{overflow-x:auto}
 }
 @media(max-width:640px){

@@ -137,7 +137,7 @@ run('Paused accounts', async () => {
     await manager.waitForSelector('.toast:has-text("Try again")');
     truthy(await manager.locator('.dialog').isVisible(), 'the dialog closed although nothing was resumed');
     await manager.waitForSelector('.dialog button.primary:not([disabled])'); // ready for another try
-    same((await toasts(manager)).pop(), 'The server is busy for a moment. Try again shortly.', 'the reason given');
+    same((await toasts(manager)).pop(), 'The server is busy for a moment, so that was not saved. Try again shortly.', 'the reason given');
     await manager.keyboard.press('Escape');
     await manager.unrouteAll({ behavior: 'wait' });
   });

@@ -371,6 +371,7 @@ run(async ({ browser, base }) => {
       const rings = [];
       for (let i = 0; i < 30; i++) {
         await page.keyboard.press('Tab');
+        if (await page.evaluate(() => document.activeElement === document.body)) break; // past the last control: how many there are depends on the free times left today
         rings.push(await page.evaluate(() => { const el = document.activeElement; const s = getComputedStyle(el); return `${el.tagName.toLowerCase()}${el.name ? `[${el.name}]` : ''}: ${s.outlineStyle} ${s.outlineWidth}`; }));
       }
       truthy(rings.every((r) => /: solid [2-9]/.test(r)), `a focused control has no visible outline at ${size[0]}px: ${rings.join(', ')}`);

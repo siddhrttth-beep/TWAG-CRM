@@ -139,6 +139,28 @@ export function useAction<A extends unknown[]>(fn: (...args: A) => Promise<unkno
   return [run, busy];
 }
 
+/**
+ * For a link inside a row that opens on a click anywhere: the link makes the row reachable by keyboard and lets Ctrl or
+ * Cmd open it in a new tab. A plain click is left to the row, which also remembers the list it was opened from.
+ */
+export function plainClick(e: ReactMouseEvent) {
+  if (e.metaKey || e.ctrlKey || e.shiftKey) e.stopPropagation(); else e.preventDefault();
+}
+
+/**
+ * What is open on a screen, one dialog at a time. `close` belongs to the dialog that was open when it was handed out:
+ * a slow save that finishes after its dialog was cancelled does not close the one opened since, with what is typed in
+ * it. It answers whether it closed anything.
+ */
+export function useOpen<T>(nothing: T): [what: T, open: (what: T) => void, close: () => boolean] {
+  const [what, setWhat] = useState(nothing);
+  const turn = useRef(0);
+  const mine = turn.current;
+  const open = (next: T) => { turn.current++; setWhat(next); };
+  const close = () => { if (turn.current !== mine) return false; open(nothing); return true; };
+  return [what, open, close];
+}
+
 /** The `once` key of a form: the same for every send of this form, so a repeat is ignored by the server. `renew` after a
  *  save that went through, when the form stays open for another entry. */
 export function useOnce(): [key: string, renew: () => void] {

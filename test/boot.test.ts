@@ -246,8 +246,9 @@ test('every failure has a plain sentence, and a write says whether it was saved'
   assert.equal(explain(new Error('boom')), generic);
   assert.equal(explain(new ApiError(400, 'a_code_from_the_future')), generic);
   const write = (code: string) => { const e = new ApiError(0, code); e.write = true; return e; };
-  for (const code of ['unavailable', 'offline', 'busy']) assert.match(explain(write(code), true), /was not saved/, code);
-  assert.match(explain(write('timeout'), true), /may not have been saved/, 'a write that timed out may still have been carried out');
+  assert.match(explain(write('busy'), true), /was not saved/, 'the server itself said no');
+  // The request may have arrived and been carried out before the answer was lost, so nobody is told it was not.
+  for (const code of ['unavailable', 'offline', 'timeout']) assert.match(explain(write(code), true), /may not have been saved/, code);
   for (const code of ['unavailable', 'offline', 'busy', 'timeout']) assert.doesNotMatch(explain(new ApiError(0, code), true), /saved/, `a read of ${code} has nothing to save`);
   // The person is asked to look at their own connection only when the browser itself reports none.
   assert.doesNotMatch(explain(new ApiError(0, 'offline'), true), /offline|connection/i);

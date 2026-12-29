@@ -1,9 +1,9 @@
 import { ChevronLeft, ChevronRight, Clock, MapPin, Plus, UserRound } from 'lucide-react';
-import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type MouseEvent as ReactMouseEvent } from 'react';
+import { useEffect, useState, type CSSProperties, type FormEvent, type MouseEvent as ReactMouseEvent } from 'react';
 import type { Me } from '../App';
 import { api, ApiError, explain, useData } from '../lib/api';
 import { addDays, at, clock, dayStart, fromLocalInput, KIND, longDate, parts, shortDate, toLocalInput, weekday } from '../lib/fmt';
-import { Avatar, ChannelIcon, cx, Dialog, go, Loading, LoadError, Pick, SelectField, Tile, toast, useAction } from '../lib/ui';
+import { Avatar, ChannelIcon, cx, Dialog, go, Loading, LoadError, Pick, SelectField, Tile, toast, useAction, useOpen } from '../lib/ui';
 import { SessionDialog } from './Session';
 
 type Evt = { id: string; kind: string; startAt: number; minutes: number; status: string; place: string | null; studentId: string; name: string; course: string | null; ownerId: string | null; ownerName: string | null };
@@ -21,18 +21,6 @@ const gone = (e: unknown) => e instanceof ApiError && e.status === 404;
 
 /** Whose session this is, when it is someone else's: a team lead sees the team's sessions and a manager everyone's. */
 const ownerOf = (e: Evt, me: Me): string => (e.ownerId && e.ownerId !== me.id ? e.ownerName || '' : '');
-
-/**
- * Ties an answer to the address it was asked for. useData keeps the last rows while a new address loads, which is right
- * for a reload of the same list; after the week or a filter changes, the old rows and an old failure are not the new ones.
- */
-export function useFresh<T>(q: { data: T | null; error: unknown; reload: () => Promise<unknown> }, url: string) {
-  const data = useRef({ value: q.data, url });
-  const error = useRef({ value: q.error, url });
-  if (data.current.value !== q.data) data.current = { value: q.data, url };
-  if (error.current.value !== q.error) error.current = { value: q.error, url };
-  return { data: data.current.url === url ? q.data : null, error: error.current.url === url ? q.error : null, reload: q.reload };
-}
 
 /** Sessions that overlap share their column side by side, so none is drawn over another. */
 function lanes(day: Evt[]) {
@@ -59,12 +47,13 @@ export function Calendar({ me }: { me: Me }) {
   const [deciding, setDeciding] = useState(() => parts(Date.now()).weekday === 0);
   const [now, setNow] = useState(Date.now());
   const [sel, setSel] = useState<{ id: string; flip: boolean } | null>(null);
-  const [booking, setBooking] = useState<number | null>(null);
-  const [moving, setMoving] = useState('');
+  const [booking, setBooking, closeBooking] = useOpen<number | null>(null);
+  const [moving, setMoving, closeMoving] = useOpen('');
   const [owner, setOwner] = useState(''); // one person's sessions, or everyone's the viewer may see
   const url = `/api/calendar?from=${week}&to=${addDays(week, 7)}${owner ? `&owner=${owner}` : ''}`;
   const all = useData<Data>(url, ['queue']);
-  const q = useFresh(all, url);
+  // After the week or the person changes, the sessions on hand are still the ones from before: they are not drawn as the new ones.
+  const q = { ...all, data: all.fresh ? all.data : null };
   const owners = all.data?.owners || [];
   const rows = deciding ? null : q.data?.rows ?? null;
   const today = dayStart(now);
@@ -174,7 +163,7 @@ export function Calendar({ me }: { me: Me }) {
                         const range = `${short(e.startAt)} – ${clock(e.startAt + e.minutes * MIN)}`;
                         const owner = ownerOf(e, me);
                         return [
-                          <button key={e.id} className={cx('evt', e.minutes >= 30 && 'tall', of > 1 && 'shared', state)} data-kind={e.kind} style={{ top, height: tall, '--lane': n, '--of': of } as CSSProperties}
+                          <button key={e.id} className={cx('evt', e.minutes >= 30 && 'tall', of > 1 && 'shared', of > 2 && 'narrow', state)} data-kind={e.kind} style={{ top, height: tall, '--lane': n, '--of': of } as CSSProperties}
                             title={`${KIND[e.kind]}, ${range}${owner ? `, ${owner}` : ''}`} aria-expanded={sel?.id === e.id} onClick={(ev) => pick(e, ev.currentTarget)}>
                             {e.minutes >= 30 ? <><div><ChannelIcon channel={e.kind} /><b>{e.name}</b></div><span>{range}{owner && ` · ${owner.split(' ')[0]}`}</span></> : <><ChannelIcon channel={e.kind} /><b>{e.name}</b></>}
                           </button>,
@@ -209,11 +198,11 @@ export function Calendar({ me }: { me: Me }) {
           </div>
         </div>
       )}
-      {booking !== null && <SessionDialog at={booking || undefined} onClose={() => setBooking(null)} onDone={() => { setBooking(null); q.reload(); }} />}
+      {booking !== null && <SessionDialog at={booking || undefined} onClose={closeBooking} onDone={() => { closeBooking(); q.reload(); }} />}
       {toMove && (
-        <MoveDialog e={toMove} onClose={() => setMoving('')}
-          onGone={() => { setMoving(''); toast(GONE); q.reload(); }}
-          onDone={(t) => { setMoving(''); if (monday(t) === week) q.reload(); else open(t); }} />
+        <MoveDialog e={toMove} onClose={closeMoving}
+          onGone={() => { closeMoving(); toast(GONE); q.reload(); }}
+          onDone={(t) => { closeMoving(); if (monday(t) === week) q.reload(); else open(t); }} />
       )}
     </section>
   );
