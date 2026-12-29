@@ -68,9 +68,10 @@ const shot = (page, name) => page.waitForTimeout(400).then(() => page.screenshot
     await c.click('.me'); await c.click('[role="menu"] button:has-text("Simulate an incoming message")');
     for (const ch of ['WhatsApp', 'Call', 'SMS', 'Web chat', 'Video', 'Walk-in']) { await c.click(`.dialog .chip:has-text("${ch}")`); await c.waitForTimeout(250); }
     await c.keyboard.press('Escape');
-    await c.waitForTimeout(800);
-    const text = await c.locator('.thread').innerText();
-    for (const want of ['WhatsApp', 'SMS', 'Email', 'Web chat', 'call', 'Video session', 'Campus visit']) if (!text.includes(want)) throw new Error('missing on timeline: ' + want);
+    // Each one goes to the server and comes back as a live update, so over a real network the last takes about a second.
+    for (const want of ['WhatsApp', 'SMS', 'Email', 'Web chat', 'call', 'Video session', 'Campus visit']) {
+      await c.waitForFunction((w) => document.querySelector('.thread').innerText.includes(w), want, { timeout: 8000 }).catch(() => { throw new Error('missing on timeline: ' + want); });
+    }
   });
   await shot(c, 'c4-timeline');
   await step('next step: mark done, then set a new one', async () => {

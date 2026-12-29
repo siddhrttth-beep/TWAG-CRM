@@ -3,6 +3,8 @@
 const { chromium } = require('playwright');
 const BASE = process.env.BASE || 'http://localhost:8090'; const OUT = process.argv[2] || process.env.SHOTS || require('node:fs').mkdtempSync(require('node:path').join(require('node:os').tmpdir(), 'educrm-shots-'));
 const steps = []; const errs = [];
+/** Waits for something to become true, up to eight seconds: over a real network an answer takes longer than on this machine. */
+const within = async (is, ms = 8000) => { for (const end = Date.now() + ms; Date.now() < end; await new Promise((r) => setTimeout(r, 100))) if (await is().catch(() => false)) return true; return false; };
 const ok = (name, cond, extra = '') => { steps.push(`${cond ? 'ok  ' : 'FAIL'} ${name}${extra ? ' — ' + extra : ''}`); };
 async function signIn(b, role, ip) {
   const ctx = await b.newContext({ viewport: { width: 1440, height: 900 }, timezoneId: process.env.TZ_ID || 'Asia/Kolkata', reducedMotion: 'reduce', extraHTTPHeaders: { 'x-forwarded-for': ip } });
@@ -39,15 +41,15 @@ const shot = (p, name, sel) => (sel ? p.locator(sel).first().screenshot({ path: 
 
   // 3 · team lead is told, sees it on Team, passes it to the manager
   const l = await signIn(b, 'Team lead', '203.0.113.32');
-  ok('lead: bell shows a new notice', await l.locator('.bell .n.new').count() === 1, await l.locator('.bell').innerText());
-  ok('lead: Messages shows an unread count', await l.locator('.nav a[data-nav="messages"] .n.new').count() === 1);
+  ok('lead: bell shows a new notice', await within(async () => await l.locator('.bell .n.new').count() === 1), await l.locator('.bell').innerText());
+  ok('lead: Messages shows an unread count', await within(async () => await l.locator('.nav a[data-nav="messages"] .n.new').count() === 1));
   await l.click('.bell'); await l.waitForSelector('.notices'); await shot(l, 'l-notices', '.notices');
   ok('lead: notice names the student', (await l.locator('.notices').innerText()).includes(student));
   await l.keyboard.press('Escape'); await l.goto(`${BASE}/#/team`); await l.waitForSelector('.esc-list'); await shot(l, 'l-team');
   ok('lead: Escalations card lists it with Decide', await l.locator('.esc-list .li:has-text("' + student + '") button:has-text("Decide")').count() === 1);
   await l.click('.esc-list button:has-text("Decide")'); await l.waitForSelector('.dialog'); await shot(l, 'l-decide-dialog', '.dialog');
   await l.fill('.dialog textarea', 'Above my limit, needs your call.'); await l.click('.dialog button:has-text("Pass to the manager")'); await l.waitForTimeout(600);
-  ok('lead: after passing it shows as with the manager', /With the manager/.test(await l.locator('.esc-list').innerText()));
+  ok('lead: after passing it shows as with the manager', await within(async () => /With the manager/.test(await l.locator('.esc-list').innerText())));
   await l.goto(`${BASE}/#/messages`); await l.waitForSelector('.people'); await l.click('.people .li:has-text("Vikram Singh")'); await l.waitForSelector('.msg.in');
   ok('lead: sees the message and the shared student link', await l.locator('.msg.in a.shared').count() === 1); await shot(l, 'l-messages');
 
@@ -63,12 +65,14 @@ const shot = (p, name, sel) => (sel ? p.locator(sel).first().screenshot({ path: 
   ok('counsellor: is told the decision', /Decision on/.test(await c.locator('.notices').innerText())); await shot(c, 'c-notices', '.notices'); await c.keyboard.press('Escape');
 
   // 5 · manager: least-workload assignment
+  await m.waitForSelector('.card:has(.card-h:has-text("Unassigned")) .li', { timeout: 8000 }).catch(() => {});
   const sugBtn = m.locator('.card:has(.card-h:has-text("Unassigned")) .li button').first();
   const sug = `${await sugBtn.innerText().catch(() => '')} | ${await sugBtn.getAttribute('title').catch(() => '')}`;
   ok('manager: the suggested owner is the one with the fewest open students', /Assign to \w+ \| .+ has the fewest open students \(\d+\)/.test(sug), sug);
   await shot(m, 'm-team');
   const before = await m.locator('.card:has(.card-h:has-text("Unassigned")) .li').count();
-  await m.locator('label:has-text("Assign new leads automatically"), .card-h:has-text("Unassigned") input[type=checkbox], .card-h:has-text("Unassigned") button[role=switch]').first().click(); await m.waitForTimeout(700);
+  await m.locator('label:has-text("Assign new leads automatically"), .card-h:has-text("Unassigned") input[type=checkbox], .card-h:has-text("Unassigned") button[role=switch]').first().click();
+  await within(async () => await m.locator('.toast:has-text("assignment")').count() > 0 && await m.locator('.card:has(.card-h:has-text("Unassigned")) .li').count() === 0);
   const toastText = await m.locator('.toast').last().innerText().catch(() => '');
   const after = await m.locator('.card:has(.card-h:has-text("Unassigned")) .li').count();
   ok('manager: switching automatic assignment on hands out the waiting leads', before > 0 && after === 0 && /assigned/.test(toastText), `${before} → ${after} · ${toastText}`);
@@ -91,7 +95,7 @@ const shot = (p, name, sel) => (sel ? p.locator(sel).first().screenshot({ path: 
   await m.selectOption('#limit-summaryDownload', '1'); await m.fill('#limit-revealSeconds', '15'); await shot(m, 'm-limits-edit', '.card:has(.rules)');
   await m.locator('.card:has(.rules) button:has-text("Save")').click(); await m.waitForTimeout(600);
   ok('limits: saved', /15/.test(await m.locator('.rules').innerText()) && /On/.test(await m.locator('.rules').innerText()));
-  await m.goto(`${BASE}/#/overview`); await m.waitForSelector('.overview'); ok('overview: the counts-only download appears once switched on', await m.locator('.head button:has-text("Summary")').count() === 1); await shot(m, 'm-overview');
+  await m.goto(`${BASE}/#/overview`); await m.waitForSelector('.overview'); ok('overview: the counts-only download appears once switched on', await within(async () => await m.locator('.head button:has-text("Summary")').count() === 1)); await shot(m, 'm-overview');
   // 8 · night mode
   await m.click('.me'); await m.click('[role="menu"] button:has-text("Night mode")'); await m.waitForTimeout(300);
   ok('night mode: the page goes dark and the switch offers day mode', await m.evaluate(() => getComputedStyle(document.body).backgroundColor) !== 'rgb(246, 246, 247)' && await m.evaluate(() => document.documentElement.dataset.mode) === 'night');
