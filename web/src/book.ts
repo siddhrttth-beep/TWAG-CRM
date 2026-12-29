@@ -1,7 +1,5 @@
 // The public booking page. A visitor picks how to meet, a day and a free half-hour, and leaves a name and number.
 // The server offers times only: no counsellor and no other visitor is ever named here.
-import '@fontsource-variable/inter';
-import '@fontsource-variable/plus-jakarta-sans';
 import './ds.css';
 import './chat.css';
 import { esc, header, locale, post, t, type Key } from './site';

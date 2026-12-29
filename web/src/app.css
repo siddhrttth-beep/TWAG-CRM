@@ -54,8 +54,20 @@ a.btn{cursor:pointer}
 .menu button[aria-checked="true"]{font-weight:600}
 .menu hr{border:0;border-top:1px solid var(--line);margin:4px 0}
 .menu .cap{font-size:12px;color:var(--text-3);padding:6px 10px 2px}
-.toasts{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);z-index:40;display:flex;flex-direction:column;align-items:center;gap:8px;pointer-events:none}
+.toasts{position:fixed;bottom:20px;left:12px;right:12px;z-index:40;display:flex;flex-direction:column;align-items:center;gap:8px;pointer-events:none}
 .toast{padding:9px 14px;border-radius:10px;background:var(--text);color:var(--on-text);font-size:13px;box-shadow:0 10px 30px var(--shade-2)}
+/* The connection line: shown over the app while the server is not answering. Above dialogs, since a save in a dialog is when it matters. */
+.conn{position:fixed;top:10px;left:50%;transform:translateX(-50%);z-index:45;width:max-content;max-width:calc(100vw - 24px);display:flex;align-items:center;gap:8px;padding:7px 14px;border-radius:12px;background:var(--pop);color:#fff;font-size:12.5px;line-height:18px;font-weight:500;box-shadow:0 10px 30px var(--shade-2);pointer-events:none}
+.conn .dot{background:var(--peach-mid)}
+@media(prefers-reduced-motion:no-preference){.conn .dot{animation:conn-dot 1s ease-in-out infinite alternate}}
+@keyframes conn-dot{to{opacity:.3}}
+@media print{.conn{display:none}}
+/* On a phone the top of the screen is the page's title and tabs, so the line sits at the bottom, clear of the menu rail
+   when there is one, and lifts the toasts above it. */
+@media(max-width:760px){
+  .conn{top:auto;bottom:14px}.conn+.toasts{bottom:76px}
+  .shell~.conn{left:calc(50% + 28px);max-width:calc(100vw - 76px)}
+}
 
 /* lists and tables */
 .empty{padding:40px 16px;text-align:center;font-size:13px;color:var(--text-2)}
@@ -115,6 +127,7 @@ button.pill{cursor:pointer}
 .gate{display:grid}
 .gate form{display:flex;flex-direction:column;gap:14px}
 .gate .ok-ic{color:var(--mint-mid)!important}
+.gate-note{padding:10px 12px;border-radius:10px;background:var(--leaf-1);color:var(--green-ink);font-size:13px;line-height:18px}
 .gate .demo{border-top:1px solid var(--line);padding-top:16px;display:flex;flex-direction:column;gap:8px;font-size:12px;color:var(--text-3)}
 .gate .demo .chips{display:grid;grid-template-columns:repeat(6,1fr);gap:6px}
 .gate .demo .chip{grid-column:span 2;justify-content:center;padding:0 6px;white-space:nowrap}
@@ -423,10 +436,10 @@ a.hbar:hover .name{color:var(--text)}
 .nav a[aria-current="page"] .n.new{background:var(--surface)}
 .nav a.bell .pip{display:none;position:absolute;top:6px;right:8px;width:7px;height:7px;border-radius:50%;background:var(--coral-mid);box-shadow:0 0 0 2px var(--bg,#fff)}
 .shell.rail .nav a.bell .pip{display:block}.rail .nav .menu-host{display:block}
-.notices{width:320px;max-width:calc(100vw - 32px);display:flex;flex-direction:column}
+.notices,.notices-wait{width:320px;max-width:calc(100vw - 32px);display:flex;flex-direction:column}
 .notices-h{display:flex;align-items:center;justify-content:space-between;padding:6px 10px 4px;font-size:13px}
 .menu .notices-h .link{min-height:0;padding:0;font-size:12px;color:var(--text-2)}.menu .notices-h .link:hover{background:none;color:var(--text)}
-.menu .notices .sub{margin:0;padding:4px 10px 10px;white-space:normal}
+.menu .notices .sub,.menu .notices-wait .sub{margin:0;padding:4px 10px 10px;white-space:normal}
 .menu .notice{flex-direction:column;align-items:flex-start;gap:1px;padding:8px 10px;white-space:normal;line-height:17px}
 .menu .notice b{font-weight:500;display:flex;align-items:center;gap:6px}
 .menu .notice.new b{font-weight:600}.menu .notice.new b::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--coral-mid);flex:none}

@@ -25,9 +25,9 @@
   /* Channels: one hue each, carried by the icon. In person is teal, our own website chat is sky, plain SMS is slate. */
   --ch-whatsapp:var(--mint-mid); --ch-call:var(--blue-mid); --ch-email:var(--purple-mid); --ch-video:var(--pink-mid);
   --ch-walkin:var(--teal-mid); --ch-chat:var(--sky-mid); --ch-sms:var(--slate-mid);
-  --display:"Plus Jakarta Sans",system-ui,sans-serif;
-  --body:"Inter",system-ui,-apple-system,"Segoe UI",sans-serif;
-  --mono:"JetBrains Mono",ui-monospace,Menlo,monospace;
+  --display:system-ui,sans-serif;
+  --body:system-ui,-apple-system,"Segoe UI",sans-serif;
+  --mono:ui-monospace,Menlo,monospace;
 }
 /* Night mode. The same tokens, re-pointed: surfaces go dark, each hue keeps its place but swaps ends, so a tint is a deep
    shade and its ink is the pale one. Nothing else in the stylesheets names a colour, so every screen follows. */

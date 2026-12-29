@@ -44,13 +44,29 @@ export function load(req: Req): Student & { owner_name: string | null } {
 }
 
 // ── Gate: is this network and this device allowed? ───────────────────────────────────────────────────────────────
+// This is also the one request the app makes when it starts, so the answer carries everything the first screen needs:
+// the two checks, the server's clock (every signature carries a timestamp, and a browser whose clock is off measures the
+// difference from here), the office time zone, and, on a registered device, whether someone is signed in and who.
+import { session } from './perimeter.ts';
 on('GET', '/api/gate', { gate: 'open' }, (req) => {
   const ins = req.inspection!;
   const demo = config.demo ? { code: config.demoEnrolCode, password: config.demoPassword } : undefined;
-  if (ins.network && ins.device) return { network: true, device: true, deviceLabel: ins.ctx.device!.label, demo };
+  const always = { now: Date.now(), zone: config.zone, demo };
+  if (ins.network && ins.device) {
+    // The same session rule as every other request, asked here so a signed-out browser never has to call /api/me to
+    // find out. Only for a device that passed both checks: a session shown by any other device is a different matter.
+    const user = (() => { try { return session(req.node, ins).user; } catch (e) { if (e instanceof HttpError) return null; throw e; } })();
+    const deviceLabel = ins.ctx.device!.label;
+    return { network: true, device: true, deviceLabel, ...always, session: !!user, me: user ? me(user, deviceLabel) : undefined };
+  }
   let ref = 0;
   try { deny(ins, 'Opened the app'); } catch (e) { ref = Number((e as HttpError).extra.ref); }
-  return { network: ins.network, device: ins.device, ip: ins.ctx.ip, ref, at: Date.now(), demo };
+  // Demo hosting starts from an empty disk after every stop, and the device list goes with it. A browser that shows an
+  // id this server has never held is told so, and registers again by itself with the reviewer code it is offered
+  // anyway. A device a manager revoked still has its row, so it is never called forgotten and stays out. Demo only.
+  const id = ins.deviceId || '';
+  const forgotten = config.demo && !!id && id.length <= 64 && !get('SELECT 1 FROM devices WHERE id=?', id) ? true : undefined;
+  return { network: ins.network, device: ins.device, ip: ins.ctx.ip, ref, at: Date.now(), ...always, session: false, forgotten };
 });
 
 on('POST', '/api/gate/enrol', { gate: 'open' }, (req) => {

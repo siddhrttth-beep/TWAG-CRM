@@ -1,7 +1,5 @@
 // The website chat widget. It runs on the public internet, outside the office perimeter, so it can do exactly two
 // things: start an enquiry and exchange messages in its own conversation. It never receives student data.
-import '@fontsource-variable/inter';
-import '@fontsource-variable/plus-jakarta-sans';
 import './ds.css';
 import './chat.css';
 import { esc, header, post, t } from './site';

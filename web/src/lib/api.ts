@@ -1,9 +1,15 @@
 // Talks to the server. Every request is signed with a key that was made in this browser and cannot be exported from it,
-// so a copied cookie or password is useless on any other machine.
-import { useCallback, useEffect, useRef, useState } from 'react';
+// so a copied cookie or password is useless on any other machine. This is also the one place that knows what to do when
+// the server does not answer: reads try again by themselves, writes never do, and the rest of the app is told when the
+// connection is in trouble and when it is back.
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { ApiError, backoff, explain, passing, read, unreached, wire } from './net';
+
+export { ApiError, backoff, explain, passing };
 
 type Device = { id: string; label: string; keys: CryptoKeyPair };
 const enc = new TextEncoder();
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 function store<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
@@ -19,92 +25,271 @@ function store<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBReques
 }
 
 let device: Device | null | undefined;
+const stored = () => store<Device | undefined>('readonly', (s) => s.get('current')).then((d) => d || null, () => null);
 export async function getDevice() {
-  if (device === undefined) device = (await store<Device | undefined>('readonly', (s) => s.get('current')).catch(() => undefined)) || null;
+  if (device === undefined) device = await stored();
   return device;
 }
-
-let clockOffset = 0;
-export async function syncClock() {
-  const t0 = Date.now();
-  const r = await fetch('/public/time').then((x) => x.json()).catch(() => null);
-  if (r?.now) clockOffset = r.now - (t0 + Date.now()) / 2;
+/** Reads the device from the browser's store again. Every tab of a browser shares one device, and another tab may have
+ *  registered since this one last looked: signing with the old key would get this tab refused and, once someone has
+ *  signed in on the new one, would look to the server like a stolen session. True when the device changed. */
+export async function rereadDevice() {
+  const was = device?.id;
+  device = await stored();
+  return device?.id !== was;
 }
+
+// ── Other tabs of this browser ───────────────────────────────────────────────────────────────────────────────────
+// They share the device key and the session cookie, so what one tab does to either is told to the rest at once.
+export type Word = 'device' | 'restarted' | 'in' | 'out' | 'paused';
+const tabs = typeof BroadcastChannel === 'function' ? new BroadcastChannel('educrm') : null;
+export const tell = (word: Word) => { try { tabs?.postMessage(word); } catch { /* the other tabs find out on their next request */ } };
+export function onWord(fn: (word: Word) => void) {
+  const on = (e: MessageEvent) => fn(e.data as Word);
+  tabs?.addEventListener('message', on);
+  return () => tabs?.removeEventListener('message', on);
+}
+
+// ── The server's clock ───────────────────────────────────────────────────────────────────────────────────────────
+// Each signature carries the time, and the server refuses one that is more than a minute and a half off. A browser
+// whose clock is wrong therefore signs with the server's time: its own clock plus a measured difference. The
+// difference is kept between visits, so a returning browser can sign its very first request.
+const CLOCK = 'educrm.clock';
+let clockOffset = 0;
+let clockKnown = false;
+try { const kept = localStorage.getItem(CLOCK); if (kept !== null && Number.isFinite(Number(kept))) { clockOffset = Number(kept); clockKnown = true; } } catch { /* storage is off: measured again on each visit */ }
+
+/** Takes one reading of the server's clock and says how far it moved the difference in use. A reading is only as good
+ *  as its round trip is short, so a slow one is kept out of storage, and is used at all only when it shows the
+ *  difference in use to be wrong by more than the reading's own uncertainty. */
+function readClock(serverNow: unknown, sent: number, received: number): number {
+  if (typeof serverNow !== 'number') return 0;
+  const trip = received - sent;
+  const fresh = serverNow - (sent + received) / 2;
+  const moved = Math.abs(fresh - clockOffset);
+  if (trip < 2000) {
+    clockOffset = fresh;
+    clockKnown = true;
+    try { localStorage.setItem(CLOCK, String(Math.round(fresh))); } catch { /* kept for this visit only */ }
+  } else if (moved > trip / 2 + 2000) clockOffset = fresh;
+  else return 0;
+  return moved;
+}
+
+/** Asks the server the time. True when it answered. */
+export async function syncClock() {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), 8000);
+  const sent = Date.now();
+  try {
+    const res = await fetch('/public/time', { signal: ctl.signal, cache: 'no-store' });
+    const now = read(res.status, await res.text())?.now;
+    if (typeof now !== 'number') return false;
+    readClock(now, sent, Date.now());
+    return true;
+  } catch { return false; } finally { clearTimeout(timer); }
+}
+
+/** The time by the server's clock, for anything on screen that counts down to a time the server named. */
+export const serverNow = () => Date.now() + clockOffset;
 
 const hex = (b: ArrayBuffer) => [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, '0')).join('');
 const b64 = (b: ArrayBuffer) => btoa(String.fromCharCode(...new Uint8Array(b)));
 
-async function sign(method: string, url: string, body: string): Promise<Record<string, string>> {
+/** Signs one attempt. `path` is the address exactly as it goes on the wire; the time and the one-time number are new
+ *  each call, so a request that is tried again is signed again. */
+async function sign(method: string, path: string, body: string): Promise<Record<string, string>> {
   const d = await getDevice();
   if (!d) return {};
   const ts = String(Math.round(Date.now() + clockOffset));
   const nonce = crypto.randomUUID();
   const hash = hex(await crypto.subtle.digest('SHA-256', enc.encode(body)));
-  const sig = await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, d.keys.privateKey, enc.encode(`${method}\n${url}\n${ts}\n${nonce}\n${hash}`));
+  const sig = await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, d.keys.privateKey, enc.encode(`${method}\n${path}\n${ts}\n${nonce}\n${hash}`));
   return { 'x-device-id': d.id, 'x-ts': ts, 'x-nonce': nonce, 'x-sig': b64(sig) };
 }
 
-export class ApiError extends Error {
-  status: number;
-  code: string;
-  extra: Record<string, any>;
-  constructor(status: number, code: string, extra: Record<string, any> = {}) {
-    super(code);
-    this.status = status;
-    this.code = code;
-    this.extra = extra;
-  }
+// ── Is the server answering? ─────────────────────────────────────────────────────────────────────────────────────
+// 'reconnecting' from the first request that got no answer until one does; 'slow' while a request has been on its way
+// for several seconds. The shell shows a slim banner for both. A failed write cannot bring the banner down by itself
+// (it is not sent again), so while the state is 'reconnecting' the server is asked the time until it answers.
+export type Connection = 'fine' | 'slow' | 'reconnecting';
+let down = false;
+let waiting = 0;
+let probe = 0;
+let probes = 0;
+let connection: Connection = 'fine';
+const watchers = new Set<() => void>();
+function settle() {
+  const next: Connection = down ? 'reconnecting' : waiting > 0 ? 'slow' : 'fine';
+  if (next === connection) return;
+  connection = next;
+  for (const w of watchers) w();
+}
+const announce = (event: string) => window.dispatchEvent(new CustomEvent('educrm', { detail: { event, data: {} } }));
+/** Tells every mounted useData to load again: sent when the connection or the live stream comes back, because the live
+ *  events of the time in between were missed. */
+export const resync = () => announce('resync');
+
+function trouble() {
+  if (down) return;
+  down = true;
+  probes = 0;
+  settle();
+  ask();
+}
+function ask(at = backoff(probes++, 1000, 15_000)) {
+  clearTimeout(probe);
+  probe = window.setTimeout(async () => { if (await syncClock()) reached(); else if (down) ask(); }, at);
+}
+/** The server answered. True when that ended an outage, in which case every screen has been told to load again. */
+function reached() {
+  if (!down) return false;
+  down = false;
+  clearTimeout(probe);
+  settle();
+  resync();
+  return true;
+}
+window.addEventListener('online', () => { if (down) ask(0); });
+document.addEventListener('visibilitychange', () => { if (down && document.visibilityState === 'visible') ask(0); });
+
+/** 'fine', 'slow' or 'reconnecting', for the banner in the shell. */
+export const useConnection = () => useSyncExternalStore((w) => { watchers.add(w); return () => watchers.delete(w); }, () => connection);
+
+/** Counts a request as slow once it has been on its way for six seconds, until it ends. */
+function timed<T>(p: Promise<T>): Promise<T> {
+  let counted = false;
+  const timer = setTimeout(() => { counted = true; waiting++; settle(); }, 6000);
+  return p.finally(() => { clearTimeout(timer); if (counted) { waiting--; settle(); } });
 }
 
 type Guard = (e: ApiError) => void;
 let guard: Guard = () => {};
 /** The app registers one handler for "you are outside the perimeter", "signed out" and "paused". */
 export const onLockout = (g: Guard) => { guard = g; };
+export const lockedOut = (e: unknown) => e instanceof ApiError && (e.code === 'perimeter' || e.code === 'signed_out' || e.code === 'paused');
 
-export async function api<T = any>(method: string, url: string, body?: unknown): Promise<T> {
+// How long one attempt may take. A read is asked again, so it gives up sooner. A write is not, and the server may
+// still carry it out after the browser stopped waiting, so it is given as long as a sleeping host needs to wake.
+const READ_MS = 20_000;
+const WRITE_MS = 90_000;
+const FIRST_MS = 45_000;
+
+type How = { ms?: number; alone?: boolean; quiet?: boolean };
+/**
+ * One request. A read that gets no answer (the server is restarting, out of reach or busy) is tried twice more, a
+ * little later each time and signed afresh; a read that timed out has already waited long enough and is left to its
+ * caller. A write is sent once: sent twice it could be recorded twice.
+ * `alone`: no further tries here, the caller has its own. `quiet`: a failure changes nothing on screen.
+ */
+async function request<T>(method: string, url: string, body: unknown, how: How = {}): Promise<T> {
+  const path = wire(url, location.origin);
   const raw = body === undefined ? '' : JSON.stringify(body);
-  const headers: Record<string, string> = await sign(method, url, raw);
-  if (raw) headers['content-type'] = 'application/json';
-  const res = await fetch(url, { method, headers, body: raw || undefined, credentials: 'same-origin' });
-  const text = await res.text();
-  const json = text ? JSON.parse(text) : null;
-  if (!res.ok) {
-    const e = new ApiError(res.status, json?.error || 'error', json || {});
-    if (e.code === 'perimeter' || e.code === 'signed_out' || e.code === 'paused') guard(e);
-    throw e;
+  const reading = method === 'GET';
+  for (let n = 0; ; n++) {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), how.ms ?? (reading ? READ_MS : WRITE_MS));
+    try {
+      const headers = await sign(method, path, raw);
+      if (raw) headers['content-type'] = 'application/json';
+      const answer = await timed(fetch(path, { method, headers, body: raw || undefined, credentials: 'same-origin', signal: ctl.signal }).then(async (res) => ({ status: res.status, text: await res.text() })))
+        .catch(() => { throw new ApiError(0, ctl.signal.aborted ? 'timeout' : 'offline'); });
+      const json = read(answer.status, answer.text) as T;
+      reached();
+      return json;
+    } catch (err) {
+      if (!(err instanceof ApiError)) throw err;
+      err.write = !reading;
+      if (how.quiet) throw err;
+      if (unreached(err)) trouble(); else reached();
+      if (reading && !how.alone && n < 2 && passing(err) && err.code !== 'timeout') { await sleep(backoff(n, 400, 2000)); continue; }
+      if (lockedOut(err)) guard(err);
+      throw err;
+    } finally { clearTimeout(timer); }
   }
-  return json as T;
 }
 
-/** Registers this browser as an office device. The private key never leaves it. */
-export async function enrol(code: string, label: string) {
-  const keys = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign', 'verify']);
-  const publicKey = await crypto.subtle.exportKey('jwk', keys.publicKey);
-  const r = await api<{ deviceId: string; label: string }>('POST', '/api/gate/enrol', { code, label, publicKey: { kty: publicKey.kty, crv: publicKey.crv, x: publicKey.x, y: publicKey.y } });
-  const current = await getDevice();
-  if (current && current.id === r.deviceId) return current;
-  device = { id: r.deviceId, label: r.label, keys };
-  await store('readwrite', (s) => s.put(device, 'current'));
-  return device;
+export const api = <T = any>(method: string, url: string, body?: unknown) => request<T>(method, url, body);
+
+/** Tells the server about a fault in the app itself, for the access log. Never shown, never tried again. */
+export const report = (detail: string) => { request('POST', '/api/client-event', { type: 'error', detail: detail.slice(0, 160) }, { quiet: true }).catch(() => {}); };
+
+/**
+ * The one request the app makes when it opens: the two gate checks, the server's clock and time zone, and who is
+ * signed in. It is tried once here; the opening screen waits and asks again by itself.
+ * A registered browser that has never read the server's clock reads it first, so its signature cannot be refused over
+ * a wrong clock. Otherwise the answer itself is the reading, and the question is asked a second time only when the
+ * device was refused and the reading shows the clock was the reason: after a restart with an empty disk the device is
+ * refused too, and there a second try would only cost time.
+ */
+export async function startUp<T extends { device: boolean; now?: number }>(): Promise<T> {
+  const mine = await getDevice();
+  if (mine && !clockKnown) await syncClock();
+  const once = async () => {
+    const sent = Date.now();
+    const answer = await request<T>('GET', '/api/gate', undefined, { ms: FIRST_MS, alone: true });
+    return { answer, moved: readClock(answer.now, sent, Date.now()) };
+  };
+  const first = await once();
+  return mine && !first.answer.device && first.moved > 5000 ? (await once()).answer : first.answer;
 }
 
-/** Live updates. A signed fetch stream is used instead of EventSource, which cannot send the device signature. */
+/** Registers this browser as an office device. The private key never leaves it. One tab at a time: a second tab that
+ *  was waiting finds the first one's device in the store and uses it, instead of registering the browser twice. */
+export async function enrol(code: string, label: string): Promise<Device> {
+  const register = async () => {
+    const was = (await getDevice())?.id;
+    const other = await stored();
+    if (other && other.id !== was) return (device = other);
+    const keys = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign', 'verify']);
+    const publicKey = await crypto.subtle.exportKey('jwk', keys.publicKey);
+    const r = await api<{ deviceId: string; label: string }>('POST', '/api/gate/enrol', { code, label, publicKey: { kty: publicKey.kty, crv: publicKey.crv, x: publicKey.x, y: publicKey.y } });
+    if (device && device.id === r.deviceId) return device;
+    const made = (device = { id: r.deviceId, label: r.label, keys });
+    await store('readwrite', (s) => s.put(made, 'current')).catch(() => { /* the store is closed to this window: registered until the page is reloaded */ });
+    tell('device');
+    return made;
+  };
+  return navigator.locks ? navigator.locks.request('educrm-enrol', register) : register();
+}
+
+/**
+ * Live updates. A signed fetch stream is used instead of EventSource, which cannot send the device signature.
+ * The stream is reopened whenever it ends, fails or goes quiet: the server sends a ping every 25 seconds, so a minute
+ * of silence means the connection is dead even though nothing closed it. After every reopening the screens are told to
+ * load again, since the events in between were missed. A refusal (signed out, device revoked, account paused) goes to
+ * the same handler a refused request goes to; the loop carries on, because the app may recover without leaving.
+ * A stream that breaks is not yet an outage (a proxy may simply have cut it): the outage starts when it cannot be reopened.
+ */
 export function openStream() {
-  const ctl = new AbortController();
   let stopped = false;
+  let ctl: AbortController | null = null;
   (async () => {
-    let wait = 1000;
+    let fails = 0;
+    let opened = false;
     while (!stopped) {
+      ctl = new AbortController();
+      const connect = setTimeout(() => ctl?.abort(), READ_MS); // for the headers only: the body is meant to stay open
+      let quiet = 0;
+      let open = false;
       try {
         const res = await fetch('/api/events', { headers: await sign('GET', '/api/events', ''), signal: ctl.signal, credentials: 'same-origin' });
-        if (!res.ok || !res.body) { if (res.status === 401 || res.status === 403 || res.status === 423) return; throw new Error('stream'); }
-        wait = 1000;
-        const reader = res.body.getReader();
+        clearTimeout(connect);
+        // Only the server's own stream counts as open. A proxy page or a stray answer with status 200 is no stream.
+        const live = res.ok && !!res.body && (res.headers.get('content-type') || '').includes('text/event-stream');
+        if (!live) read(res.ok ? 502 : res.status, await res.text().catch(() => ''));
+        if (!reached() && opened) resync();
+        open = opened = true;
+        fails = 0;
+        const reader = res.body!.getReader();
+        const heard = () => { clearTimeout(quiet); quiet = window.setTimeout(() => { reader.cancel().catch(() => {}); }, 60_000); };
         const dec = new TextDecoder();
         let buf = '';
+        heard();
         for (;;) {
           const { value, done } = await reader.read();
           if (done) break;
+          heard();
           buf += dec.decode(value, { stream: true });
           let i: number;
           while ((i = buf.indexOf('\n\n')) >= 0) {
@@ -116,101 +301,119 @@ export function openStream() {
               if (line.startsWith('event: ')) event = line.slice(7);
               else if (line.startsWith('data: ')) data += line.slice(6);
             }
-            if (event) window.dispatchEvent(new CustomEvent('educrm', { detail: { event, data: data ? JSON.parse(data) : {} } }));
+            if (!event) continue;
+            let detail: unknown = {};
+            try { if (data) detail = JSON.parse(data); } catch { continue; } // half a message: the next reload has it
+            window.dispatchEvent(new CustomEvent('educrm', { detail: { event, data: detail } }));
           }
         }
-      } catch { if (stopped) return; }
-      await new Promise((r) => setTimeout(r, wait));
-      wait = Math.min(wait * 2, 15_000);
+      } catch (e) {
+        if (stopped) return;
+        if (e instanceof ApiError && lockedOut(e)) guard(e);
+        else if (!open && (!(e instanceof ApiError) || unreached(e))) trouble();
+      } finally { clearTimeout(connect); clearTimeout(quiet); }
+      if (stopped) return;
+      await sleep(backoff(fails++, 1000, 15_000));
     }
   })();
-  return () => { stopped = true; ctl.abort(); };
+  return () => { stopped = true; ctl?.abort(); };
+}
+
+/** While a signed-in tab is on screen, asks the server the time every few minutes. The host puts an idle server to
+ *  sleep, and a tab that is only being looked at (someone presenting from it) sends nothing by itself. Each answer
+ *  also keeps the clock difference fresh; no answer starts the reconnecting state. A hidden tab stays silent. */
+export function keepAwake(every = 4 * 60_000) {
+  const timer = setInterval(async () => {
+    if (document.visibilityState !== 'visible') return;
+    if (await syncClock()) reached(); else trouble();
+  }, every);
+  return () => clearInterval(timer);
 }
 
 /** A key for the `once` field of a write: the server carries out a write with the same key a single time. */
 export const newKey = () => crypto.randomUUID();
 
-/** Loads a resource and reloads it when a matching live event arrives or the window regains focus. */
+// The last answer for each address, so a screen that was open a moment ago paints at once when it is opened again and
+// is refreshed behind. Held in memory only, and emptied whenever the person at the screen may have changed.
+const kept = new Map<string, unknown>();
+let era = 0;
+/** Empties what useData remembers: on sign-out, on a lockout, when another person signs in, when the data was replaced. */
+export function forget() { kept.clear(); era++; }
+function keep(url: string, data: unknown) {
+  kept.delete(url);
+  kept.set(url, data);
+  if (kept.size > 40) kept.delete(kept.keys().next().value!);
+}
+/** Two addresses that differ only after the `?` are one list with other filters: the rows on screen stay while the new
+ *  ones load. Any other change of address is another record, and nothing of the old one is shown under it. */
+const sameList = (a: string | null, b: string | null) => !!a && !!b && a.split('?')[0] === b.split('?')[0];
+
+/**
+ * Loads a resource and reloads it when a matching live event arrives, the window comes back into view or the
+ * connection returns. A load that failed because the server did not answer is tried again by itself, further apart
+ * each time, for as long as the screen is open.
+ * `data` stays null until the first answer; `error` is set when the latest load failed; keep showing `data` when `stale`.
+ */
 export function useData<T = any>(url: string | null, events: string[] = [], match?: (data: any) => boolean) {
-  const [data, setData] = useState<T | null>(null);
-  const [error, setError] = useState<ApiError | null>(null);
-  const current = useRef(url);
-  current.current = url;
-  const reload = useCallback(() => {
+  const [state, setState] = useState<{ url: string | null; data: T | null; error: ApiError | null }>(() => ({ url, data: url !== null && kept.has(url) ? (kept.get(url) as T) : null, error: null }));
+  const turn = useRef(0);
+  const again = useRef({ timer: 0, tries: 0 });
+  const reload = useCallback((): Promise<void> => {
+    clearTimeout(again.current.timer);
     if (!url) return Promise.resolve();
+    const mine = ++turn.current;
+    const from = era;
     return api<T>('GET', url).then(
-      (d) => { if (current.current === url) { setData(d); setError(null); } },
-      (e) => { if (current.current === url) setError(e); },
+      (data) => {
+        if (from === era) keep(url, data);
+        if (turn.current !== mine) return;
+        again.current.tries = 0;
+        setState({ url, data, error: null });
+      },
+      (error) => {
+        if (turn.current !== mine) return;
+        setState((s) => ({ url, data: s.url === url ? s.data : kept.has(url) ? (kept.get(url) as T) : sameList(s.url, url) ? s.data : null, error }));
+        // No answer, or a fault on the server's side: ask again by itself. A fault is given three more chances; an
+        // answer such as "not found" or "not yours" is final.
+        const faults = error instanceof ApiError && error.status >= 500 && !passing(error);
+        if (passing(error) || (faults && again.current.tries < 3)) again.current.timer = window.setTimeout(() => { if (turn.current === mine) reload(); }, backoff(again.current.tries++, 2000, 15_000));
+      },
     );
   }, [url]);
-  useEffect(() => { reload(); }, [reload]);
+  useEffect(() => { again.current.tries = 0; reload(); }, [reload]);
+  useEffect(() => () => { turn.current++; clearTimeout(again.current.timer); }, []);
   const matchRef = useRef(match);
   matchRef.current = match;
   const key = events.join(',');
   useEffect(() => {
+    // A burst of live events (one inbound message causes several) reloads once, 150 ms after the first. A list or a
+    // count is open in every tab of the office and hears every event, so after that it reloads at most once in two
+    // seconds: that is what keeps a busy room from flooding a small server. A hook with `match` is one record hearing
+    // only its own events, so it follows each of them. A hidden tab does not reload at all: it catches up when it is
+    // looked at again.
     let timer = 0;
-    const later = () => { clearTimeout(timer); timer = window.setTimeout(reload, 150); };
+    let last = 0;
+    const later = () => {
+      if (timer) return;
+      const gap = matchRef.current ? 0 : 2000;
+      timer = window.setTimeout(() => { timer = 0; last = Date.now(); reload(); }, Math.max(150, last + gap - Date.now()));
+    };
     const onEvent = (e: Event) => {
       const d = (e as CustomEvent).detail;
-      if (key.split(',').includes(d.event) && (!matchRef.current || matchRef.current(d.data))) later();
+      if (d.event === 'resync') { clearTimeout(timer); timer = 0; last = Date.now(); reload(); }
+      else if (document.visibilityState === 'visible' && key.split(',').includes(d.event) && (!matchRef.current || matchRef.current(d.data))) later();
     };
     const onFocus = () => { if (document.visibilityState === 'visible') later(); };
     window.addEventListener('educrm', onEvent);
     document.addEventListener('visibilitychange', onFocus);
     return () => { clearTimeout(timer); window.removeEventListener('educrm', onEvent); document.removeEventListener('visibilitychange', onFocus); };
   }, [reload, key]);
+  // What is shown belongs to the address asked for now: the state when it is for this address, else what was kept for
+  // it, else (the same list with other filters) the rows already on screen, else nothing.
+  const own = state.url === url;
+  const data = own ? state.data : url !== null && kept.has(url) ? (kept.get(url) as T) : sameList(state.url, url) ? state.data : null;
+  const error = own ? state.error : null;
   // `loading`: nothing to show yet and nothing has failed. `stale`: what is on screen is from an earlier load, because the
   // latest one failed. A screen shows <Waiting> until there is data; the shell says when the connection is in trouble.
   return { data, error, reload, loading: !!url && data === null && error === null, stale: data !== null && error !== null };
 }
-
-const MESSAGES: Record<string, string> = {
-  top_level: 'There is no one above a manager to escalate to.',
-  note_required: 'Add a line saying what needs deciding.',
-  already_escalated: 'This student already has an open escalation.',
-  channel_exists: 'A channel with that name is already there.',
-  empty: 'Write a message first.',
-  no_consent: 'This student has not agreed to be contacted on that channel.',
-  no_address: 'There is no number or address on file for that channel.',
-  empty_message: 'Write a message first.',
-  slot_taken: 'That time overlaps another session.',
-  bad_time: 'Choose a time in the future.',
-  too_long: 'That is too long. Shorten it and try again.',
-  busy: 'The server is busy for a moment. Try again shortly.',
-  reason_required: 'Give a reason of at least 8 characters.',
-  reveal_limit: 'You have reached today\'s limit for revealing contact details.',
-  consent_required: 'Confirm that the student agreed to be contacted.',
-  name_required: 'Enter the student\'s name.',
-  bad_code: 'That code is wrong or has expired.',
-  outside_network: 'That code cannot be used outside the office network.',
-  bad_credentials: 'Wrong email or password.',
-  slow_down: 'Too many tries. Wait a few minutes and try again.',
-  bad_path: 'That link is not valid.',
-  paused: 'This account is paused. A team lead has been alerted.',
-  forbidden: 'You do not have access to that.',
-  own_device: 'You cannot revoke the device you are using.',
-  bad_cidr: 'Enter a network like 203.0.113.0/24.',
-  bad_limit: 'That value is outside the allowed range.',
-  key_required: 'Fill in every key this provider needs.',
-  bad_key: 'A key cannot contain a line break. Paste it again.',
-  cannot_connect_channel: 'This channel does not take provider keys.',
-  bad_assignee: 'That person cannot be given students.',
-  not_found: 'That no longer exists.',
-  deactivated: 'This account has been switched off. Ask your manager.',
-  rank: 'You can change only the accounts of team leads and counsellors.',
-  own_account: 'You can edit your own name, team and desk. Your role and sign-in are changed where the server is installed.',
-  bad_network: 'Enter a network like 203.0.113.0/24, or a single address.',
-  network_too_wide: 'That range is wider than an office. Use a /16 or smaller.',
-  network_exists: 'That network is already on the list.',
-  college_exists: 'That college is already on the list.',
-  own_network: 'This is the network you are on. Removing it would lock you out.',
-  email_in_use: 'Someone already signs in with that email.',
-  bad_email: 'Enter a work email address.',
-  demo_account: 'The sample sign-in accounts stay as they are in demo mode. Add a new person to try this.',
-  bad_amount: 'Enter an amount in rupees.',
-  bad_phone: 'Enter a 10-digit mobile number.',
-  phone_on_file: 'That number already belongs to another student.',
-  not_yours_to_edit: 'This visitor was already on file, so only the reason can be changed here.',
-  bad_form: 'Check the name and the mobile number.',
-};
-export const explain = (e: unknown) => (e instanceof ApiError ? MESSAGES[e.code] || 'Something went wrong. Try again.' : 'Could not reach the server. Check the connection.');

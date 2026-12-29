@@ -8,13 +8,24 @@
      hues   data: one per pipeline stage, one per channel, one per person
      amber and red   time problems only (waiting, late) */
 
-/* ── 1. Type: Sora (SIL OFL), bundled. Inter stays in the stack for glyphs Sora lacks, such as the rupee sign. ── */
+/* ── 1. Type: Sora (SIL OFL), bundled. Glyphs Sora lacks, such as the rupee sign, come from the system font. ── */
 @font-face{font-family:"Sora";font-style:normal;font-display:swap;font-weight:100 800;
   src:url(./fonts/sora-latin-wght-normal.woff2) format("woff2-variations"),url(./fonts/sora-latin-wght-normal.woff2) format("woff2");
   unicode-range:U+0,U+D,U+20-7E,U+A0-FF,U+131,U+152-153,U+1FA,U+2C6,U+2DA,U+2DC,U+300-301,U+303-304,U+308,U+30A,U+2013-2014,U+2018-201A,U+201C-201E,U+2022,U+2026,U+2032-2033,U+2039-203A,U+2044,U+20AC,U+2122,U+2212,U+2215}
 @font-face{font-family:"Sora";font-style:normal;font-display:swap;font-weight:100 800;
   src:url(./fonts/sora-latin-ext-wght-normal.woff2) format("woff2-variations"),url(./fonts/sora-latin-ext-wght-normal.woff2) format("woff2");
   unicode-range:U+100-123,U+126-130,U+134-137,U+139-13E,U+141-148,U+14A-151,U+154-17E,U+218-21B,U+237,U+1E80-1E85,U+1E9E,U+1EF2-1EF3,U+2020}
+
+/* Until Sora has arrived, text is set in the Arial already on the machine (Roboto on Android, which is as wide),
+   scaled to Sora's width and height, so that nothing moves when Sora takes over. The figures are measured against
+   Sora: it is 12.5% wider than Arial at text weights and 6.6% wider than Arial Bold at heading weights. Limited to
+   the characters Sora has, so everything else still falls through to the system font as it always did. */
+@font-face{font-family:"Sora fallback";font-weight:100 549;src:local("Arial"),local("ArialMT"),local("Liberation Sans"),local("Arimo"),local("Roboto");
+  size-adjust:112.5%;ascent-override:86.2%;descent-override:25.8%;line-gap-override:0%;
+  unicode-range:U+0,U+D,U+20-7E,U+A0-FF,U+131,U+152-153,U+1FA,U+2C6,U+2DA,U+2DC,U+300-301,U+303-304,U+308,U+30A,U+2013-2014,U+2018-201A,U+201C-201E,U+2022,U+2026,U+2032-2033,U+2039-203A,U+2044,U+20AC,U+2122,U+2212,U+2215,U+100-123,U+126-130,U+134-137,U+139-13E,U+141-148,U+14A-151,U+154-17E,U+218-21B,U+237,U+1E80-1E85,U+1E9E,U+1EF2-1EF3,U+2020}
+@font-face{font-family:"Sora fallback";font-weight:550 900;src:local("Arial Bold"),local("Arial-BoldMT"),local("Liberation Sans Bold"),local("Arimo Bold"),local("Roboto Bold");
+  size-adjust:106.6%;ascent-override:91%;descent-override:27.2%;line-gap-override:0%;
+  unicode-range:U+0,U+D,U+20-7E,U+A0-FF,U+131,U+152-153,U+1FA,U+2C6,U+2DA,U+2DC,U+300-301,U+303-304,U+308,U+30A,U+2013-2014,U+2018-201A,U+201C-201E,U+2022,U+2026,U+2032-2033,U+2039-203A,U+2044,U+20AC,U+2122,U+2212,U+2215,U+100-123,U+126-130,U+134-137,U+139-13E,U+141-148,U+14A-151,U+154-17E,U+218-21B,U+237,U+1E80-1E85,U+1E9E,U+1EF2-1EF3,U+2020}
 
 /* ── 2. Tokens ── */
 :root{
@@ -58,8 +69,8 @@
   --ch-whatsapp:var(--mint-mid); --ch-call:var(--blue-mid); --ch-email:var(--purple-mid); --ch-video:var(--pink-mid);
   --ch-walkin:var(--teal-mid); --ch-chat:var(--cyan-mid); --ch-sms:var(--slate-mid);
 
-  --display:"Sora","Inter",system-ui,sans-serif;
-  --body:"Sora","Inter",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --display:"Sora","Sora fallback",system-ui,sans-serif;
+  --body:"Sora","Sora fallback",system-ui,-apple-system,"Segoe UI",sans-serif;
 
   /* depth: one hairline and one soft layer for things that sit on the page, a deeper pair for things that float */
   --lift:0 1px 2px rgba(15,42,71,.05),0 2px 6px -2px rgba(15,42,71,.05);
