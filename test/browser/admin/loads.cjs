@@ -12,6 +12,10 @@ const SCREENS = [
   { role: 'Manager', hash: '/messages', api: /^\/api\/chat$/, what: 'your conversations', ready: '.people .li', heading: /^Team chat$/ },
   { role: 'Counsellor', hash: '/calendar', api: /^\/api\/calendar\?/, what: 'this week', ready: '.evt', heading: /^\w+ \d{4}$/, never: ['Nothing else this week'] },
 ];
+/** Another screen, freshly loaded: a screen that was open a moment ago paints from memory, and a new page has none. */
+const fresh = async (page) => { await visit(page, '/pipeline'); await page.reload(); await page.waitForSelector('.view .deal, .view .lane'); };
+/** Try again, unless the screen came back by itself before the click. */
+const tryAgain = (alert) => alert.locator('button', { hasText: 'Try again' }).click({ timeout: 1000 }).catch(() => {});
 const heading = (page) => page.locator('.view .head h1').innerText().then((t) => t.replace(/\s+/g, ' ').trim());
 
 run('First loads that fail', async () => {
@@ -21,7 +25,7 @@ run('First loads that fail', async () => {
   for (const s of SCREENS) {
     const page = pages[s.role];
     await check(`${s.hash}: a failed first load is said, with a way to try again that works`, async () => {
-      await visit(page, '/pipeline'); await page.waitForSelector('.board, .lane, .view');
+      await fresh(page);
       const broken = await fail(page, 'GET', s.api);
       await visit(page, s.hash);
       const alert = page.locator('.view .load-error');
@@ -35,12 +39,12 @@ run('First loads that fail', async () => {
       truthy(broken.count() >= 1, 'the request was never made');
       await shot(page, `load-failed-1440-day-${s.hash.slice(1)}`);
       await broken.stop();
-      await alert.locator('button', { hasText: 'Try again' }).click();
+      await tryAgain(alert);
       await page.waitForSelector(s.ready);
       same(await page.locator('.view .load-error').count(), 0, 'the failure after a good load');
     });
     await check(`${s.hash}: while loading, the heading and a placeholder are there`, async () => {
-      await visit(page, '/pipeline'); await page.waitForSelector('.view');
+      await fresh(page);
       const slow = await hold(page, 'GET', s.api);
       await visit(page, s.hash);
       // The calendar keeps its empty grid, drawn fainter, so the week does not jump when it arrives.
@@ -58,7 +62,7 @@ run('First loads that fail', async () => {
     await check(`when ${how}, every screen still says it could not load and recovers on Try again`, async () => {
       for (const s of SCREENS) {
         const page = pages[s.role];
-        await visit(page, '/pipeline'); await page.waitForSelector('.view');
+        await fresh(page);
         const down = await outage(page, 'GET', s.api, how);
         await visit(page, s.hash);
         const alert = page.locator('.view .load-error');
@@ -69,7 +73,7 @@ run('First loads that fail', async () => {
         for (const lie of s.never || []) truthy(!text.includes(lie), `${s.hash} also says "${lie}"`);
         truthy(down.count() >= 1, `${s.hash}: the request was never made`);
         await down.stop();
-        await alert.locator('button', { hasText: 'Try again' }).click();
+        await tryAgain(alert);
         await page.waitForSelector(s.ready);
         same(page.faults, [], `script errors on ${s.hash}`);
       }
@@ -86,7 +90,7 @@ run('First loads that fail', async () => {
       const said = (await m.locator('.thread-card').innerText()).replace(/\s+/g, ' ');
       truthy(said.startsWith("Couldn't load this conversation") && !said.includes('not available'), `when ${how} it says "${said}"`);
       await down.stop();
-      await m.locator('.thread-card .load-error button', { hasText: 'Try again' }).click();
+      await tryAgain(m.locator('.thread-card .load-error'));
       await m.waitForSelector('textarea[aria-label="Message"]');
     }
     same(m.faults, [], 'script errors');
@@ -101,7 +105,7 @@ run('First loads that fail', async () => {
     truthy(said.startsWith("Couldn't load this conversation") && !said.includes('not available'), `it says "${said}"`);
     await shot(m, 'load-failed-1440-day-conversation');
     await broken.stop();
-    await m.click('.thread-card .load-error button:has-text("Try again")');
+    await tryAgain(m.locator('.thread-card .load-error'));
     await m.waitForSelector('.thread-card .composer textarea');
     await visit(m, '/messages/u_nobody');
     await m.waitForSelector('.thread-card .empty');
@@ -113,14 +117,14 @@ run('First loads that fail', async () => {
 
   await check('the escalations card says when it could not load, on Team and on a counsellor\'s Today', async () => {
     for (const [page, hash] of [[m, '/team'], [pages.Counsellor, '/today']]) {
-      await visit(page, '/pipeline'); await page.waitForSelector('.view');
+      await fresh(page);
       const broken = await fail(page, 'GET', /^\/api\/escalations$/);
       await visit(page, hash);
       const card = page.locator('.card', { hasText: 'Escalations' }).locator('.load-error');
       await card.waitFor();
       truthy((await card.innerText()).startsWith("Couldn't load the escalations"), 'the card does not say what failed');
       await broken.stop();
-      await card.locator('button').click();
+      await tryAgain(card);
       await card.waitFor({ state: 'detached' });
     }
   });
@@ -135,14 +139,14 @@ run('First loads that fail', async () => {
     same(await m.locator('.tbl tbody tr').count(), 0, 'rows from the earlier search still on screen');
     same(await m.inputValue('input[aria-label="Search the log"]'), 'Vikram', 'what was typed');
     await broken.stop();
-    await m.click('.card.scroll .load-error button');
+    await tryAgain(m.locator('.card.scroll .load-error'));
     await m.waitForSelector('.tbl tbody tr');
     await m.fill('input[aria-label="Search the log"]', '');
   });
 
   await check('Setup: "Add a person" waits for the teams, opens complete, and says when they could not be loaded', async () => {
     const add = m.locator('.checklist button', { hasText: 'Add a person' });
-    await visit(m, '/pipeline'); await m.waitForSelector('.view');
+    await fresh(m);
     const slow = await hold(m, 'GET', /^\/api\/staff$/);
     await visit(m, '/setup'); await add.waitFor();
     truthy(await add.isDisabled() && await add.getAttribute('aria-busy') === 'true', 'the button can be pressed before the teams have arrived');
@@ -152,14 +156,14 @@ run('First loads that fail', async () => {
     await slow.stop();
     await m.keyboard.press('Escape');
 
-    await visit(m, '/pipeline'); await m.waitForSelector('.view');
+    await fresh(m);
     const broken = await fail(m, 'GET', /^\/api\/staff$/);
     await visit(m, '/setup'); await add.waitFor();
     await add.click();
     await m.waitForSelector('.dialog .load-error');
     truthy((await m.locator('.dialog .load-error').innerText()).startsWith("Couldn't load the teams and roles"), 'what the dialog says');
     await broken.stop();
-    await m.click('.dialog .load-error button');
+    await tryAgain(m.locator('.dialog .load-error'));
     await m.waitForSelector('.dialog input[type="email"]');
     await m.keyboard.press('Escape');
   });

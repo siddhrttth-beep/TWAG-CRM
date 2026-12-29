@@ -105,7 +105,7 @@ run('Paused accounts', async () => {
 
   await check('Staff: a paused account reads "Paused", not office hours, and its menu resumes it', async () => {
     // Paused again for this check where the server has already resumed it: the list is answered as it stood.
-    const paused = async (route) => { const real = await route.fetch(); const body = await real.json(); const r = body.rows.find((x) => x.name === PERSON); r.status = 'paused'; r.inAt = r.inAt || Date.now() - 3 * 3_600_000; r.lastAt = r.lastAt || Date.now() - 3_600_000; await route.fulfill({ response: real, json: body }); };
+    const paused = async (route) => { const real = await route.fetch(); const body = await real.json(); const r = body.rows.find((x) => x.name === PERSON); r.status = 'paused'; r.canResume = true; r.inAt = r.inAt || Date.now() - 3 * 3_600_000; r.lastAt = r.lastAt || Date.now() - 3_600_000; await route.fulfill({ response: real, json: body }); };
     await manager.route('**/api/staff', paused);
     await visit(manager, '/staff'); await manager.waitForSelector('.tbl.staff tbody tr');
     same(await row(manager, PERSON).locator('.state').innerText(), 'Paused', 'the Today cell of a paused account');
@@ -125,7 +125,7 @@ run('Paused accounts', async () => {
   });
 
   await check('a resume that fails says so and keeps the question open', async () => {
-    const paused = async (route) => { const real = await route.fetch(); const body = await real.json(); body.rows.find((x) => x.name === PERSON).status = 'paused'; await route.fulfill({ response: real, json: body }); };
+    const paused = async (route) => { const real = await route.fetch(); const body = await real.json(); Object.assign(body.rows.find((x) => x.name === PERSON), { status: 'paused', canResume: true }); await route.fulfill({ response: real, json: body }); };
     await manager.route('**/api/staff', paused);
     await visit(manager, '/overview'); await manager.waitForSelector('.figures');
     await visit(manager, '/staff'); await manager.waitForSelector('.tbl.staff tbody tr');
@@ -144,7 +144,7 @@ run('Paused accounts', async () => {
 
   await check('on a phone, in day and night, a paused account can be resumed from Team and from Staff', async () => {
     const phone = await open('Manager', { size: [390, 844] });
-    const paused = async (route) => { const real = await route.fetch(); const body = await real.json(); (body.rows || body.counsellors).find((x) => x.name === PERSON).status = 'paused'; await route.fulfill({ response: real, json: body }); };
+    const paused = async (route) => { const real = await route.fetch(); const body = await real.json(); Object.assign((body.rows || body.counsellors).find((x) => x.name === PERSON), { status: 'paused', canResume: true }); await route.fulfill({ response: real, json: body }); };
     await phone.route(/\/api\/(team|staff)$/, paused);
     await visit(phone, '/team'); await phone.waitForSelector('.tbl tbody tr');
     const button = row(phone, PERSON).locator('button', { hasText: 'Resume' });

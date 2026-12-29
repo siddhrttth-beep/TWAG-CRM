@@ -20,7 +20,9 @@ function countThreadRenders() {
         const f = todo.pop();
         now.add(f);
         // A component that ran in this commit is a fiber that was not in the tree last time and is marked as having done work.
-        const inThread = f.return && f.return.stateNode instanceof Element && f.return.stateNode.classList.contains('thread');
+        let up = f.return;
+        while (up && up.tag === 7) up = up.return; // 7 is a fragment: the list of entries sits in one
+        const inThread = up && up.stateNode instanceof Element && up.stateNode.classList.contains('thread');
         if (inThread && typeof f.type !== 'string' && !seen.before.has(f) && (f.flags & 1)) seen.entries++;
         if (f.sibling) todo.push(f.sibling);
         if (f.child) todo.push(f.child);
@@ -99,11 +101,48 @@ function countThreadRenders() {
     check('a next step: 160', await c.getAttribute('.next-form input', 'maxlength') === '160');
   });
 
+  await group('a call belongs to the browser that placed it', async () => {
+    await c.click('button[aria-label="Call"]');
+    await c.waitForSelector('.callbar');
+    await c.reload();
+    await c.waitForSelector('.callbar');
+    check('the call bar comes back after a reload', true);
+    const other = await signIn('Counsellor');
+    await open(other, id);
+    await other.waitForSelector('.composer');
+    await sleep(500);
+    check('another visitor on the same sample account does not see it', await other.locator('.callbar').count() === 0);
+    await other.context().close();
+    // Ended in a second tab of the same browser while notes are being typed in this one.
+    const calls = (await record(c, id)).call;
+    await c.fill('.callbar input', 'Asked about the hostel.');
+    await call(c, 'POST', `/api/calls/${calls.id}/end`, { seconds: 5, notes: '' });
+    await c.waitForSelector('.callbar', { state: 'detached' });
+    check('a call ended elsewhere takes its bar with it, and the notes typed here are kept', await c.inputValue('.composer textarea') === 'Asked about the hostel.');
+    await c.fill('.composer textarea', '');
+  });
+
   await group('typing a reply does not draw the thread again', async () => {
     for (let i = 0; i < 120; i++) await call(c, 'POST', `/api/students/${id}/note`, { body: `Follow-up note ${i + 1}: spoke about fees, the hostel and the next deadline.` });
     await c.reload();
     await c.waitForSelector('.record');
-    const entries = await c.locator('.thread > .event, .thread > .msg, .thread > .sys').count();
+    const count = () => c.locator('.thread > .event, .thread > .msg, .thread > .sys').count();
+    check('the record opens with its newest hundred entries', await count() === 100, String(await count()));
+    // The way to the rest: the entry the reader was looking at stays where it was, and nothing is shown twice.
+    await c.evaluate(() => { document.querySelector('.thread').scrollTop = 0; });
+    const top = () => c.evaluate(() => { const e = document.querySelector('.thread'); const a = [...e.querySelectorAll('.event')].find((x) => x.textContent.includes('Follow-up note 60:')); return a ? Math.round(a.getBoundingClientRect().top) : null; });
+    const was = await top();
+    await c.click('.thread .earlier');
+    await c.waitForFunction(() => document.querySelectorAll('.thread > .event, .thread > .msg, .thread > .sys').length > 100);
+    check('Show earlier adds the entries before them and leaves the reader in place', was !== null && Math.abs(await top() - was) <= 40, `${was} then ${await top()}`);
+    const notes = await c.locator('.thread > .event p').allInnerTexts();
+    check('every note is there once', [1, 21, 60, 120].every((n) => notes.filter((t) => t.startsWith(`Follow-up note ${n}:`)).length === 1), `${notes.length} entries with text`);
+    check('and at the start there is nothing earlier to ask for', await c.locator('.thread .earlier').count() === 0);
+    await call(c, 'POST', `/api/students/${id}/note`, { body: 'One more note, written elsewhere.' });
+    await c.waitForSelector('.thread .event:has-text("One more note, written elsewhere.")');
+    const after = await c.locator('.thread > .event p').allInnerTexts();
+    check('a new entry leaves no gap between the earlier ones and the newest hundred', Array.from({ length: 120 }, (_, i) => i + 1).every((n) => after.filter((t) => t.startsWith(`Follow-up note ${n}:`)).length === 1));
+    const entries = await count();
     await sleep(1500); // let the live updates from those notes pass
     const mounted = await c.evaluate(() => window.__thread.entries);
     check('the counter sees the thread being drawn', mounted >= entries && entries >= 120, `${entries} entries, ${mounted} drawn so far`);

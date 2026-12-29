@@ -49,7 +49,7 @@ run('Saves', async () => {
     const box = manager.locator('textarea[aria-label="Message"]');
     await box.fill('Fee desk closes at four today.');
     const sent = await form(manager, {
-      api: /^\/api\/chat\/[^/]+$/, error: '.toast:has-text("Something went wrong")', shot: 'chat-1440-day',
+      api: /^\/api\/chat\/[^/]+$/, error: '.toast:has-text("The server hit a problem")', shot: 'chat-1440-day',
       submit: () => manager.locator('.composer button.primary'), filled: () => box.inputValue(),
       done: () => manager.waitForFunction(() => document.querySelector('textarea[aria-label="Message"]').value === ''),
     });
@@ -140,7 +140,7 @@ run('Saves', async () => {
     const box = manager.locator('input[aria-label="College name"]');
     await box.fill('School of Design');
     const first = await form(manager, {
-      api: /^\/api\/admin\/colleges$/, error: '.toast:has-text("Something went wrong")',
+      api: /^\/api\/admin\/colleges$/, error: '.toast:has-text("The server hit a problem")',
       submit: () => manager.locator('form.add-row button'), filled: () => box.inputValue(),
       done: () => manager.waitForFunction(() => document.querySelector('input[aria-label="College name"]').value === ''),
     });
@@ -200,7 +200,7 @@ run('Saves', async () => {
     await manager.click('.head button:has-text("Register a device")');
     await field(manager, 'Who or what is it for').fill('Desk 30');
     await form(manager, {
-      api: /^\/api\/admin\/codes$/, error: '.toast:has-text("Something went wrong")', shot: 'devices-1440-day-code',
+      api: /^\/api\/admin\/codes$/, error: '.toast:has-text("The server hit a problem")', shot: 'devices-1440-day-code',
       submit: () => manager.locator('.dialog button.primary'), filled: () => field(manager, 'Who or what is it for').inputValue(),
       done: () => manager.waitForSelector('.dialog .code'),
     });
@@ -252,7 +252,7 @@ run('Saves', async () => {
     const save = manager.locator('form.card button.primary', { hasText: 'Save' });
     const broken = await fail(manager, 'POST', /^\/api\/admin\/limits$/);
     await save.click();
-    await manager.waitForSelector('.toast:has-text("Something went wrong")');
+    await manager.waitForSelector('.toast:has-text("The server hit a problem")');
     await broken.stop();
     same(await box.inputValue(), next, 'what was typed, after a save that failed');
     await manager.waitForFunction(() => !document.querySelector('form.card button.primary').disabled);

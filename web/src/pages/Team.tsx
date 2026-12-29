@@ -1,7 +1,7 @@
 import { ChevronDown, TriangleAlert } from 'lucide-react';
 import { useState } from 'react';
 import type { Me } from '../App';
-import { api, useData } from '../lib/api';
+import { api, ApiError, useData } from '../lib/api';
 import { ago, clock, rupeesShort, span } from '../lib/fmt';
 import { Avatar, ChannelIcon, cx, Dialog, PeopleMenu, Tile, toast, useAction, useOnce, Waiting } from '../lib/ui';
 import { EscalationsCard } from './Escalations';
@@ -22,7 +22,8 @@ export function AlertCard({ alert, onDone }: { alert: Alert; onDone: () => unkno
   // On the shared demo a pause holds one visitor's browser for a couple of minutes, and the account goes on working.
   const oneDevice = alert.title.endsWith('on one device');
   const [resolve, busy] = useAction(async (resume: boolean) => {
-    const r = await api<{ already: boolean; account: string | null }>('POST', `/api/alerts/${alert.id}/resolve`, { resume, once: resume ? resuming : keeping });
+    const r = await api<{ already: boolean }>('POST', `/api/alerts/${alert.id}/resolve`, { resume, once: resume ? resuming : keeping })
+      .catch((e) => { if (e instanceof ApiError && e.status === 404) return { already: true }; throw e; }); // the alert itself is gone: nothing is left to review
     // Reviewed a moment ago, here or by someone else: the server did nothing more, so the line does not claim it did.
     toast(r.already ? 'This was already reviewed.' : resume ? (oneDevice ? 'The pause was lifted.' : 'Account resumed.') : oneDevice ? 'Marked as reviewed.' : 'Marked as reviewed. The account stays paused.');
     await onDone(); // the card leaves with the fresh list, so it cannot be reviewed a second time

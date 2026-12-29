@@ -4,20 +4,21 @@ const { open, visit, call, check, same, run } = require('./lib.cjs');
 
 const KINDS = ['queue', 'interaction', 'alert', 'notice', 'chat'];
 const send = (page, event, data = {}) => page.evaluate(([event, data]) => window.dispatchEvent(new CustomEvent('educrm', { detail: { event, data } })), [event, data]);
-/** Whether the screen asks for `api` again after the event: up to three seconds for a reload, most of one for none. */
+/** Whether the screen asks for `api` again after the event. A list reloads at most once in two seconds, so none is only
+ *  concluded after that. */
 async function reloads(page, api, event, data) {
   let asked = 0;
   const listen = (r) => { if (r.method() === 'GET' && api.test(new URL(r.url()).pathname)) asked++; };
   page.on('request', listen);
   await send(page, event, data);
-  for (let waited = 0; waited < 3000 && !asked; waited += 100) { await page.waitForTimeout(100); if (waited >= 700 && !asked) break; }
+  for (let waited = 0; waited < 2600 && !asked; waited += 100) await page.waitForTimeout(100);
   page.off('request', listen);
   return asked > 0;
 }
 /** The kinds of event after which the screen reloads. A pause between them keeps one reload from being counted for the next. */
 async function listensTo(page, api) {
   const out = [];
-  for (const kind of KINDS) { if (await reloads(page, api, kind, kind === 'interaction' ? { studentId: 'stu_none' } : {})) out.push(kind); await page.waitForTimeout(300); }
+  for (const kind of KINDS) if (await reloads(page, api, kind, kind === 'interaction' ? { studentId: 'stu_none' } : {})) out.push(kind);
   return out;
 }
 

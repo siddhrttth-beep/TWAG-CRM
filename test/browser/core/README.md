@@ -4,6 +4,7 @@ Each script starts its own server from this checkout (demo mode, an empty data f
 19705 unless `PORT` says otherwise) and drives a real Chromium against it. Build the front end first.
 
     cd web && npm run build && cd ..
+    node test/browser/all.cjs             # every browser check of the app, these included, four at a time
     node test/browser/core/journeys.cjs   # the two end-to-end journeys: flow.cjs (29 steps) and new.cjs (24 steps)
     node test/browser/core/faults.cjs     # each fault a host can cause, at first load, at the gate, on an idle screen, during a save
     node test/browser/core/restart.cjs    # really stops the server, deletes its data, starts it again
@@ -14,6 +15,4 @@ Each script starts its own server from this checkout (demo mode, an empty data f
 narrows faults.cjs to `first`, `gate`, `idle` or `save`. A script prints one line per check and exits 1 if any failed.
 
 `flow.cjs`, `new.cjs` and `lib.cjs` are the journeys the audit was run with. To run one against a server that is
-already up: `BASE=http://127.0.0.1:19705 node test/browser/core/flow.cjs`. One step of new.cjs, "phone number is taken
-out of the message", reads the last bubble before the sent message has been drawn and fails on a fresh server
-whatever the build; it is a fault in the step, kept as it was.
+already up: `BASE=http://127.0.0.1:19705 node test/browser/core/flow.cjs`.

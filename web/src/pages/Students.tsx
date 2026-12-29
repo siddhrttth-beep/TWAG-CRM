@@ -1,8 +1,9 @@
 import { Plus, Search } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import type { Me } from '../App';
-import { api, ApiError, explain, newKey } from '../lib/api';
+import { api, ApiError, explain, keeping, newKey, recall } from '../lib/api';
 import { ago, due, sourceChannel, STAGES, waitTone } from '../lib/fmt';
+import { backoff, passing } from '../lib/net';
 import { Avatar, ChannelIcon, CollegeField, CourseField, cx, Dialog, Field, go, OwnerPick, Pages, type Person, Pick, SelectField, Stage, Tile, toast, useAction, Waiting } from '../lib/ui';
 import { openFrom } from './Today';
 
@@ -115,24 +116,48 @@ const OLD_MS = 5 * 60_000; // back on the tab with nothing heard meanwhile: relo
 /**
  * One page of the list. `data` is the last page that arrived, which while a new search or filter is on its way is
  * still the one before it; `fresh` says whether it is the page asked for, and `error` why that page could not be had.
+ * A page seen a moment ago is shown at once when the list is opened again, and refreshed behind. A page the server did
+ * not answer for is asked for again by itself, further apart each time, while the list is open.
  */
 function usePage(url: string) {
-  const [got, setGot] = useState<{ url: string; data: Data } | null>(null);
+  const [got, setGot] = useState<{ url: string; data: Data } | null>(() => { const data = recall<Data>(url); return data && { url, data }; });
   const [failed, setFailed] = useState<{ url: string; error: unknown } | null>(null);
   const want = useRef(url);
   want.current = url;
   const asked = useRef(0); // when this page was last asked for
   const dirty = useRef(false); // something may have changed since then
-  const load = useCallback(() => {
+  const again = useRef({ timer: 0, tries: 0 });
+  const ask = useCallback((byItself = false): Promise<void> => {
+    clearTimeout(again.current.timer);
     asked.current = Date.now();
     dirty.current = false;
-    setFailed(null); // a new try: the placeholder shows until it is answered
+    if (!byItself) setFailed(null); // someone asked: the placeholder shows until it is answered
+    const turn = asked.current;
+    const keep = keeping();
     return api<Data>('GET', url).then(
-      (data) => { if (want.current === url) { setGot({ url, data }); setFailed(null); } },
-      (error) => { if (want.current === url) { dirty.current = true; setFailed({ url, error }); } },
+      (data) => {
+        keep(url, data);
+        if (want.current !== url) return;
+        again.current.tries = 0;
+        setGot({ url, data });
+        setFailed(null);
+      },
+      (error) => {
+        if (want.current !== url) return;
+        dirty.current = true;
+        setFailed({ url, error });
+        if (passing(error)) again.current.timer = window.setTimeout(() => { if (want.current === url && asked.current === turn) ask(true); }, backoff(again.current.tries++, 2000, 15_000));
+      },
     );
   }, [url]);
-  useEffect(() => { load(); }, [load]);
+  const load = useCallback(() => ask(), [ask]);
+  useEffect(() => {
+    again.current.tries = 0;
+    const data = recall<Data>(url);
+    if (data) setGot({ url, data });
+    ask();
+  }, [ask]);
+  useEffect(() => () => { want.current = ''; clearTimeout(again.current.timer); }, []);
   useEffect(() => {
     let timer = 0;
     const seen = () => document.visibilityState === 'visible';
@@ -147,6 +172,7 @@ function usePage(url: string) {
     // `queue` is every change to who is in the list and what their row says; `reset` is the demo data being rebuilt.
     const onEvent = (e: Event) => {
       const name = (e as CustomEvent).detail?.event;
+      if (name === 'resync') return void ask(true); // the connection was away: whatever changed meanwhile was not heard
       if (name !== 'queue' && name !== 'reset') return;
       dirty.current = true;
       if (seen()) soon(QUIET_MS);

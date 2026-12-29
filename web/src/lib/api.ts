@@ -344,6 +344,10 @@ function keep(url: string, data: unknown) {
   kept.set(url, data);
   if (kept.size > 40) kept.delete(kept.keys().next().value!);
 }
+/** For a screen that loads by its own rules (the students list): what was kept for an address, and a way to keep an
+ *  answer. Take `keeping()` before asking: an answer that arrives after the memory was emptied is not kept. */
+export const recall = <T>(url: string): T | null => (kept.has(url) ? (kept.get(url) as T) : null);
+export function keeping() { const from = era; return (url: string, data: unknown) => { if (from === era) keep(url, data); }; }
 /** Two addresses that differ only after the `?` are one list with other filters: the rows on screen stay while the new
  *  ones load. Any other change of address is another record, and nothing of the old one is shown under it. */
 const sameList = (a: string | null, b: string | null) => !!a && !!b && a.split('?')[0] === b.split('?')[0];

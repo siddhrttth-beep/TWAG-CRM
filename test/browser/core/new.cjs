@@ -32,7 +32,7 @@ const shot = (p, name, sel) => (sel ? p.locator(sel).first().screenshot({ path: 
   await c.click('a:has-text("Discuss")'); await c.waitForSelector('.chatgrid'); await shot(c, 'c-messages-pick');
   await c.click('.people .li:has-text("Anita Kapoor")'); await c.waitForSelector('.composer textarea');
   ok('student is attached to the message', (await c.locator('.attach').innerText()).includes(student));
-  await c.fill('.composer textarea', 'Can you look at this one? Father is on 5550123456.'); await c.click('.composer button:has-text("Send")'); await c.waitForSelector('.msg.out');
+  await c.fill('.composer textarea', 'Can you look at this one? Father is on 5550123456.'); await c.click('.composer button:has-text("Send")'); await c.waitForSelector('.msg.out .bubble:has-text("Can you look at this one?")');
   const sent = await c.locator('.msg.out .bubble').last().innerText();
   ok('phone number is taken out of the message', sent.includes('[number removed]') && !sent.includes('5550123456'), sent.replace(/\n/g, ' | '));
   await shot(c, 'c-messages');

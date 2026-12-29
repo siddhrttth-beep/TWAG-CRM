@@ -94,9 +94,12 @@ const record = async (page, id) => (await call(page, 'GET', `/api/students/${id}
     await twice(c.locator('button[aria-label="Call"]'));
     await sleep(300);
     check('call: one request while the first is on its way', g.seen.length === 1, `${g.seen.length} sent`);
-    check('call: carries a once key', goodKey(onceOf(g.seen[0])));
     g.release();
     await c.waitForSelector('.callbar');
+    // A call needs no once key: while one is open, the server answers every further press with that same call.
+    const open1 = (await record(c, id)).call;
+    const again = await call(c, 'POST', `/api/students/${id}/call`, {});
+    check('call: pressed again while it is open, it is the same call', !!open1 && again.status === 200 && again.json.id === open1.id, `${open1 && open1.id} then ${again.json && again.json.id}`);
     check('call: one row is ringing', (await record(c, id)).timeline.filter((i) => i.kind === 'call' && i.status === 'ringing').length === 1);
     await c.unroute('**/api/**');
 
@@ -420,7 +423,8 @@ const record = async (page, id) => (await call(page, 'GET', `/api/students/${id}
     g.mode = 'hold';
     await twice(l.locator('.dialog .btn.primary'));
     await sleep(300);
-    check('reveal: one request while the first is on its way, with a once key', g.seen.length === 2 && goodKey(onceOf(g.seen[1])), `${g.seen.length - 1} sent`);
+    // Every reveal is written to the access log and counted, so it carries no once key: one press must be one request.
+    check('reveal: one request while the first is on its way', g.seen.length === 2, `${g.seen.length - 1} sent`);
     g.release();
     await l.waitForSelector('.reveal');
     await sleep(400);

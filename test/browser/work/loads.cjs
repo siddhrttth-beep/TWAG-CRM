@@ -6,10 +6,16 @@ const { start, finish, check, group, signIn, call, gate, toasts, open, shot, liv
 const get = (path) => (method, url) => method === 'GET' && url.split('?')[0] === path;
 const text = (page, sel = '.main') => page.locator(sel).innerText();
 
+/** The server answers again: the screen comes back with Try again, or by itself if it was quicker than the click. */
+async function comesBack(page, loaded) {
+  await page.click('.load-error button', { timeout: 1000 }).catch(() => {});
+  await page.waitForSelector(loaded);
+}
 /** Opens a screen while its load fails, checks the failure is said and nothing false is, then tries again. */
 async function failsThenLoads(page, o) {
   const g = await gate(page, get(o.api), 'hold');
   await open(page, o.hash);
+  if (o.seen) await page.reload(); // a screen that was open a moment ago paints from memory; a new page has none
   await page.waitForSelector('.loading');
   const waiting = await text(page);
   check(`${o.name}: while it loads there is a placeholder, and nothing false`, !o.never.test(waiting), waiting);
@@ -23,11 +29,9 @@ async function failsThenLoads(page, o) {
   await shot(page, `failed-${o.name}`);
   g.mode = 'drop';
   await page.click('.load-error button');
-  await sleep(300);
-  check(`${o.name}: still said when the connection drops`, await page.locator('.load-error').count() === 1);
+  check(`${o.name}: still said when the connection drops`, await page.waitForSelector('.load-error', { timeout: 12_000 }).then(() => true, () => false));
   g.mode = 'pass';
-  await page.click('.load-error button');
-  await page.waitForSelector(o.loaded);
+  await comesBack(page, o.loaded);
   check(`${o.name}: Try again brings the screen back`, await page.locator('.load-error').count() === 0);
   await page.unroute('**/api/**');
 }
@@ -37,7 +41,7 @@ async function failsThenLoads(page, o) {
   const c = await signIn('Counsellor');
   await open(c, '/students', '.tbl tbody tr'); // away from Today, so each screen below is opened fresh
 
-  await group('today', () => failsThenLoads(c, { name: 'today', hash: '/today', api: '/api/today', loaded: '.row', never: /caught up|No sessions today/ }));
+  await group('today', () => failsThenLoads(c, { name: 'today', seen: true, hash: '/today', api: '/api/today', loaded: '.row', never: /caught up|No sessions today/ }));
   await group('students', () => failsThenLoads(c, { name: 'students', hash: '/students', api: '/api/students', loaded: '.tbl tbody tr', never: /No students found/ }));
   await group('walk-ins', async () => {
     await failsThenLoads(c, { name: 'walk-ins', hash: '/walk-ins', api: '/api/walkins/today', loaded: '.desk-side .card-h', never: /No walk-ins yet|No campus visits|\n0\n/ });
@@ -53,14 +57,13 @@ async function failsThenLoads(page, o) {
     const t = await text(c);
     check('the failure is said, the rows of the list before it are gone, and it is not called empty', !/No students found/.test(t) && await c.locator('.tbl tbody tr').count() === 0, t);
     g.mode = 'pass';
-    await c.click('.load-error button');
-    await c.waitForSelector('.tbl tbody tr, .empty:has-text("No students found")');
+    await comesBack(c, '.tbl tbody tr, .empty:has-text("No students found")');
     check('Try again loads that filter', await c.locator('.load-error').count() === 0);
     await c.unroute('**/api/**');
   });
 
   // ── A record ──────────────────────────────────────────────────────────────────────────────────────────────────
-  const row = (await call(c, 'GET', '/api/students?page=1')).json.rows.find((r) => !r.lostAt);
+  const [row, unseen] = (await call(c, 'GET', '/api/students?page=1')).json.rows.filter((r) => !r.lostAt);
   const api = `/api/students/${row.id}`;
   await group('record: server fault', async () => {
     await open(c, '/students', '.tbl tbody tr');
@@ -79,27 +82,27 @@ async function failsThenLoads(page, o) {
     await sleep(300);
     check('and so is a dropped connection', /Couldn't load/.test(await text(c)));
     g.mode = 'pass';
-    await c.click('.load-error button');
-    await c.waitForSelector('.record');
+    await comesBack(c, '.record');
     check('Try again opens the record', (await c.locator('.id-top h1').innerText()).trim() === row.name);
     await c.unroute('**/api/**');
   });
 
   await group('record: 404 and 403', async () => {
     await open(c, '/students', '.tbl tbody tr');
-    const g = await gate(c, get(api), 404, { body: { error: 'not_found' } });
-    await open(c, `/student/${row.id}`, '.card.empty');
+    // A record that was never open here. One that was goes back to the list instead, which is checked further down.
+    const g = await gate(c, get(`/api/students/${unseen.id}`), 404, { body: { error: 'not_found' } });
+    await open(c, `/student/${unseen.id}`, '.card.empty');
     check('a 404 is "Student not found"', /Student not found/.test(await text(c)));
     await shot(c, 'record-not-found');
     await open(c, '/students', '.tbl tbody tr');
     g.mode = 403; g.body = { error: 'forbidden' };
-    await open(c, `/student/${row.id}`, '.card.empty');
+    await open(c, `/student/${unseen.id}`, '.card.empty');
     check('a 403 says the student is with someone else', /assigned to someone else/.test(await text(c)) && !/not found/i.test(await text(c)));
     await shot(c, 'record-someone-elses');
     // A refusal for another reason, such as the office network, is not "someone else's student".
     await open(c, '/students', '.tbl tbody tr');
     g.body = { error: 'slow_down' };
-    await open(c, `/student/${row.id}`, '.load-error');
+    await open(c, `/student/${unseen.id}`, '.load-error');
     check('any other 403 is a failed load with Try again', !/assigned to someone else|not found/i.test(await text(c)), await text(c));
     await c.unroute('**/api/**');
   });
@@ -175,8 +178,7 @@ async function failsThenLoads(page, o) {
     await l.waitForSelector('.load-error');
     check('the team view failing does not leave "Mine" lanes under the Team switch', await l.locator('.deal').count() === 0);
     g.mode = 'pass';
-    await l.click('.load-error button');
-    await l.waitForSelector('.deal');
+    await comesBack(l, '.deal');
     const team = await l.locator('.head .num').innerText();
     await l.click('.seg button:has-text("Mine")');
     await sleep(300);

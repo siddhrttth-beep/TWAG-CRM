@@ -87,13 +87,13 @@ run('Access log', async () => {
     const broken = await fail(india, 'POST', /^\/api\/audit\/verify$/);
     const button = india.locator('.head button.state');
     await button.click();
-    await india.waitForSelector('.toast:has-text("Something went wrong")');
+    await india.waitForSelector('.toast:has-text("The server hit a problem")');
     await broken.stop();
     await india.waitForFunction(() => !document.querySelector('.head button.state').disabled);
     // The host's own error page is not an answer the app can read: it is told as plainly, and nothing is thrown.
     const down = await outage(india, 'POST', /^\/api\/audit\/verify$/, 'the host answers 502 with its own page');
     await button.click();
-    await india.waitForSelector('.toast:has-text("Could not reach the server")');
+    await india.waitForSelector('.toast:has-text("EduCRM is restarting")');
     await down.stop();
     await india.waitForFunction(() => !document.querySelector('.head button.state').disabled);
     same(india.faults, [], 'script errors');
