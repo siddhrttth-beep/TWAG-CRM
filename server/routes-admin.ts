@@ -4,7 +4,7 @@ import { autoAssign } from './allocate.ts';
 import { connectChannel, connectionOf, CONNECT, disconnectChannel, extraChannels } from './gateway.ts';
 import { collegeList, courseList, forgetCatalog, knownCollege, knownCourse, offeredColleges, setOfferedColleges } from './catalog.ts';
 import { config } from './config.ts';
-import { blind, hashPassword, newId, normEmail, normPhone, sha256, token } from './crypto.ts';
+import { blind, hashPasswordAsync, newId, normEmail, normPhone, sha256, token } from './crypto.ts';
 import { all, get, run, setSetting, setting, tx } from './db.ts';
 import { channelHealth } from './gateway.ts';
 import { on } from './http.ts';
@@ -55,7 +55,9 @@ on('GET', '/api/staff', { roles: ADMINS }, (req) => {
 
 // A write that carries a `once` key is carried out a single time (see once.ts). Throughout this file the key is joined
 // with what the write is about, so a browser that reuses one key for two different things still gets both done.
-on('POST', '/api/staff', { roles: ADMINS }, (req) => once(req.user.id, `POST /api/staff ${normEmail(str(req.body.email, 120))}`, req.body.once, () => {
+// A password is hashed off the main thread, so nobody else waits for it, and before the transaction opens. What was
+// checked before the hash is looked at again after it, because other requests are served in between.
+on('POST', '/api/staff', { roles: ADMINS }, (req) => once(req.user.id, `POST /api/staff ${normEmail(str(req.body.email, 120))}`, req.body.once, async () => {
   const b = req.body;
   const name = str(b.name, 60);
   const email = normEmail(str(b.email, 120));
@@ -63,12 +65,15 @@ on('POST', '/api/staff', { roles: ADMINS }, (req) => once(req.user.id, `POST /ap
   if (name.length < 2) throw new HttpError(400, 'name_required');
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new HttpError(400, 'bad_email');
   if (!below(req.user, role)) throw new HttpError(403, 'rank');
-  if (get('SELECT 1 FROM users WHERE email=?', email)) throw new HttpError(409, 'email_in_use');
+  const free = () => { if (get('SELECT 1 FROM users WHERE email=?', email)) throw new HttpError(409, 'email_in_use'); };
+  free();
   const id = newId('u');
   const password = tempPassword();
+  const hash = await hashPasswordAsync(password);
+  free();
   tx(() => {
     run('INSERT INTO users(id,name,email,role,team,desk,courses,pass_hash,created_at) VALUES(?,?,?,?,?,?,?,?,?)',
-      id, name, email, role, str(b.team, 30) || null, str(b.desk, 30) || null, courses(b.courses), hashPassword(password), Date.now());
+      id, name, email, role, str(b.team, 30) || null, str(b.desk, 30) || null, courses(b.courses), hash, Date.now());
     audit(req.ctx, 'staff.add', { type: 'user', id, name, detail: `${role}${str(b.team, 30) ? ` · ${str(b.team, 30)} team` : ''}` });
   });
   publish('queue', {});
@@ -97,9 +102,13 @@ const target = (req: { params: Record<string, string>; user: User; body?: any },
 };
 
 // Each of these is one commit: either every part of the change and its log row are stored, or none is.
-on('PATCH', '/api/staff/:id', { roles: ADMINS }, (req) => once(req.user.id, `PATCH /api/staff/${req.params.id} ${sha256(JSON.stringify(req.body))}`, req.body.once, () => {
+on('PATCH', '/api/staff/:id', { roles: ADMINS }, (req) => once(req.user.id, `PATCH /api/staff/${req.params.id} ${sha256(JSON.stringify(req.body))}`, req.body.once, async () => {
   const b = req.body || {};
-  const u = target(req, Object.keys(b).every((k) => k === 'once' || DETAILS.includes(k) || (k === 'role' && b.role === get<User>('SELECT role FROM users WHERE id=?', req.params.id)?.role)), true);
+  const asked = () => target(req, Object.keys(b).every((k) => k === 'once' || DETAILS.includes(k) || (k === 'role' && b.role === get<User>('SELECT role FROM users WHERE id=?', req.params.id)?.role)), true);
+  let u = asked();
+  const fresh = b.status === 'active' && u.status !== 'active' ? tempPassword() : '';
+  const hash = fresh && (await hashPasswordAsync(fresh));
+  if (fresh) u = asked();
   const changed: string[] = [];
   const set = (col: string, value: string | null, label: string) => { if (value !== ((u as any)[col] ?? null)) { run(`UPDATE users SET ${col}=? WHERE id=?`, value, u.id); changed.push(label); } };
   // Refusals come before the first write, so a request that is turned away changes nothing.
@@ -126,10 +135,10 @@ on('PATCH', '/api/staff/:id', { roles: ADMINS }, (req) => once(req.user.id, `PAT
       signedOut = true;
       changed.push(`deactivated${released ? ` · ${released} open students returned for reassignment` : ''}`);
     }
-    if (b.status === 'active' && u.status !== 'active') {
+    if (fresh && u.status !== 'active') {
       // An account that comes back starts on a new temporary password: whatever it had while it was off is not trusted.
-      password = tempPassword();
-      run("UPDATE users SET status='active', paused_at=NULL, presence='available', pass_hash=? WHERE id=?", hashPassword(password), u.id);
+      password = fresh;
+      run("UPDATE users SET status='active', paused_at=NULL, presence='available', pass_hash=? WHERE id=?", hash, u.id);
       changed.push('reactivated with a new temporary password');
     }
     if (changed.length) audit(req.ctx, 'staff.change', { type: 'user', id: u.id, name: str(b.name, 60) || u.name, detail: changed.join(' · ') });
@@ -142,11 +151,13 @@ on('PATCH', '/api/staff/:id', { roles: ADMINS }, (req) => once(req.user.id, `PAT
   return { changed, released, password };
 }));
 
-on('POST', '/api/staff/:id/password', { roles: ADMINS }, (req) => once(req.user.id, `POST /api/staff/${req.params.id}/password`, req.body.once, () => {
-  const u = target(req, false);
+on('POST', '/api/staff/:id/password', { roles: ADMINS }, (req) => once(req.user.id, `POST /api/staff/${req.params.id}/password`, req.body.once, async () => {
+  target(req, false);
   const password = tempPassword();
+  const hash = await hashPasswordAsync(password);
+  const u = target(req, false);
   tx(() => {
-    run('UPDATE users SET pass_hash=? WHERE id=?', hashPassword(password), u.id);
+    run('UPDATE users SET pass_hash=? WHERE id=?', hash, u.id);
     run('DELETE FROM sessions WHERE user_id=?', u.id);
     audit(req.ctx, 'staff.password', { type: 'user', id: u.id, name: u.name, detail: 'Temporary password issued; sessions ended' });
   });

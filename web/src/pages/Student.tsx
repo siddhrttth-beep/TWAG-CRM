@@ -1,7 +1,7 @@
 import { ArrowUp, ArrowUpRight, MessagesSquare, ChevronDown, ChevronLeft, ChevronUp, CircleSlash, Clock, Ellipsis, FileText, Lock, PenLine, Phone, PhoneIncoming, PhoneMissed, PhoneOutgoing, Plus, Video } from 'lucide-react';
 import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import type { Me } from '../App';
-import { api, ApiError, explain, useData } from '../lib/api';
+import { api, ApiError, explain, serverNow, useData } from '../lib/api';
 import { at, CHANNEL, clock, dateShort, dayLabel, dayStart, due, KIND, parts, rupees, shortDate, STAGES } from '../lib/fmt';
 import { Avatar, ChannelIcon, CollegeField, CourseField, cx, Dialog, Field, go, Menu, OwnerPick, Pick, SelectField, toast, Stage, useAction, useOnce, Waiting, type Person } from '../lib/ui';
 import { EscalateDialog, EscalationNote, type EscalationInfo } from './Escalations';
@@ -17,7 +17,7 @@ type Rec = {
 };
 type Payment = { id: string; amount: number; kind: string; mode: string; note: string | null; at: number; voidedAt: number | null; byName: string | null };
 type Fees = { quoted: number | null; received: number; payments: Payment[]; kinds: string[]; modes: string[]; canVoid: boolean };
-type Data = { reveal?: { can: boolean; left: number | null; seconds?: number }; fees: Fees; courses: string[]; colleges: string[]; lostReasons: string[]; student: Rec; timeline: Item[]; upcoming: { id: string; kind: string; startAt: number; minutes: number; status: string }[]; viewers: number; chatLive: boolean; assignees?: Person[]; escalation?: EscalationInfo };
+type Data = { reveal?: { can: boolean; left: number | null; seconds?: number }; fees: Fees; courses: string[]; colleges: string[]; lostReasons: string[]; student: Rec; timeline: Item[]; earlier?: string | null; call?: { id: string; started: number } | null; upcoming: { id: string; kind: string; startAt: number; minutes: number; status: string }[]; viewers: number; chatLive: boolean; assignees?: Person[]; escalation?: EscalationInfo };
 
 const TEMPLATES = [
   ['Fee structure', 'Hello {name}, here is the fee structure for {course}. Tell me if you would like a call to go through it.'],
@@ -37,7 +37,7 @@ const MAX_RUPEES = 50_000_000;
 const amountOf = (typed: string) => typed.replace(/[,\s]/g, '');
 const goodAmount = (typed: string) => /^\d+$/.test(amountOf(typed)) && Number(amountOf(typed)) >= 1 && Number(amountOf(typed)) <= MAX_RUPEES;
 const mins = (sec: number) => (sec >= 60 ? `${Math.round(sec / 60)} min` : `${sec} sec`);
-const STATUS: Record<string, string> = { sent: 'Sent', delivered: 'Delivered', read: 'Read', failed: 'Not delivered' };
+const STATUS: Record<string, string> = { waiting: 'Waiting for the visitor', sent: 'Sent', delivered: 'Delivered', read: 'Read', failed: 'Not delivered' };
 
 /** `forbidden` is the server saying this student, or this action, is not theirs. */
 const notTheirs = (e: unknown) => e instanceof ApiError && e.status === 403 && e.code === 'forbidden';
@@ -253,10 +253,8 @@ function Masked({ value, field, id, reveal }: { value: string | null; field: 'ph
 function RevealDialog({ id, field, left, seconds, onClose, onValue }: { id: string; field: string; left: number | null; seconds: number; onClose: () => void; onValue: (r: { value: string; hideAfterMs?: number }) => void }) {
   const refresh = useContext(Refresh);
   const [reason, setReason] = useState('');
-  // One key for each time the dialog is opened: a second click is the same reveal, the next look is a new one with its own reason.
-  const [once] = useOnce();
   const [reveal, busy, fail] = useSave(useGuarded(async () => {
-    onValue(await api('POST', `/api/students/${id}/reveal`, { field, reason, once }));
+    onValue(await api('POST', `/api/students/${id}/reveal`, { field, reason }));
     refresh(); // so the count of reveals left today is right the next time
   }));
   return (
@@ -321,6 +319,37 @@ function NextStep({ s, patch }: { s: Rec; patch: (b: object) => Promise<unknown>
   );
 }
 
+/**
+ * The conversation so far. The record brings its newest hundred entries; earlier ones are fetched on request and kept
+ * above them. An entry pushed out of the newest hundred by a new one stays on screen once anything earlier is shown,
+ * so there is never a gap between the two.
+ */
+function useHistory(id: string, data: Data, beforeAdding: () => void) {
+  const [older, setOlder] = useState<{ rows: Item[]; earlier: string | null } | null>(null);
+  const [newest, setNewest] = useState(data.timeline);
+  if (newest !== data.timeline) {
+    setNewest(data.timeline);
+    if (older) {
+      const here = new Set([...older.rows, ...data.timeline].map((i) => i.id));
+      const from = data.timeline[0]?.at ?? 0;
+      const pushedOut = newest.filter((i) => !here.has(i.id) && i.at <= from);
+      if (pushedOut.length) setOlder({ ...older, rows: [...older.rows, ...pushedOut] });
+    }
+  }
+  const items = useMemo(() => {
+    if (!older) return data.timeline;
+    const here = new Set(data.timeline.map((i) => i.id));
+    return [...older.rows.filter((i) => !here.has(i.id)), ...data.timeline];
+  }, [older, data.timeline]);
+  const earlier = older ? older.earlier : data.earlier ?? null;
+  const [more, loading] = useChange(async () => {
+    const r = await api<{ timeline: Item[]; earlier: string | null }>('GET', `/api/students/${id}?before=${encodeURIComponent(earlier!)}`);
+    beforeAdding();
+    setOlder((o) => ({ rows: [...r.timeline, ...(o?.rows || [])], earlier: r.earlier }));
+  });
+  return { items, earlier, more, loading };
+}
+
 /** One thread for every channel, and one place to answer on any of them. */
 function Conversation({ me, data, id, reload, onVisit }: { me: Me; data: Data; id: string; reload: () => void; onVisit: () => void }) {
   const s = data.student;
@@ -331,19 +360,24 @@ function Conversation({ me, data, id, reload, onVisit }: { me: Me; data: Data; i
   const [text, setText] = useState('');
   const [subject, setSubject] = useState('');
   const [tab, setTab] = useState('all');
-  const [placed, setPlaced] = useState<{ id: string; since: number } | null>(null); // the call started from this page
+  const [placed, setPlaced] = useState<{ id: string; since: number } | null>(null); // the call just started here, until the record brings it
   const [ended, setEnded] = useState<string[]>([]); // calls ended from this page; their row may say "Calling" until the record reloads
   const [notes, setNotes] = useState('');
   const [, setTick] = useState(0);
   const thread = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLTextAreaElement>(null);
-  // A call this person left open, by reloading or going to another screen, is still theirs to end: its bar comes back.
-  const left = data.timeline.find((i) => i.kind === 'call' && i.direction === 'out' && i.status === 'ringing' && i.actor === me.name && !ended.includes(i.id));
-  const call = placed ?? (left ? { id: left.id, since: left.at } : null);
+  // The record names the call this browser has open with the student, so its bar comes back after a reload or a visit
+  // to another screen. A colleague's call never shows here.
+  const open = data.call && !ended.includes(data.call.id) ? { id: data.call.id, since: data.call.started } : null;
+  const call = open ?? placed;
   const callId = call?.id;
   const limit = channel === 'note' ? MAX.note : MAX.message;
 
-  useLayoutEffect(() => { const t = thread.current; if (t) t.scrollTop = t.scrollHeight; }, [data.timeline.length, tab]);
+  const fromFoot = useRef(0); // where the reader was, measured from the end, while earlier entries are put above
+  const { items, earlier, more, loading } = useHistory(id, data, () => { const t = thread.current; if (t) fromFoot.current = t.scrollHeight - t.scrollTop; });
+  const newestId = data.timeline.at(-1)?.id;
+  useLayoutEffect(() => { const t = thread.current; if (t) t.scrollTop = t.scrollHeight; }, [newestId, tab]);
+  useLayoutEffect(() => { const t = thread.current; if (t && fromFoot.current) t.scrollTop = t.scrollHeight - fromFoot.current; fromFoot.current = 0; }, [items]);
   useEffect(() => { if (!callId) return; const t = setInterval(() => setTick((x) => x + 1), 1000); return () => clearInterval(t); }, [callId]);
   useEffect(() => { if (channel === 'chat' && !data.chatLive) setChannel(first); }, [data.chatLive]);
 
@@ -357,21 +391,27 @@ function Conversation({ me, data, id, reload, onVisit }: { me: Me; data: Data; i
     reload();
   });
   const submit = async () => { if (!text.trim() || text.length > limit) return; await send(); box.current?.focus(); };
-  const [callKey, renewCall] = useOnce();
+  // While a call from this browser is open the server answers every press with that same call, so none is started twice.
   const [startCall, calling] = useChange(async () => {
-    const r = await api<{ id: string }>('POST', `/api/students/${id}/call`, { once: callKey });
-    setPlaced({ id: r.id, since: Date.now() });
+    const r = await api<{ id: string; started: number }>('POST', `/api/students/${id}/call`, {});
+    setPlaced({ id: r.id, since: r.started });
     setNotes('');
-    renewCall();
   });
+  useEffect(() => { if (placed && data.call?.id === placed.id) setPlaced(null); }, [data, placed]); // from here on the record says whether it is still open
+  // The call was closed somewhere else: in another tab, or by the server after some hours. Notes typed here are kept as a note to save.
+  const closedElsewhere = () => {
+    if (notes.trim()) { setChannel('note'); setText((t) => (t.trim() ? `${t}\n${notes}` : notes)); }
+    toast(notes.trim() ? 'That call had already ended. Your notes are in the note box.' : 'That call had already ended.');
+    setNotes('');
+  };
+  const wasOn = useRef('');
+  useEffect(() => { const was = wasOn.current; wasOn.current = callId || ''; if (was && !callId && !ended.includes(was)) closedElsewhere(); }, [callId]);
   const [endCall, ending] = useChange(async () => {
     if (!call) return;
-    try { await api('POST', `/api/calls/${call.id}/end`, { seconds: Math.max(0, Math.round((Date.now() - call.since) / 1000)), notes }); }
+    try { await api('POST', `/api/calls/${call.id}/end`, { seconds: Math.max(0, Math.round((serverNow() - call.since) / 1000)), notes }); }
     catch (e) {
       if (!(e instanceof ApiError && e.status === 404)) throw e; // any other failure: the bar and the notes stay for another try
-      // The call was already closed somewhere else, so there is nothing left to end. Notes typed here are kept as a note to save.
-      if (notes.trim()) { setChannel('note'); setText((t) => (t.trim() ? `${t}\n${notes}` : notes)); }
-      toast(notes.trim() ? 'That call had already ended. Your notes are in the note box.' : 'That call had already ended.');
+      closedElsewhere();
     }
     setEnded((x) => [...x, call.id]);
     setPlaced(null);
@@ -386,20 +426,20 @@ function Conversation({ me, data, id, reload, onVisit }: { me: Me; data: Data; i
     renewVideo();
     reload();
   });
-  const secs = call ? Math.max(0, Math.floor((Date.now() - call.since) / 1000)) : 0;
+  const secs = call ? Math.max(0, Math.floor((serverNow() - call.since) / 1000)) : 0;
 
   // Built once for each load of the record, so typing a reply does not draw the whole thread again.
   const rows = useMemo(() => {
     const out: ReactNode[] = [];
     let day = 0;
-    for (const i of data.timeline) {
+    for (const i of items) {
       if (tab !== 'all' && group(i) !== tab) continue;
       const d = dayStart(i.at);
       if (d !== day) { day = d; out.push(<div className="day" key={`d${day}`}>{dayLabel(i.at)}</div>); }
       out.push(<Entry key={i.id} i={i} />);
     }
     return out;
-  }, [data.timeline, tab]);
+  }, [items, tab]);
   const placeholder = channel === 'note' ? 'Add a note for your team' : channel === 'email' ? 'Write an email' : channel === 'sms' ? 'Write an SMS' : channel === 'chat' ? 'Reply in the website chat' : 'Reply on WhatsApp';
   const options: [string, string][] = [['whatsapp', 'WhatsApp'], ['sms', 'SMS'], ['email', 'Email'], ...(data.chatLive ? [['chat', 'Web chat'] as [string, string]] : []), ['note', 'Note']];
 
@@ -410,7 +450,10 @@ function Conversation({ me, data, id, reload, onVisit }: { me: Me; data: Data; i
           <button key={k} className="tab" role="tab" aria-selected={tab === k} onClick={() => setTab(k)}>{label}</button>
         ))}
       </div>
-      <div className="thread" ref={thread}>{rows.length ? rows : <div className="empty">Nothing here yet.</div>}</div>
+      <div className="thread" ref={thread}>
+        {earlier && <button className="link earlier" disabled={loading} aria-busy={loading} onClick={() => more()}>{loading ? 'Loading…' : 'Show earlier'}</button>}
+        {rows.length ? rows : <div className="empty">{earlier ? 'Nothing in the latest entries.' : 'Nothing here yet.'}</div>}
+      </div>
       <div className="composer">
         {call && (
           <div className="callbar"><Phone className="ic" /><span className="num">On a call · {Math.floor(secs / 60)}:{String(secs % 60).padStart(2, '0')}</span>

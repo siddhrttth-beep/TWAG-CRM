@@ -1,7 +1,7 @@
 import { ChevronDown, TriangleAlert } from 'lucide-react';
 import { useState } from 'react';
 import type { Me } from '../App';
-import { api, ApiError, useData } from '../lib/api';
+import { api, useData } from '../lib/api';
 import { ago, clock, rupeesShort, span } from '../lib/fmt';
 import { Avatar, ChannelIcon, cx, Dialog, PeopleMenu, Tile, toast, useAction, useOnce, Waiting } from '../lib/ui';
 import { EscalationsCard } from './Escalations';
@@ -19,15 +19,12 @@ export function AlertCard({ alert, onDone }: { alert: Alert; onDone: () => unkno
   // Each choice has its own key: a retry of the same choice is the same review, the other choice never passes for it.
   const [keeping] = useOnce();
   const [resuming] = useOnce();
+  // On the shared demo a pause holds one visitor's browser for a couple of minutes, and the account goes on working.
+  const oneDevice = alert.title.endsWith('on one device');
   const [resolve, busy] = useAction(async (resume: boolean) => {
-    try {
-      await api('POST', `/api/alerts/${alert.id}/resolve`, { resume, once: resume ? resuming : keeping });
-      toast(resume ? 'Account resumed.' : 'Marked as reviewed. The account stays paused.');
-    } catch (e) {
-      // Reviewed a moment ago, here or by someone else: there is nothing left to do, and nothing to report as a fault.
-      if (!(e instanceof ApiError && e.status === 404)) throw e;
-      toast('This was already reviewed.');
-    }
+    const r = await api<{ already: boolean; account: string | null }>('POST', `/api/alerts/${alert.id}/resolve`, { resume, once: resume ? resuming : keeping });
+    // Reviewed a moment ago, here or by someone else: the server did nothing more, so the line does not claim it did.
+    toast(r.already ? 'This was already reviewed.' : resume ? (oneDevice ? 'The pause was lifted.' : 'Account resumed.') : oneDevice ? 'Marked as reviewed.' : 'Marked as reviewed. The account stays paused.');
     await onDone(); // the card leaves with the fresh list, so it cannot be reviewed a second time
     setOpen(false);
   });
@@ -38,8 +35,8 @@ export function AlertCard({ alert, onDone }: { alert: Alert; onDone: () => unkno
       <span className="sp" />
       <button className="btn sm" onClick={() => setOpen(true)}>Review</button>
       {open && (
-        <Dialog title={alert.title} onClose={() => setOpen(false)} footer={<><button className="btn" disabled={busy} aria-busy={busy} onClick={() => resolve(false)}>Keep paused</button><button className="btn primary" disabled={busy} aria-busy={busy} onClick={() => resolve(true)}>Resume account</button></>}>
-          <div className="dialog-b"><p className="sub">{alert.detail} The account was paused automatically and the session was ended. Check the access log before resuming.</p></div>
+        <Dialog title={alert.title} onClose={() => setOpen(false)} footer={<><button className="btn" disabled={busy} aria-busy={busy} onClick={() => resolve(false)}>{oneDevice ? 'Mark as reviewed' : 'Keep paused'}</button><button className="btn primary" disabled={busy} aria-busy={busy} onClick={() => resolve(true)}>{oneDevice ? 'Lift the pause' : 'Resume account'}</button></>}>
+          <div className="dialog-b"><p className="sub">{alert.detail} {oneDevice ? 'It lifts by itself. The access log shows which records were opened.' : 'The account was paused automatically and the session was ended. Check the access log before resuming.'}</p></div>
         </Dialog>
       )}
     </div>

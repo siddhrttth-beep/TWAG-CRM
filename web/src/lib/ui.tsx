@@ -257,10 +257,11 @@ export function ChoiceField({ label, options, value, onChange, none = 'Not decid
 export const CourseField = (p: { label: string; courses: string[]; value: string; onChange: (v: string) => void }) => <ChoiceField label={p.label} options={p.courses} value={p.value} onChange={p.onChange} other="Type the course name" />;
 export const CollegeField = (p: { label: string; colleges: string[]; value: string; onChange: (v: string) => void }) => <ChoiceField label={p.label} options={p.colleges} value={p.value} onChange={p.onChange} other="Type the college name" />;
 
-export function Pages({ page, pages, total, noun, onPage }: { page: number; pages: number; total: number; noun: string; onPage: (p: number) => void }) {
+/** `more` says there are further rows than the count goes up to. */
+export function Pages({ page, pages, total, more, noun, onPage }: { page: number; pages: number; total: number; more?: boolean; noun: string; onPage: (p: number) => void }) {
   return (
     <div className="pages">
-      <span className="num">{total.toLocaleString('en-IN')} {noun}</span>
+      <span className="num">{total.toLocaleString('en-IN')}{more && '+'} {noun}</span>
       <span className="sp" />
       <span className="num">Page {page} of {pages}</span>
       <button className="btn sm" disabled={page <= 1} onClick={() => onPage(page - 1)}>Previous</button>

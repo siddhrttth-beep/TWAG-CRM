@@ -8,7 +8,7 @@ import { ResumeDialog } from './Team';
 
 type Row = {
   id: string; name: string; email: string; role: string; team: string | null; desk: string | null; courses: string[]; status: string; presence: string;
-  open: number; inAt: number | null; lastAt: number | null; days: number; canEdit: boolean; canManage: boolean; canSwitchOff: boolean; sample: boolean;
+  open: number; inAt: number | null; lastAt: number | null; days: number; canEdit: boolean; canManage: boolean; canSwitchOff: boolean; canResume: boolean; sample: boolean;
 };
 export type StaffData = Data;
 type Data = { rows: Row[]; workdays: number; roles: string[]; teams: string[]; courses: string[] };
@@ -67,7 +67,7 @@ export function Staff({ me }: { me: Me }) {
               <td data-l="Today"><span className="state"><span className={cx('dot', dot)} />{r.inAt && r.status === 'active' ? <span className="num">{clock(r.inAt)} – {clock(r.lastAt || r.inAt)}</span> : label}</span></td>
               <td className="r num" data-l="Days this month">{r.days}<span className="of"> / {data.workdays}</span></td>
               <td className="r acts">
-                {r.status === 'paused' && !r.canManage && r.id !== me.id && <button className="btn sm" onClick={() => setDialog({ kind: 'resume', row: r })}>Resume</button>}
+                {r.canResume && !r.canManage && <button className="btn sm" onClick={() => setDialog({ kind: 'resume', row: r })}>Resume</button>}
                 {r.canSwitchOff && !r.canManage && <button className="btn sm" onClick={() => setDialog({ kind: 'off', row: r })}>Switch off</button>}
                 {r.canEdit && !r.canManage && <button className="btn sm" onClick={() => setDialog({ kind: 'edit', row: r })}>Edit</button>}
                 {r.canManage && (
@@ -75,7 +75,7 @@ export function Staff({ me }: { me: Me }) {
                     {(close) => (<>
                       <button role="menuitem" onClick={() => { close(); setDialog({ kind: 'edit', row: r }); }}>Edit details</button>
                       <button role="menuitem" onClick={() => { close(); reset(r); }}>Issue a new password</button>
-                      {r.status === 'paused' && <button role="menuitem" onClick={() => { close(); setDialog({ kind: 'resume', row: r }); }}>Resume account</button>}
+                      {r.canResume && <button role="menuitem" onClick={() => { close(); setDialog({ kind: 'resume', row: r }); }}>Resume account</button>}
                       <hr />
                       {r.status === 'off'
                         ? <button role="menuitem" onClick={() => { close(); switchOn(r); }}>Switch the account on</button>

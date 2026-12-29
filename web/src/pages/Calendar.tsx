@@ -3,10 +3,11 @@ import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type M
 import type { Me } from '../App';
 import { api, ApiError, explain, useData } from '../lib/api';
 import { addDays, at, clock, dayStart, fromLocalInput, KIND, longDate, parts, shortDate, toLocalInput, weekday } from '../lib/fmt';
-import { Avatar, ChannelIcon, cx, Dialog, go, Loading, LoadError, SelectField, Tile, toast, useAction } from '../lib/ui';
+import { Avatar, ChannelIcon, cx, Dialog, go, Loading, LoadError, Pick, SelectField, Tile, toast, useAction } from '../lib/ui';
 import { SessionDialog } from './Session';
 
-type Evt = { id: string; kind: string; startAt: number; minutes: number; status: string; place: string | null; studentId: string; name: string; course: string | null };
+type Evt = { id: string; kind: string; startAt: number; minutes: number; status: string; place: string | null; studentId: string; name: string; course: string | null; ownerId: string | null; ownerName: string | null };
+type Data = { rows: Evt[]; owners: { id: string; name: string }[] };
 const MIN = 60_000, HOUR = 72, OPENS = 9, CLOSES = 18; // a grid hour is 72px tall; the office day runs 9 AM to 6 PM unless a session says otherwise
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const GONE = 'That session is no longer on the calendar.';
@@ -18,9 +19,8 @@ const short = (t: number) => clock(t).replace(/ (AM|PM)$/, '');
 const timeLabel = (h: number, m: number) => `${h % 12 || 12}:${pad(m)} ${h < 12 ? 'AM' : 'PM'}`;
 const gone = (e: unknown) => e instanceof ApiError && e.status === 404;
 
-/** Whose session this is, when it is someone else's. A team lead's and a manager's calendar is being widened on the server
- *  to their team's and everyone's sessions, each with its owner; until that answer exists every row is the viewer's own. */
-const ownerOf = (_e: Evt, _me: Me): string => '';
+/** Whose session this is, when it is someone else's: a team lead sees the team's sessions and a manager everyone's. */
+const ownerOf = (e: Evt, me: Me): string => (e.ownerId && e.ownerId !== me.id ? e.ownerName || '' : '');
 
 /**
  * Ties an answer to the address it was asked for. useData keeps the last rows while a new address loads, which is right
@@ -61,8 +61,11 @@ export function Calendar({ me }: { me: Me }) {
   const [sel, setSel] = useState<{ id: string; flip: boolean } | null>(null);
   const [booking, setBooking] = useState<number | null>(null);
   const [moving, setMoving] = useState('');
-  const url = `/api/calendar?from=${week}&to=${addDays(week, 7)}`;
-  const q = useFresh(useData<{ rows: Evt[] }>(url, ['queue']), url);
+  const [owner, setOwner] = useState(''); // one person's sessions, or everyone's the viewer may see
+  const url = `/api/calendar?from=${week}&to=${addDays(week, 7)}${owner ? `&owner=${owner}` : ''}`;
+  const all = useData<Data>(url, ['queue']);
+  const q = useFresh(all, url);
+  const owners = all.data?.owners || [];
   const rows = deciding ? null : q.data?.rows ?? null;
   const today = dayStart(now);
 
@@ -125,6 +128,7 @@ export function Calendar({ me }: { me: Me }) {
       <div className="head">
         <h1><Tile />{MONTHS[title.month - 1]} <span>{title.year}</span></h1>
         <div className="acts">
+          {owners.length > 1 && <Pick label="Person" value={owner} onChange={(v) => { setSel(null); setOwner(v); }} options={[['', 'Everyone'], ...owners.map((p) => [p.id, p.id === me.id ? 'My sessions' : p.name] as const)]} />}
           <button className="btn" onClick={thisWeek}>This week</button>
           <button className="btn icon" aria-label="Previous week" onClick={() => open(addDays(week, -7))}><ChevronLeft className="ic" /></button>
           <button className="btn icon" aria-label="Next week" onClick={() => open(addDays(week, 7))}><ChevronRight className="ic" /></button>

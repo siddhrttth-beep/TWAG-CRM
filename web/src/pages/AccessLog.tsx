@@ -8,7 +8,7 @@ import { useFresh } from './Calendar';
 import { AlertCard, type Alert } from './Team';
 
 type Row = { seq: number; at: number; actorId: string | null; actor: string; role: string | null; device: string | null; network: string; action: string; targetId: string | null; target: string | null; detail: string | null; result: string };
-type Data = { total: number; page: number; pages: number; rows: Row[]; chain: { ok: boolean; entries: number; brokenAt?: number; checkedAt: number }; people: { id: string; name: string }[]; alerts: Alert[] };
+type Data = { total: number; more?: boolean; page: number; pages: number; rows: Row[]; chain: { ok: boolean; entries: number; brokenAt?: number; checkedAt: number }; people: { id: string; name: string }[]; alerts: Alert[] };
 
 const ACTION: Record<string, string> = {
   'access.denied': 'Access attempt', 'auth.signin': 'Signed in', 'auth.signout': 'Signed out', 'session.revoked': 'Session ended',
@@ -103,7 +103,7 @@ export function AccessLog({ me, query }: { me: Me; query: URLSearchParams }) {
             ))}</tbody>
           </table>
         )}
-        {list && list.total > 0 && <Pages page={list.page} pages={list.pages} total={list.total} noun="entries" onPage={setPage} />}
+        {list && list.total > 0 && <Pages page={list.page} pages={list.pages} total={list.total} more={list.more} noun="entries" onPage={setPage} />}
       </div>
     </section>
   );
