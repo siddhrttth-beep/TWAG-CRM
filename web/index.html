@@ -5,10 +5,12 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex">
 <title>EduCRM</title>
-<link rel="icon" href="/mark.png">
+<link rel="stylesheet" href="/src/boot.css">
+<link rel="icon" href="/src/img/mark.png">
 </head>
 <body>
-<div id="root"></div>
+<!-- The opening screen is here so that something is on the page at once. The app draws the same thing (Opening in src/pages/Gate.tsx) until it knows what to show; keep the two alike. -->
+<div id="root"><div class="opening"><div class="opening-card" role="status"><img src="/src/img/mark.png" width="61" height="38" alt=""><p>Opening EduCRM</p><div class="opening-bar"></div><p class="opening-more opening-late">This is taking longer than usual. <a href="/">Reload the page</a> if nothing changes.</p></div></div></div>
 <script type="module" src="/src/main.tsx"></script>
 </body>
 </html>

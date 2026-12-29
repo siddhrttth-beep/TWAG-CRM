@@ -1,6 +1,6 @@
 import { MessageCircle, ChevronDown, FileText, Globe, Mail, MapPin, MessageSquare, PenLine, Phone, Video, X } from 'lucide-react';
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ComponentType, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
-import { explain, newKey } from './api';
+import { Component, createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ComponentType, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
+import { explain, newKey, report } from './api';
 import { initials } from './fmt';
 
 export const cx = (...xs: (string | false | null | undefined)[]) => xs.filter(Boolean).join(' ');
@@ -50,7 +50,8 @@ export function Dialog({ title, onClose, children, footer, wide }: { title: stri
   );
 }
 
-/** A small menu that opens under its button and closes on outside click or Escape.
+/** A small menu that opens under its button and closes on outside click or Escape. Escape closes the menu and nothing
+ *  else: the menu hears the key first and keeps it, so a dialog the menu sits in stays open with what was typed in it.
  *  With `float` it is placed against the window, so a table or a scrolling card cannot clip it, and it opens upward when there is no room below. */
 export function Menu({ button, children, align = 'left', up, float }: { button: (open: () => void, isOpen: boolean) => ReactNode; children: (close: () => void) => ReactNode; align?: 'left' | 'right'; up?: boolean; float?: boolean }) {
   const [open, setOpen] = useState(false);
@@ -80,10 +81,15 @@ export function Menu({ button, children, align = 'left', up, float }: { button: 
   useEffect(() => {
     if (!open) return;
     const away = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
-    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.stopPropagation();
+      setOpen(false);
+      ref.current?.querySelector<HTMLElement>('button')?.focus(); // back on the button that opened it
+    };
     document.addEventListener('mousedown', away);
-    document.addEventListener('keydown', key);
-    return () => { document.removeEventListener('mousedown', away); document.removeEventListener('keydown', key); };
+    document.addEventListener('keydown', key, true);
+    return () => { document.removeEventListener('mousedown', away); document.removeEventListener('keydown', key, true); };
   }, [open]);
   return (
     <span className="menu-wrap" ref={ref}>
@@ -150,6 +156,26 @@ export const Loading = ({ what }: { what?: string }) => <div className="loading"
 export function Waiting({ of, what }: { of: { data: unknown; error: unknown; reload: () => void }; what: string }) {
   if (of.data !== null && of.data !== undefined) return null;
   return of.error ? <LoadError error={of.error} onRetry={of.reload} what={what} /> : <Loading what={what} />;
+}
+
+/**
+ * Catches a fault thrown while a screen is being drawn, which would otherwise take the whole page down to a blank one.
+ * Around one screen it leaves the menu working, so the person can go elsewhere or reload; `whole` is the last line of
+ * defence around the app. The fault is sent to the access log, without anything the screen was showing.
+ */
+export class Boundary extends Component<{ children: ReactNode; whole?: boolean }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() { return { failed: true }; }
+  componentDidCatch(error: unknown) {
+    const screen = location.hash.replace(/^#\/?/, '').split(/[/?]/)[0] || 'opening';
+    report(`The ${screen} screen stopped: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  render() {
+    if (!this.state.failed) return this.props.children;
+    const reload = <button className={cx('btn', this.props.whole ? 'primary' : 'sm')} onClick={() => location.reload()}>Reload</button>;
+    if (this.props.whole) return <section className="gate on"><div className="card"><div><h1>EduCRM hit a problem</h1><p className="sub">Reload the page to carry on. Everything already saved is safe.</p></div><div className="gate-acts">{reload}</div></div></section>;
+    return <section className="view"><div className="card empty load-error" role="alert"><b>This screen hit a problem</b>The rest of EduCRM still works. Reload to open this screen again.<div>{reload}</div></div></section>;
+  }
 }
 
 export function Field({ label, children }: { label: string; children: ReactNode }) {

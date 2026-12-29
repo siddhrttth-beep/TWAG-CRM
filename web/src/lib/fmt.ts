@@ -31,7 +31,17 @@ export function at(year: number, month: number, day: number, hour = 0, minute = 
 export const addDays = (t: number, n: number) => { const p = parts(t); return at(p.year, p.month, p.day + n, p.hour, p.minute); };
 const fmt = (t: number, o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat('en-IN', { timeZone: ZONE, ...o }).format(t);
 
-export const initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join('');
+/** The first whole character of a text: one emoji, flag or accented letter, never half of one. */
+const firstChar = (s: string) => {
+  if (typeof Intl.Segmenter === 'function') for (const g of new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(s)) return g.segment;
+  return Array.from(s)[0] ?? '';
+};
+/** Up to two initials, from the words that start with a letter ("🌟 Asha Rao" is AR). A name with no such
+ *  word, all emoji or digits, shows its first character whole. */
+export const initials = (name: string) => {
+  const words = name.split(/\s+/).filter((w) => /^\p{L}/u.test(w));
+  return words.length ? words.slice(0, 2).map((w) => firstChar(w).toUpperCase()).join('') : firstChar(name.trim());
+};
 export const dayStart = (t = Date.now()) => { const p = parts(t); return at(p.year, p.month, p.day); };
 export const clock = (t: number) => fmt(t, { hour: 'numeric', minute: '2-digit', hour12: true }).toUpperCase();
 export const shortDate = (t: number) => fmt(t, { weekday: 'short', day: 'numeric', month: 'short' });

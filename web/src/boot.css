@@ -1,0 +1,23 @@
+/* The opening screen. It is written into index.html, so it is on the page before the app's script and its style
+   sheets have arrived; this sheet therefore stands alone and names its colours itself. They are the sign-in screen's
+   (tawg.css), so the card that follows appears on the same ground. The text is in the system font on purpose: asking
+   for the app's own font here would make it compete with the script for a slow line. */
+.opening{position:fixed;inset:0;z-index:10;display:grid;place-items:center;padding:24px;overflow:hidden;background:linear-gradient(135deg,#F4FBF6 0%,#EAF6EE 45%,#D3F2DC 100%);color:#0F2A47;font:600 15px/22px system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;letter-spacing:0}
+.opening-card{display:flex;flex-direction:column;align-items:center;gap:14px;text-align:center}
+.opening img{height:38px;width:auto}
+.opening p{margin:0}
+.opening-bar{width:120px;height:3px;border-radius:2px;background:rgba(15,42,71,.12);overflow:hidden}
+.opening-bar::after{content:"";display:block;width:40%;height:100%;border-radius:2px;background:#15803D;animation:opening-bar 1.2s ease-in-out infinite}
+.opening-more{max-width:300px;font-weight:400;font-size:13px;line-height:18px;color:#3A4D66}
+.opening a{color:#15803D;font-weight:600}
+/* In the page as first sent there is no script yet to notice that things are slow, so this line shows itself. */
+.opening-late{animation:opening-late 1ms linear 15s both}
+@keyframes opening-bar{from{transform:translateX(-100%)}to{transform:translateX(250%)}}
+@keyframes opening-late{from{visibility:hidden}to{visibility:visible}}
+@media(prefers-reduced-motion:reduce){.opening-bar::after{animation:none;width:100%;opacity:.45}}
+[data-mode="night"] .opening{background:linear-gradient(135deg,#0A1423 0%,#0C1D21 55%,#0F2A1E 100%);color:#EAF0F7}
+[data-mode="night"] .opening img{filter:brightness(0) invert(1)}
+[data-mode="night"] .opening-bar{background:rgba(255,255,255,.14)}
+[data-mode="night"] .opening-bar::after{background:#3CC06C}
+[data-mode="night"] .opening-more{color:#B9C6D6}
+[data-mode="night"] .opening a{color:#5ED68A}
