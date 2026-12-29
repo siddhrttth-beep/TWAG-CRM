@@ -196,6 +196,17 @@ test('a value of that kind already in the database can be read, and the record c
   assert.equal(db.get<any>('SELECT * FROM students WHERE id=?', s.id).next_due_at, 9007199254740992, 'read as the nearest number, not thrown');
   assert.ok(db.all<any>('SELECT id, next_due_at FROM students').some((r) => r.id === s.id));
   assert.equal(db.get<any>('SELECT id FROM students WHERE id=?', 'nobody'), undefined);
+  // Reading again is only for reading. A statement that writes and hands the row back has written once by the time the
+  // read fails; it is not carried out a second time, and the database takes writes again straight afterwards.
+  const fee = db.get<any>('SELECT fee_quoted FROM students WHERE id=?', s.id).fee_quoted;
+  db.run('UPDATE students SET fee_quoted=100 WHERE id=?', s.id);
+  for (const sql of ['UPDATE students SET fee_quoted=fee_quoted+1 WHERE id=? RETURNING next_due_at', 'WITH one AS (SELECT 1 n) UPDATE students SET fee_quoted=fee_quoted+(SELECT n FROM one) WHERE id=? RETURNING next_due_at']) {
+    assert.throws(() => db.get(sql, s.id), (e: any) => e.code === 'ERR_OUT_OF_RANGE', 'the caller hears of the failed read');
+    assert.throws(() => db.all(sql, s.id), (e: any) => e.code === 'ERR_OUT_OF_RANGE');
+  }
+  assert.equal(db.get<any>('SELECT fee_quoted FROM students WHERE id=?', s.id).fee_quoted, 104, 'four statements, four writes: none was run twice');
+  assert.equal((db.db.prepare('PRAGMA query_only').get() as any).query_only, 0);
+  db.run('UPDATE students SET fee_quoted=? WHERE id=?', fee, s.id);
   for (const [d, path] of [[c2, `/api/students/${s.id}`], [manager, `/api/students/${s.id}`], [c2, '/api/pipeline'], [c2, '/api/today'], [c2, '/api/students?filter=mine'], [manager, '/api/students'], [c2, '/api/calendar']] as const) {
     assert.equal((await call(d, 'GET', path)).status, 200, `${path} answers`);
   }
@@ -366,18 +377,72 @@ test('an altered entry is caught: the newest at once, an old one within the stat
   behindTheBack('UPDATE audit SET actor_name=?, result=? WHERE seq=41', second.actor_name, second.result);
   assert.equal((await auditLog.verifyWholeChain()).ok, true);
 
-  // The newest entry, and one added by someone who does not hold the key: both show on the very next request.
+  // The newest entry, and one added by someone who does not hold the key: both show on the very next request. The
+  // newest entry is read again each time, so it shows whether its hash was replaced, its words were changed with the
+  // hash left alone, or it was tied to a different entry before it.
   const tip = lastAudit();
-  behindTheBack('UPDATE audit SET hash=? WHERE seq=?', 'f'.repeat(64), tip.seq);
-  assert.deepEqual([auditLog.verifyChain().ok, auditLog.verifyChain().brokenAt], [false, tip.seq]);
-  behindTheBack('UPDATE audit SET hash=? WHERE seq=?', tip.hash, tip.seq);
-  assert.equal((await auditLog.verifyWholeChain()).ok, true);
+  for (const [column, forged] of [['hash', 'f'.repeat(64)], ['detail', 'Reworded, hash untouched'], ['actor_name', 'Somebody else'], ['at', tip.at + 1], ['prev_hash', 'e'.repeat(64)]] as const) {
+    behindTheBack(`UPDATE audit SET ${column}=? WHERE seq=?`, forged, tip.seq);
+    assert.deepEqual([auditLog.verifyChain().ok, auditLog.verifyChain().brokenAt], [false, tip.seq], `the newest entry with another ${column}`);
+    behindTheBack(`UPDATE audit SET ${column}=? WHERE seq=?`, tip[column], tip.seq);
+    assert.equal((await auditLog.verifyWholeChain()).ok, true);
+    assert.equal(auditLog.verifyChain().ok, true);
+  }
   const forged = createHash('sha256').update(tip.hash + '\n' + JSON.stringify([1, null, 'Nobody', null, null, null, 'x', 'office', 'forged', null, null, null, null, 'allowed'])).digest('hex');
   behindTheBack("INSERT INTO audit(at,actor_name,ip,network,action,result,prev_hash,hash) VALUES(1,'Nobody','x','office','forged','allowed',?,?)", tip.hash, forged);
   assert.deepEqual([auditLog.verifyChain().ok, auditLog.verifyChain().brokenAt], [false, tip.seq + 1], 'a plain hash anyone could compute is not accepted after keyed entries');
   behindTheBack('DELETE FROM audit WHERE seq=?', tip.seq + 1);
   assert.equal((await auditLog.verifyWholeChain()).ok, true);
   assert.equal(auditLog.verifyChain().ok, true);
+});
+
+test('the Verify button reads every entry again before it answers: an old entry changed a moment ago is reported on the very next press', async () => {
+  assert.equal((await auditLog.verifyWholeChain()).ok, true);
+  const had = n('SELECT COUNT(*) n FROM audit');
+  const before = await call(manager, 'POST', '/api/audit/verify', {});
+  assert.deepEqual([before.status, before.json.ok, before.json.brokenAt, before.json.pending], [200, true, null, 0]);
+  assert.ok(before.json.entries >= had && before.json.entries <= n('SELECT COUNT(*) n FROM audit'), 'every entry was read');
+  assert.ok(Math.abs(before.json.checkedAt - Date.now()) < 5000);
+  // The background reading comes round once a second in this file, so it is often in the middle of the log, past the
+  // entry about to be changed, when the button is pressed. The answer must not come from that reading.
+  for (const seq of [60, 3, 1400]) {
+    const old = db.get<any>('SELECT seq, detail FROM audit WHERE seq=?', seq);
+    behindTheBack('UPDATE audit SET detail=? WHERE seq=?', 'Changed behind the server', old.seq);
+    const pressed = await call(lead, 'POST', '/api/audit/verify', {});
+    assert.deepEqual([pressed.status, pressed.json.ok, pressed.json.brokenAt], [200, false, old.seq], `entry ${seq}: reported at once, with no wait for the background`);
+    const page = await call(manager, 'GET', '/api/audit');
+    assert.deepEqual([page.status, page.json.chain.ok, page.json.chain.brokenAt], [200, false, old.seq], 'and the page says the same');
+    // Put right, it is the button's own complete reading that clears it.
+    behindTheBack('UPDATE audit SET detail=? WHERE seq=?', old.detail, old.seq);
+    assert.equal(auditLog.verifyChain().ok, false);
+    const cleared = seq === 60 ? (await call(manager, 'POST', '/api/audit/verify', {})).json : await auditLog.verifyWholeChain();
+    assert.deepEqual([cleared.ok, cleared.brokenAt], [true, null]);
+    assert.equal((await call(manager, 'GET', '/api/audit')).json.chain.ok, true);
+  }
+});
+
+test('a complete reading is never answered from one that had already begun: whoever asks later shares the next one', async () => {
+  assert.equal((await auditLog.verifyWholeChain()).ok, true);
+  assert.ok(auditLog.verifyChain().entries > 2500, 'a log of more than ten slices, so a reading lasts a while');
+  // A reading begins, and gets past the first entries.
+  const first = auditLog.verifyWholeChain();
+  assert.equal(auditLog.verifyWholeChain(), first, 'asked again before it has read anything, the same reading answers both');
+  let over = false;
+  first.then(() => { over = true; });
+  await soon(40);
+  assert.equal(over, false, 'the first reading is still under way');
+  // Entry 5 is changed behind it. Two more people ask for a complete reading.
+  const old = db.get<any>('SELECT seq, detail FROM audit WHERE seq=5');
+  behindTheBack('UPDATE audit SET detail=? WHERE seq=?', 'Changed behind the reading', old.seq);
+  const second = auditLog.verifyWholeChain();
+  const third = auditLog.verifyWholeChain();
+  assert.notEqual(second, first, 'not the reading that is already past entry 5');
+  assert.equal(third, second, 'the two who asked while it ran share the next reading');
+  assert.equal((await first).ok, true, 'the first reading had read entry 5 before it was changed, which is why it cannot answer them');
+  assert.deepEqual(await second.then((v) => [v.ok, v.brokenAt]), [false, old.seq]);
+  assert.deepEqual([auditLog.verifyChain().ok, auditLog.verifyChain().brokenAt], [false, old.seq]);
+  behindTheBack('UPDATE audit SET detail=? WHERE seq=?', old.detail, old.seq);
+  assert.equal((await auditLog.verifyWholeChain()).ok, true);
 });
 
 test('a log cut short is reported at once, and writing on after the cut does not hide it', () => {
@@ -780,6 +845,28 @@ test('a booking sent twice is one booking; a mistyped number, a time that is not
   for (const t of [startAt + 7 * 60_000, startAt - 30 * DAY, Date.now() + 60_000, 0, -5]) assert.deepEqual(await wrong({ startAt: t }), [409, 'slot_taken'], String(t));
   assert.equal(n("SELECT COUNT(*) n FROM students WHERE name='Never Booked'"), 0);
   assert.equal(auditLog.verifyChain().ok, true);
+});
+
+test('the booking page says nothing about a session it could not have handed out: one gone by, one off the half-hour, one far ahead', async () => {
+  let host = 10;
+  const ask = async (phone: string, startAt: number, kind = 'call') => { const r = await call(null, 'POST', '/public/book', { name: 'Xx', phone, kind, startAt, consent: true }, `49.36.22.${host++}`); return [r.status, r.json.error ?? r.json.kind]; };
+  const open = (await call(null, 'GET', '/public/book/options', undefined, '49.36.22.1')).json;
+  const booked = open.days.at(-1).slots[3];
+  assert.deepEqual(await ask('55500 77011', booked, 'video'), [200, 'video'], 'someone books a session on the page');
+  const s = db.get<any>("SELECT id, owner_id FROM students WHERE name='Xx'");
+  // Their counsellor adds three more by hand: a quarter past the hour, the same hour two weeks ago, and four weeks on.
+  const byStaff = [booked + 15 * 60_000, booked - 14 * DAY, booked + 28 * DAY];
+  for (const t of byStaff) db.run("INSERT INTO appointments(id,student_id,owner_id,kind,start_at,minutes,status) VALUES(?,?,?,'visit',?,30,'booked')", `apt_${randomUUID()}`, s.id, s.owner_id, t);
+  const count = () => [n('SELECT COUNT(*) n FROM appointments WHERE student_id=?', s.id), n("SELECT COUNT(*) n FROM students WHERE name='Xx'"), n('SELECT COUNT(*) n FROM audit')];
+  const before = count();
+  for (const t of byStaff) {
+    assert.deepEqual(await ask('5550077011', t), [409, 'slot_taken'], `the number that has a session at ${new Date(t).toISOString()}`);
+    assert.deepEqual(await ask('5550077012', t), [409, 'slot_taken'], 'a number that has none: the same answer');
+  }
+  assert.deepEqual(count(), before, 'nothing was written');
+  // The session the page did hand out is still given back to whoever sends that form again.
+  assert.deepEqual(await ask('5550077011', booked), [200, 'video']);
+  assert.deepEqual(count(), before);
 });
 
 test('the booking page keeps its limits: six bookings and sixty looks at the times in ten minutes from one address', async () => {

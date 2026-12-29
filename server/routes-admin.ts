@@ -309,26 +309,28 @@ function officeTime(year: number, month: number, day: number, hour = 0) {
   return t;
 }
 
-/** Open half-hour slots for the next six working days. Times only: no counsellor, no other visitor. `day` is the instant that day starts at the office. */
-function openSlots() {
-  const people = counsellors();
-  const now = Date.now();
+/** Every half-hour the office keeps on its coming working days, taken or not. `day` is the instant that day starts at the office. */
+function officeHours(now: number) {
   const today = new Date(officeReading(now)); // read with the UTC getters below: the office's date
-  const taken = busy(now, now + 10 * DAY);
   const days: { day: number; slots: number[] }[] = [];
-  for (let i = 0; days.length < 6 && i < 9; i++) {
+  for (let i = 0; i < 9; i++) {
     // The calendar date i days on. Date.UTC carries a day number past the end of a month into the next one.
     const date = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate() + i));
     if (date.getUTCDay() === 0) continue; // Sunday
     const [y, m, d] = [date.getUTCFullYear(), date.getUTCMonth() + 1, date.getUTCDate()];
     const slots: number[] = [];
-    for (let t = officeTime(y, m, d, OPENS), closes = officeTime(y, m, d, CLOSES); t < closes; t += SLOT) {
-      if (t < now + NOTICE) continue; // already gone, or too soon to promise
-      if (people.some((p) => freeAt(p.id, t, taken))) slots.push(t);
-    }
-    if (slots.length) days.push({ day: officeTime(y, m, d), slots });
+    for (let t = officeTime(y, m, d, OPENS), closes = officeTime(y, m, d, CLOSES); t < closes; t += SLOT) slots.push(t);
+    days.push({ day: officeTime(y, m, d), slots });
   }
   return days;
+}
+/** The slots still open on the next six working days that have any. Times only: no counsellor, no other visitor. */
+function openSlots(now = Date.now(), kept = officeHours(now)) {
+  const people = counsellors();
+  const taken = busy(now, now + 10 * DAY);
+  // Left out: a time already gone or too soon to promise, and one at which nobody is free.
+  return kept.map(({ day, slots }) => ({ day, slots: slots.filter((t) => t >= now + NOTICE && people.some((p) => freeAt(p.id, t, taken))) }))
+    .filter((d) => d.slots.length).slice(0, 6);
 }
 
 // `zone` names the office's time zone, so the page can show every day and time as the office reads them.
@@ -354,11 +356,17 @@ on('POST', '/public/book', { gate: 'public' }, (req) => {
   if (!Number.isSafeInteger(startAt)) throw new HttpError(400, 'bad_time');
   return once(clientIp(req.node), `POST /public/book ${blind(phone)} ${startAt}`, b.once, () => tx(() => {
     let s = findByContact(phone);
+    const now = Date.now();
+    const kept = officeHours(now);
     // The same person asking for the same time again (a second click, a second tab, a retry after a lost answer) has
     // that session already. They get it back as it stands; nothing is added to the record and no one else is booked.
-    const had = s && get<{ kind: string }>("SELECT kind FROM appointments WHERE student_id=? AND start_at=? AND status<>'cancelled' ORDER BY rowid LIMIT 1", s.id, startAt);
+    // Only a time this page hands out is looked up, one of the office's half-hours that is still ahead. For any other
+    // time (one gone by, or a quarter past, where only staff book) the answer is the same whether or not that number
+    // has a session then, so the page cannot be used to ask about someone's sessions.
+    const offered = startAt > now && kept.some((d) => d.slots.includes(startAt));
+    const had = s && offered && get<{ kind: string }>("SELECT kind FROM appointments WHERE student_id=? AND start_at=? AND status<>'cancelled' ORDER BY rowid LIMIT 1", s.id, startAt);
     if (had) return { ok: true, kind: had.kind, startAt };
-    if (!openSlots().some((d) => d.slots.includes(startAt))) throw new HttpError(409, 'slot_taken');
+    if (!openSlots(now, kept).some((d) => d.slots.includes(startAt))) throw new HttpError(409, 'slot_taken');
     const course = knownCourse(str(b.course, 40)) || undefined;
     const when = new Date(startAt).toLocaleString('en-IN', { timeZone: config.zone, weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
     const created = !s;

@@ -151,7 +151,8 @@ const stmt = (sql: string) => {
 // is let through only if it reads back as written: finite, and no larger than the largest whole number JavaScript holds
 // exactly. Fractions pass, because SQLite stores them as reals in any column and returns them unchanged. Nearly every
 // number a caller can put here is a date or a time, so the refusal says so; a route that knows better checks its own
-// field first and answers with its own code.
+// field first and answers with its own code. Text is not looked at: digits bound as text to a whole-number column are
+// stored as that number, however large, so a route turns what it was sent into a number before it binds it.
 const LARGEST = Number.MAX_SAFE_INTEGER;
 const LARGEST_BIG = BigInt(LARGEST);
 const refuse = () => { throw new HttpError(400, 'bad_time'); };
@@ -169,24 +170,30 @@ function clean(p: Param[]): Bound[] {
 // A database written before that check existed, or by another program, may still hold such a number. Reading must not
 // fail on it, or the row could never be opened and put right: the statement is run again asking for whole numbers in
 // full, and each comes back as the nearest number JavaScript can hold. Only statements that have just failed this way
-// take this path, so the ordinary read pays nothing for it. Statements run through get() and all() only read.
+// take this path, so the ordinary read pays nothing for it.
+//
+// The statement has already run once by then. Reading twice changes nothing, but a statement that writes and hands rows
+// back (RETURNING) would write twice, so for the second run the database refuses every write: such a statement is not
+// repeated, and its caller gets the first failure.
 const wide = new Map<string, ReturnType<typeof db.prepare>>();
 const outOfRange = (e: unknown) => (e as { code?: string } | null)?.code === 'ERR_OUT_OF_RANGE';
-function reread(sql: string, p: Bound[]): Record<string, unknown>[] {
+function reread(sql: string, p: Bound[], failure: unknown): Record<string, unknown>[] {
   let s = wide.get(sql);
   if (!s) { s = db.prepare(sql); s.setReadBigInts(true); wide.set(sql, s); }
-  const rows = s.all(...p) as Record<string, unknown>[];
+  let rows: Record<string, unknown>[];
+  db.exec('PRAGMA query_only=ON');
+  try { rows = s.all(...p) as Record<string, unknown>[]; } catch { throw failure; } finally { db.exec('PRAGMA query_only=OFF'); }
   for (const r of rows) for (const k in r) if (typeof r[k] === 'bigint') r[k] = Number(r[k]);
   return rows;
 }
 
 export function all<T = any>(sql: string, ...p: Param[]): T[] {
   const bound = clean(p);
-  try { return stmt(sql).all(...bound) as T[]; } catch (e) { if (!outOfRange(e)) throw e; return reread(sql, bound) as T[]; }
+  try { return stmt(sql).all(...bound) as T[]; } catch (e) { if (!outOfRange(e)) throw e; return reread(sql, bound, e) as T[]; }
 }
 export function get<T = any>(sql: string, ...p: Param[]): T | undefined {
   const bound = clean(p);
-  try { return stmt(sql).get(...bound) as T | undefined; } catch (e) { if (!outOfRange(e)) throw e; return reread(sql, bound)[0] as T | undefined; }
+  try { return stmt(sql).get(...bound) as T | undefined; } catch (e) { if (!outOfRange(e)) throw e; return reread(sql, bound, e)[0] as T | undefined; }
 }
 export const run = (sql: string, ...p: Param[]) => stmt(sql).run(...clean(p));
 
