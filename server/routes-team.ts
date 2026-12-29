@@ -13,6 +13,7 @@ import { openAlerts, rateLimit, resumeUser } from './policy.ts';
 import { auditOnce, DAY, dayStart, load } from './routes-core.ts';
 import { dropDevice, publish, subscribeStaff, subscribeVisitor } from './sse.ts';
 import { autoAssign } from './allocate.ts';
+import { verifyWholeChain, type ChainStatus } from './audit.ts';
 import { addInteraction, canSee, createStudent, findByContact, findStudent, row, scope } from './students.ts';
 import { CHANNELS, HttpError, RANK, STAGES, type Channel, type Student, type User } from './types.ts';
 
@@ -170,11 +171,11 @@ on('POST', '/api/alerts/:id/resolve', { roles: [...LEADS] }, (req) => {
 });
 
 // ── Access log ───────────────────────────────────────────────────────────────────────────────────────────────────
-let chain: { at: number; result: ReturnType<typeof verifyChain> } | null = null;
-const chainStatus = (fresh = false) => {
-  if (fresh || !chain || Date.now() - chain.at > 60_000) chain = { at: Date.now(), result: verifyChain() };
-  return { ...chain.result, checkedAt: chain.at };
-};
+// The page shows the running check, which costs next to nothing: entries written since the last look are checked as it
+// loads, and older ones stand as the background reading last found them. The Verify button (fresh) asks for more: every
+// entry is read again from the first, a slice at a time, and the answer is sent when that reading ends.
+const checked = (result: ChainStatus) => ({ ...result, checkedAt: Date.now() });
+const chainStatus = (fresh = false) => (fresh ? verifyWholeChain().then(checked) : checked(verifyChain()));
 
 on('GET', '/api/audit', { roles: [...LEADS] }, (req) => {
   const where = ['1=1'];
