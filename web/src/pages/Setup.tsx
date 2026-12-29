@@ -1,7 +1,7 @@
 import { Check, Copy, KeyRound, Plus, X } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
-import { api, explain, useData } from '../lib/api';
-import { ChannelIcon, cx, Dialog, Field, Tile, toast } from '../lib/ui';
+import { api, ApiError, explain, useData } from '../lib/api';
+import { ChannelIcon, cx, Dialog, Field, Tile, toast, useAction, useOnce, Waiting } from '../lib/ui';
 import { NewCode, NewNetwork } from './Devices';
 import { PersonDialog, type StaffData } from './Staff';
 
@@ -13,22 +13,41 @@ type Data = { steps: Step[]; channels: Channel[]; colleges: string[]; offered: s
 
 /** What is in place and what is still to do before the office goes live. Every line is read from the system's real state. */
 export function Setup() {
-  const { data, reload } = useData<Data>('/api/admin/setup');
+  const q = useData<Data>('/api/admin/setup');
+  const { data, reload } = q;
   const [college, setCollege] = useState('');
+  const [once, renew] = useOnce();
   // Each line of the checklist is done here, in a dialog, without leaving the page.
   const [doing, setDoing] = useState('');
   const [keys, setKeys] = useState<Channel | null>(null); // the channel whose provider keys are being pasted
   const [issued, setIssued] = useState<{ name: string; email: string; password: string } | null>(null);
-  const { data: staff } = useData<StaffData>('/api/staff');
-  if (!data) return <section className="view" />;
+  // The dialog that adds a person needs the teams and roles. They are asked for with the page, so the dialog opens
+  // complete: its button waits until they are here, and if they could not be loaded the dialog says so.
+  const staff = useData<StaffData>('/api/staff');
+  const waits = (act: string) => act === 'person' && !staff.data && !staff.error;
+  // Something removed a moment ago, here or in another window, is gone: that is what was asked for, so it is not reported as a fault.
+  const removed = (e: unknown) => { if (!(e instanceof ApiError && e.status === 404)) throw e; };
+  const [removeChannel, removingChannel] = useAction(async (c: Channel) => {
+    await api('POST', '/api/admin/channels', { id: c.channel, remove: true }).then(() => toast(`${c.label} removed.`), removed);
+    await reload();
+  });
+  const [removeCollege, removingCollege] = useAction(async (name: string) => {
+    await api('POST', '/api/admin/colleges', { name, remove: true }).catch(removed);
+    await reload();
+  });
+  const [confirmSite, confirming] = useAction(async (to: boolean) => { await api('POST', '/api/admin/setup/site', { done: to }); await reload(); });
+  const [addCollege, adding] = useAction(async () => {
+    await api('POST', '/api/admin/colleges', { name: college, once });
+    setCollege('');
+    renew(); // the form stays for the next college, which is a new entry
+    toast('College added.');
+    await reload();
+  });
+  if (!data) return <section className="view"><div className="head"><h1><Tile />Setup</h1></div><Waiting of={q} what="the setup checklist" /></section>;
   const DO: Record<string, string> = { network: 'Add a network', device: 'Register a device', person: 'Add a person', channel: 'Add a channel' };
   const close = () => { setDoing(''); reload(); };
-  const removeChannel = (c: Channel) => api('POST', '/api/admin/channels', { id: c.channel, remove: true }).then(() => { toast(`${c.label} removed.`); reload(); }, (e) => toast(explain(e)));
   const done = data.steps.filter((s) => s.done).length;
   const copy = (text: string) => navigator.clipboard?.writeText(text).then(() => toast('Link copied.'), () => toast('Select the link and copy it.'));
-  const confirmSite = () => api('POST', '/api/admin/setup/site', { done: !data.siteLinked }).then(reload, (e) => toast(explain(e)));
-  const addCollege = (e: FormEvent) => { e.preventDefault(); api('POST', '/api/admin/colleges', { name: college }).then(() => { setCollege(''); toast('College added.'); reload(); }, (err) => toast(explain(err))); };
-  const removeCollege = (name: string) => api('POST', '/api/admin/colleges', { name, remove: true }).then(reload, (err) => toast(explain(err)));
   const links: [string, string, string][] = [['Web chat', 'Visitors message a counsellor from the website', data.links.chat], ['Booking page', 'Visitors pick a free time for a call, video session or campus visit', data.links.book]];
 
   return (
@@ -42,8 +61,8 @@ export function Setup() {
               <div className="li" key={s.id}>
                 <span className={cx('tick', s.done && 'on')}>{s.done && <Check className="ic" />}</span>
                 <div><b>{s.label}</b><small>{s.detail}</small></div>
-                {s.id === 'site' ? <button className="btn sm" onClick={confirmSite}>{data.siteLinked ? 'Undo' : 'Mark as done'}</button>
-                  : DO[s.act] ? <button className="btn sm" onClick={() => setDoing(s.act)}>{DO[s.act]}</button> : <span />}
+                {s.id === 'site' ? <button className="btn sm" disabled={confirming} aria-busy={confirming} onClick={() => confirmSite(!data.siteLinked)}>{data.siteLinked ? 'Undo' : 'Mark as done'}</button>
+                  : DO[s.act] ? <button className="btn sm" disabled={waits(s.act)} aria-busy={waits(s.act)} onClick={() => setDoing(s.act)}>{DO[s.act]}</button> : <span />}
               </div>
             ))}</div>
           </div>
@@ -66,7 +85,7 @@ export function Setup() {
               <div><b>{c.label}</b><small>{c.connect?.connected ? `Live · ${c.connect.provider}` : c.ready ? c.provider : c.needs}</small></div>
               <span className={cx('state', !c.ready && 'soon')}><span className={cx('dot', c.ready ? 'mint' : 'peach')} />{c.connect?.connected ? 'Live' : c.ready ? 'Ready' : c.channel === 'video' ? 'Public server' : 'Test mode'}</span>
               {c.connect && <button className={cx('btn sm', !c.connect.connected && 'primary')} onClick={() => setKeys(c)}><KeyRound className="ic" />{c.connect.connected ? 'Keys' : 'Connect'}</button>}
-              {c.custom && <button className="btn ghost sm icon" aria-label={`Remove ${c.label}`} title="Remove this channel" onClick={() => removeChannel(c)}><X className="ic" /></button>}
+              {c.custom && <button className="btn ghost sm icon" aria-label={`Remove ${c.label}`} title="Remove this channel" disabled={removingChannel} aria-busy={removingChannel} onClick={() => removeChannel(c)}><X className="ic" /></button>}
             </div>
           ))}</div>
         </div>
@@ -74,11 +93,11 @@ export function Setup() {
           <div className="card-h">Colleges <span>{data.colleges.length}</span></div>
           <div className="card-b">
             {data.colleges.length > 0 && <div className="tags">{data.colleges.map((c) => (
-              <span className="tag" key={c}>{c}{data.offered.includes(c) && <button type="button" aria-label={`Remove ${c}`} title="Remove" onClick={() => removeCollege(c)}><X className="ic" /></button>}</span>
+              <span className="tag" key={c}>{c}{data.offered.includes(c) && <button type="button" aria-label={`Remove ${c}`} title="Remove" disabled={removingCollege} aria-busy={removingCollege} onClick={() => removeCollege(c)}><X className="ic" /></button>}</span>
             ))}</div>}
-            <form className="add-row" onSubmit={addCollege}>
+            <form className="add-row" onSubmit={(e) => { e.preventDefault(); addCollege(); }}>
               <input className="input" value={college} onChange={(e) => setCollege(e.target.value)} placeholder="Add a college" aria-label="College name" minLength={2} maxLength={60} required />
-              <button className="btn sm"><Plus className="ic" />Add</button>
+              <button className="btn sm" disabled={adding} aria-busy={adding}><Plus className="ic" />Add</button>
             </form>
           </div>
         </div>
@@ -86,7 +105,9 @@ export function Setup() {
       </div>
       {doing === 'network' && <NewNetwork onClose={() => setDoing('')} onDone={close} />}
       {doing === 'device' && <NewCode onClose={close} />}
-      {doing === 'person' && staff && <PersonDialog data={staff} onClose={() => setDoing('')} onDone={(made) => { close(); if (made) setIssued(made); }} />}
+      {doing === 'person' && (staff.data
+        ? <PersonDialog data={staff.data} onClose={() => setDoing('')} onDone={(made) => { close(); if (made) setIssued(made); }} />
+        : <Dialog title="Add a person" onClose={() => setDoing('')}><div className="dialog-b"><Waiting of={staff} what="the teams and roles" /></div></Dialog>)}
       {doing === 'channel' && <NewChannel onClose={() => setDoing('')} onDone={close} />}
       {keys?.connect && <ConnectDialog channel={keys} onClose={() => setKeys(null)} onDone={() => { setKeys(null); reload(); }} />}
       {issued && (
@@ -102,20 +123,22 @@ export function Setup() {
 function NewChannel({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
   const [f, setF] = useState({ label: '', provider: '' });
   const [error, setError] = useState('');
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
-    try { const r = await api('POST', '/api/admin/channels', f); toast(`${r.label} added. It starts in test mode.`); onDone(); } catch (err) { setError(explain(err)); }
-  };
+  const [once] = useOnce();
+  const [add, busy] = useAction(async () => {
+    setError('');
+    try { const r = await api('POST', '/api/admin/channels', { ...f, once }); toast(`${r.label} added. It starts in test mode.`); } catch (err) { setError(explain(err)); throw err; }
+    onDone();
+  }, { quiet: true });
   return (
     <Dialog title="Add a channel" onClose={onClose}>
-      <form onSubmit={submit}>
+      <form onSubmit={(e) => { e.preventDefault(); add(); }}>
         <div className="dialog-b">
           <Field label="Channel"><input value={f.label} onChange={(e) => setF({ ...f, label: e.target.value })} placeholder="Instagram" minLength={2} maxLength={30} required autoFocus /></Field>
           <Field label="Provider (optional)"><input value={f.provider} onChange={(e) => setF({ ...f, provider: e.target.value })} placeholder="Meta Graph API" maxLength={60} /></Field>
           <p className="sub">Incoming messages are received at once. Replies from EduCRM need the provider's send call added by a developer.</p>
           {error && <p className="err" role="alert">{error}</p>}
         </div>
-        <div className="dialog-f"><button type="button" className="btn" onClick={onClose}>Cancel</button><button className="btn primary">Add channel</button></div>
+        <div className="dialog-f"><button type="button" className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={busy} aria-busy={busy}>Add channel</button></div>
       </form>
     </Dialog>
   );
@@ -126,12 +149,15 @@ function ConnectDialog({ channel, onClose, onDone }: { channel: Channel; onClose
   const c = channel.connect!;
   const [v, setV] = useState<Record<string, string>>({});
   const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
-  const submit = async (e: FormEvent) => {
-    e.preventDefault(); setBusy(true);
-    try { await api('POST', '/api/admin/channels/connect', { channel: channel.channel, values: v }); toast(`${channel.label} is connected. Messages now go through ${c.provider}.`); onDone(); } catch (err) { setError(explain(err)); setBusy(false); }
-  };
-  const disconnect = () => api('POST', '/api/admin/channels/connect', { channel: channel.channel, disconnect: true }).then(() => { toast(`${channel.label} is back in test mode.`); onDone(); }, (err) => setError(explain(err)));
+  // Saving and disconnecting share one guard: while either is on its way, neither button can start the other.
+  const [send, busy] = useAction(async (body: object, said: string) => {
+    setError('');
+    try { await api('POST', '/api/admin/channels/connect', { channel: channel.channel, ...body }); } catch (err) { setError(explain(err)); throw err; }
+    toast(said);
+    onDone();
+  }, { quiet: true });
+  const submit = (e: FormEvent) => { e.preventDefault(); send({ values: v }, `${channel.label} is connected. Messages now go through ${c.provider}.`); };
+  const disconnect = () => send({ disconnect: true }, `${channel.label} is back in test mode.`);
   const copy = () => navigator.clipboard?.writeText(channel.webhook || '').then(() => toast('Address copied.'), () => toast('Select the address and copy it.'));
   return (
     <Dialog title={`${c.connected ? 'Keys for' : 'Connect'} ${channel.label}`} onClose={onClose}>
@@ -148,8 +174,8 @@ function ConnectDialog({ channel, onClose, onDone }: { channel: Channel; onClose
           {error && <p className="err" role="alert">{error}</p>}
         </div>
         <div className="dialog-f">
-          {c.connected && c.fields.some((f) => f.set) && <button type="button" className="btn danger" style={{ marginRight: 'auto' }} onClick={disconnect}>Disconnect</button>}
-          <button type="button" className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={busy}>{c.connected ? 'Save keys' : 'Connect'}</button>
+          {c.connected && c.fields.some((f) => f.set) && <button type="button" className="btn danger" style={{ marginRight: 'auto' }} disabled={busy} onClick={disconnect}>Disconnect</button>}
+          <button type="button" className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={busy} aria-busy={busy}>{c.connected ? 'Save keys' : 'Connect'}</button>
         </div>
       </form>
     </Dialog>

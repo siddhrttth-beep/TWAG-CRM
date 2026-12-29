@@ -1,9 +1,9 @@
 import { ArrowRight, Download } from 'lucide-react';
 import type { CSSProperties } from 'react';
 import type { Me } from '../App';
-import { api, explain, useData } from '../lib/api';
-import { CHANNEL, clock, dateShort, greeting, rupeesShort, span } from '../lib/fmt';
-import { ChannelIcon, cx, Tile, toast } from '../lib/ui';
+import { api, useData } from '../lib/api';
+import { CHANNEL, clock, dateShort, greeting, rupeesShort, shortDate, span, weekday } from '../lib/fmt';
+import { ChannelIcon, cx, Tile, toast, useAction, Waiting } from '../lib/ui';
 
 type Data = {
   summaryDownload?: boolean;
@@ -21,9 +21,7 @@ type Figure = { label: string; value: string | number; note: string; tone?: 'soo
 const nth = (i: number) => ({ '--i': i }) as CSSProperties; // its place in the row, read by the opening animation
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const SHORT: Record<string, string> = { Contacted: 'Cont.', Counselled: 'Couns.', Applied: 'Appl.', Enrolled: 'Enrol.' }; // on a phone the six stage names do not fit under their bars
-const dayLetter = (t: number) => new Date(t).toLocaleDateString('en-IN', { weekday: 'narrow' });
-const dayLong = (t: number) => new Date(t).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' });
-/** "14–20 Dec", or "28 Dec – 3 Jan" when the seven days cross a month. */
+const dayLetter = (t: number) => weekday(t)[0]; // the office's weekday, whatever zone the browser is in
 const WHOSE: Record<Me['role'], string> = { counsellor: 'Your students', lead: 'Your team', manager: 'The whole office' };
 
 /** The four numbers each role needs first. Each one opens the screen where it is acted on. */
@@ -47,17 +45,19 @@ function figures(d: Data): Figure[] {
 
 /** The counts-only file a manager may switch on: stage, counsellor and channel totals, with no student in it. */
 async function downloadSummary() {
-  try {
-    const r = await api('GET', '/api/reports/summary');
-    const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob([r.csv], { type: 'text/csv' })), download: r.name });
-    a.click(); URL.revokeObjectURL(a.href); toast('Summary downloaded.');
-  } catch (e) { toast(explain(e)); }
+  const r = await api('GET', '/api/reports/summary');
+  const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob([r.csv], { type: 'text/csv' })), download: r.name });
+  a.click(); URL.revokeObjectURL(a.href); toast('Summary downloaded.');
 }
 
 /** The first screen for every role: a few numbers and four small charts, all in the scope that role already sees. */
 export function Overview({ me }: { me: Me }) {
-  const { data } = useData<Data>('/api/overview', ['queue', 'interaction']);
-  if (!data) return <section className="view" />;
+  // Every figure here is a count over students, conversations and sessions, which change with 'queue' and 'interaction'.
+  // A team lead's and a manager's overview also counts paused accounts, and a pause or a review is announced as 'alert'.
+  const q = useData<Data>('/api/overview', me.role === 'counsellor' ? ['queue', 'interaction'] : ['queue', 'interaction', 'alert']);
+  const { data } = q;
+  const [download, downloading] = useAction(downloadSummary); // each download is written to the access log, so one click is one file
+  if (!data) return <section className="view overview"><div className="head"><h1><Tile />{greeting(me.name)}</h1></div><Waiting of={q} what="the overview" /></section>;
   const inPipeline = data.stages.reduce((n, s) => n + s.n, 0);
   const stageMax = Math.max(1, ...data.stages.map((s) => s.n));
   const dayMax = Math.max(1, ...data.days.map((d) => d.n));
@@ -79,7 +79,7 @@ export function Overview({ me }: { me: Me }) {
     <section className="view overview">
       <div className="head">
         <h1><Tile />{greeting(me.name)} <span className="count">{WHOSE[data.role]}</span></h1>
-        {data.summaryDownload && <button className="btn" onClick={downloadSummary} title="Counts only. No student details."><Download className="ic" />Summary</button>}
+        {data.summaryDownload && <button className="btn" disabled={downloading} aria-busy={downloading} onClick={download} title="Counts only. No student details."><Download className="ic" />Summary</button>}
         <a className="btn" href={`#/${data.role === 'lead' ? 'team' : 'today'}`}>{data.role === 'counsellor' ? 'Open my day' : data.role === 'lead' ? 'Open the team' : 'Open the office queue'}<ArrowRight className="ic" /></a>
       </div>
 
@@ -124,7 +124,7 @@ export function Overview({ me }: { me: Me }) {
                 <div className="ticks">{ticks.map((t) => <span key={t} style={{ bottom: `${(t / top) * 100}%` }}><em>{t}</em></span>)}</div>
                 <div className="colchart days">
                   {data.days.map((d, i) => (
-                    <span className={cx('col', i < 7 && 'before', i === 13 && 'today')} key={d.day} style={{ '--i': i, '--h': `${(d.n / top) * 100}%` } as CSSProperties} data-tip={`${i === 13 ? 'Today' : dayLong(d.day)}: ${plural(d.n, 'enquiry', 'enquiries')}`}>
+                    <span className={cx('col', i < 7 && 'before', i === 13 && 'today')} key={d.day} style={{ '--i': i, '--h': `${(d.n / top) * 100}%` } as CSSProperties} data-tip={`${i === 13 ? 'Today' : shortDate(d.day)}: ${plural(d.n, 'enquiry', 'enquiries')}`}>
                       {i === peak && d.n > 0 && <b>{d.n}</b>}<i />
                     </span>
                   ))}
